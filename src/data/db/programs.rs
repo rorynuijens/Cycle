@@ -9,7 +9,7 @@
 
 use anyhow::Result;
 use chrono::{NaiveDate, Utc};
-use sqlx::{Row, SqlitePool};
+use sqlx::{AssertSqlSafe, Row, SqlitePool};
 
 use crate::data::workout::WorkoutCategory;
 use crate::training::program::{PlannedSession, Program};
@@ -370,11 +370,12 @@ pub async fn leftover_entry_span(
     pool: &SqlitePool,
     today: NaiveDate,
 ) -> Result<Option<(NaiveDate, NaiveDate, i64)>> {
-    let row = sqlx::query(&format!(
+    // Only the `LEFTOVER_FILTER` constant is formatted in; `today` is bound.
+    let row = sqlx::query(AssertSqlSafe(format!(
         "SELECT MIN(scheduled_date) AS first, MAX(scheduled_date) AS last, COUNT(*) AS n
            FROM calendar_entries
           WHERE {LEFTOVER_FILTER}"
-    ))
+    )))
     .bind(today.format("%Y-%m-%d").to_string())
     .fetch_one(pool)
     .await?;
@@ -392,9 +393,10 @@ pub async fn leftover_entry_span(
 /// many went. Re-evaluated at delete time, so a session ridden since the count
 /// was shown is kept.
 pub async fn remove_leftover_entries(pool: &SqlitePool, today: NaiveDate) -> Result<u64> {
-    let result = sqlx::query(&format!(
+    // Only the `LEFTOVER_FILTER` constant is formatted in; `today` is bound.
+    let result = sqlx::query(AssertSqlSafe(format!(
         "DELETE FROM calendar_entries WHERE {LEFTOVER_FILTER}"
-    ))
+    )))
     .bind(today.format("%Y-%m-%d").to_string())
     .execute(pool)
     .await?;
@@ -459,10 +461,12 @@ mod tests {
         let pool = test_pool().await;
         save_program(&pool, date(2026, 8, 3), 12, "").await.unwrap();
         for weeks in ["5000000000", "-3", "0"] {
-            sqlx::query(&format!("UPDATE programs SET num_weeks = {weeks}"))
-                .execute(&pool)
-                .await
-                .unwrap();
+            sqlx::query(AssertSqlSafe(format!(
+                "UPDATE programs SET num_weeks = {weeks}"
+            )))
+            .execute(&pool)
+            .await
+            .unwrap();
             let p = active_program(&pool).await.unwrap().expect("just saved");
             assert_eq!(p.num_weeks, 1, "stored {weeks}");
         }

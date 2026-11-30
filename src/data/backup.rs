@@ -14,7 +14,7 @@
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Local};
-use sqlx::{Row, SqlitePool};
+use sqlx::{AssertSqlSafe, Row, SqlitePool};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -73,10 +73,12 @@ pub async fn snapshot(pool: &SqlitePool, label: &str) -> Result<Option<PathBuf>>
 /// on, and silently replacing a copy of somebody's history is the opposite of
 /// the point.
 pub(crate) async fn vacuum_into(pool: &SqlitePool, target: &Path) -> Result<()> {
-    sqlx::query(&format!(
+    // `VACUUM INTO` takes no bind parameter. The path is the only runtime part,
+    // and `quote_sql_string` escapes it into a single SQL string literal.
+    sqlx::query(AssertSqlSafe(format!(
         "VACUUM INTO {}",
         quote_sql_string(&target.to_string_lossy())
-    ))
+    )))
     .execute(pool)
     .await?;
     Ok(())

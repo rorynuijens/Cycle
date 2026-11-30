@@ -2,7 +2,7 @@
 
 use crate::data::workout::{Segment, Workout, WorkoutCategory};
 use anyhow::Result;
-use sqlx::{Row, SqlitePool};
+use sqlx::{AssertSqlSafe, Row, SqlitePool};
 
 /// What a planned day actually holds.
 ///
@@ -146,11 +146,12 @@ pub async fn load_calendar_entries_between(
     start_date: &str,
     end_date: &str,
 ) -> Result<Vec<CalendarEntry>> {
-    let rows = sqlx::query(&format!(
+    // Only compile-time text is formatted in (`ENTRY_SELECT`); the dates are bound.
+    let rows = sqlx::query(AssertSqlSafe(format!(
         "{ENTRY_SELECT}
          WHERE ce.scheduled_date >= ? AND ce.scheduled_date <= ?
          ORDER BY ce.scheduled_date"
-    ))
+    )))
     .bind(start_date)
     .bind(end_date)
     .fetch_all(pool)
@@ -169,7 +170,8 @@ pub async fn load_calendar_entry_by_id(
     pool: &SqlitePool,
     entry_id: i64,
 ) -> Result<Option<CalendarEntry>> {
-    let row = sqlx::query(&format!("{ENTRY_SELECT} WHERE ce.id = ?"))
+    // Only compile-time text is formatted in (`ENTRY_SELECT`); the id is bound.
+    let row = sqlx::query(AssertSqlSafe(format!("{ENTRY_SELECT} WHERE ce.id = ?")))
         .bind(entry_id)
         .fetch_optional(pool)
         .await?;

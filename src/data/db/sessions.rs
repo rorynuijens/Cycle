@@ -7,7 +7,7 @@ use super::{load_intervals_activities, IntervalsActivity};
 use crate::data::session::{DataPoint, Session};
 use crate::training::integrity::Verdict;
 use chrono::{DateTime, NaiveDate, Utc};
-use sqlx::{Row, SqlitePool};
+use sqlx::{AssertSqlSafe, Row, SqlitePool};
 
 /// Read a ride's `started_at`, which every caller needs and none can do without.
 ///
@@ -716,7 +716,8 @@ async fn load_session_records_where(
          WHERE {predicate}
          ORDER BY s.started_at DESC"
     );
-    let mut query = sqlx::query(&sql);
+    // `predicate` is `&'static str` from this module; any value is bound.
+    let mut query = sqlx::query(AssertSqlSafe(sql));
     if let Some(v) = value {
         query = query.bind(v);
     }

@@ -16,7 +16,7 @@
 use anyhow::{bail, Context, Result};
 use chrono::{DateTime, Local};
 use sqlx::sqlite::SqliteConnectOptions;
-use sqlx::{Row, SqlitePool};
+use sqlx::{AssertSqlSafe, Row, SqlitePool};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
@@ -271,7 +271,9 @@ async fn count_if_present(pool: &SqlitePool, tables: &[String], table: &str) -> 
     if !tables.iter().any(|t| t == table) {
         return 0;
     }
-    sqlx::query_scalar(&format!("SELECT COUNT(*) FROM \"{table}\""))
+    // A table name cannot be bound. `table` comes from this file's own literals and
+    // was just matched against the names the export's schema lists.
+    sqlx::query_scalar(AssertSqlSafe(format!("SELECT COUNT(*) FROM \"{table}\"")))
         .fetch_one(pool)
         .await
         .unwrap_or(0)
@@ -513,10 +515,13 @@ mod tests {
     async fn should_reject_an_export_from_a_newer_build() {
         let dir = tempdir();
         let pool = history(&dir, "cycle.db", 1).await;
-        sqlx::query(&format!("PRAGMA user_version = {}", SCHEMA_VERSION + 1))
-            .execute(&pool)
-            .await
-            .unwrap();
+        sqlx::query(AssertSqlSafe(format!(
+            "PRAGMA user_version = {}",
+            SCHEMA_VERSION + 1
+        )))
+        .execute(&pool)
+        .await
+        .unwrap();
         pool.close().await;
 
         let err = inspect(&dir.join("cycle.db"))

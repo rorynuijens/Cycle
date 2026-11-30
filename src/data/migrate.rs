@@ -14,7 +14,7 @@
 
 use anyhow::{bail, Context, Result};
 use sqlx::error::DatabaseError;
-use sqlx::SqlitePool;
+use sqlx::{AssertSqlSafe, SqlitePool};
 
 /// The schema version this build understands.
 ///
@@ -303,7 +303,7 @@ async fn apply(pool: &SqlitePool, migration: &Migration) -> Result<()> {
 
     let mut tx = pool.begin().await?;
     for statement in migration.statements {
-        match sqlx::query(statement).execute(&mut *tx).await {
+        match sqlx::query(*statement).execute(&mut *tx).await {
             Ok(_) => {}
             // Already in place — see `is_already_applied`. Logged rather than
             // passed over in silence, because on a database whose version was
@@ -356,7 +356,7 @@ async fn establish_baseline(pool: &SqlitePool) -> Result<()> {
 ///
 /// Every other failure — a missing table, a locked or corrupt database, a full
 /// disk — propagates.
-async fn add_column_if_missing(pool: &SqlitePool, statement: &str) -> Result<()> {
+async fn add_column_if_missing(pool: &SqlitePool, statement: &'static str) -> Result<()> {
     match sqlx::query(statement).execute(pool).await {
         Ok(_) => Ok(()),
         Err(sqlx::Error::Database(e)) if is_duplicate_column(e.as_ref()) => Ok(()),
@@ -403,7 +403,7 @@ async fn user_version(pool: &SqlitePool) -> Result<i32> {
 // here from a database row, a file, or the rider — the one place in this
 // codebase where CLAUDE.md §5.2's rule against interpolation cannot apply.
 async fn set_user_version(pool: &SqlitePool, version: i32) -> Result<()> {
-    sqlx::query(&format!("PRAGMA user_version = {version}"))
+    sqlx::query(AssertSqlSafe(format!("PRAGMA user_version = {version}")))
         .execute(pool)
         .await
         .with_context(|| format!("recording schema version {version}"))?;
@@ -414,7 +414,7 @@ async fn set_user_version_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     version: i32,
 ) -> Result<()> {
-    sqlx::query(&format!("PRAGMA user_version = {version}"))
+    sqlx::query(AssertSqlSafe(format!("PRAGMA user_version = {version}")))
         .execute(&mut **tx)
         .await
         .with_context(|| format!("recording schema version {version}"))?;
@@ -592,10 +592,12 @@ mod tests {
 
     /// Columns of a table, as SQLite reports them.
     async fn columns(pool: &SqlitePool, table: &str) -> Vec<String> {
-        sqlx::query_scalar(&format!("SELECT name FROM pragma_table_info('{table}')"))
-            .fetch_all(pool)
-            .await
-            .expect("table should exist")
+        sqlx::query_scalar(AssertSqlSafe(format!(
+            "SELECT name FROM pragma_table_info('{table}')"
+        )))
+        .fetch_all(pool)
+        .await
+        .expect("table should exist")
     }
 
     // ── the version number ───────────────────────────────────────────────────
@@ -901,7 +903,7 @@ mod tests {
         set_user_version(&pool, 6).await.unwrap();
         for m in MIGRATIONS.iter().filter(|m| m.version <= 6) {
             for stmt in m.statements {
-                sqlx::query(stmt).execute(&pool).await.ok();
+                sqlx::query(*stmt).execute(&pool).await.ok();
             }
         }
         sqlx::query(
@@ -934,7 +936,7 @@ mod tests {
         set_user_version(&pool, 7).await.unwrap();
         for m in MIGRATIONS.iter().filter(|m| m.version <= 7) {
             for stmt in m.statements {
-                sqlx::query(stmt).execute(&pool).await.ok();
+                sqlx::query(*stmt).execute(&pool).await.ok();
             }
         }
         sqlx::query(
@@ -964,7 +966,7 @@ mod tests {
         set_user_version(&pool, 8).await.unwrap();
         for m in MIGRATIONS.iter().filter(|m| m.version <= 8) {
             for stmt in m.statements {
-                sqlx::query(stmt).execute(&pool).await.ok();
+                sqlx::query(*stmt).execute(&pool).await.ok();
             }
         }
         sqlx::query(

@@ -5,7 +5,14 @@
 version = 2
 # Fail on yanked crates; vulnerabilities are denied by default.
 yanked = "deny"
-ignore = []
+ignore = [
+    # chrono is marked unmaintained, with no fixed version to move to. It is not a
+    # vulnerability, and Cycle cannot drop it alone: fitparser depends on it too,
+    # and the app uses it throughout (dates, FIT timestamps, the calendar).
+    # Moving to `jiff` or `time` is a refactor of its own. Revisit if a
+    # vulnerability is filed against chrono, or once fitparser has moved off it.
+    { id = "RUSTSEC-2026-0543", reason = "unmaintained, no successor release; used by fitparser too" },
+]
 
 [licenses]
 version = 2
