@@ -11,25 +11,36 @@ them straight to PNG files in `/tmp/cycle-shots/`.
 
 ## Rules for you
 
-- **Do not edit source files.** You may only write under `/tmp/`. If a screen the change
+- **Do not edit source files.** You may only write under `/tmp/` and
+  `~/.cache/cycle-shots-target/`. If a screen the change
   touches isn't covered by the renderer, say so and describe the shot that should be added
   — the main session or the rider decides whether to add it.
 - Judge the images, not the code. Use `Read` on each PNG to look at it.
 
 ## How to render
 
-```bash
-# Before: render the base branch into its own folder
-git stash -u   # only if there is uncommitted work; restore with git stash pop afterwards
-git switch main
-cargo test -- --ignored --test-threads=1 screenshots
-mv /tmp/cycle-shots /tmp/cycle-shots-before
-git switch -        # back to the branch under review
-git stash pop       # if you stashed
+Everything that compiles runs inside the `Cycle` toolbox: the host has no C compiler and no
+GTK dev libraries, so `cargo test` on the host fails with "linker `cc` not found".
 
-# After
-cargo test -- --ignored --test-threads=1 screenshots
+**Never stash, switch branches or check out files in the rider's working copy.** Build the
+"before" side in a separate worktree:
+
+```bash
+# Before: the base (main for a branch, HEAD for uncommitted work) in its own worktree
+git worktree add --detach /tmp/cycle-before main
+cd /tmp/cycle-before
+toolbox run -c Cycle sh -c 'CARGO_TARGET_DIR=$HOME/.cache/cycle-shots-target \
+    cargo test -- --ignored --test-threads=1 screenshots'
+mv /tmp/cycle-shots /tmp/cycle-shots-before
+cd - && git worktree remove --force /tmp/cycle-before
+
+# After: the working copy as it is
+toolbox run -c Cycle sh -c 'cargo test -- --ignored --test-threads=1 screenshots'
 ```
+
+The separate `CARGO_TARGET_DIR` keeps the "before" build from overwriting the working copy's
+`target/`. `/tmp` is shared between the host and the toolbox, so the PNGs can be read from
+either side. Always remove the worktree, even when the render fails.
 
 `--test-threads=1` is required: GTK may only be touched from the thread that initialised it.
 Only one `#[test]` draws (`fn screenshots`), so every shot runs inside it in order. The route

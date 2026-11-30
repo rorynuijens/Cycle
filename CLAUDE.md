@@ -828,16 +828,10 @@ When asking Claude to write code for this project:
 
 ## 8. Agents
 
-Five Claude Code agents live in `.claude/agents/`. The reviewers are read-only: they report,
-the main session fixes. Use them without being asked:
+One Claude Code agent lives in `.claude/agents/`: `ui-reviewer`. It renders the app's real
+screens to PNG with the offscreen screenshot harness, before and after a change, in light and
+dark and at several widths, and reports what it sees. It never edits source files.
 
-| When | Agent |
-|---|---|
-| After every code change, and before any PR | `code-reviewer` |
-| Changes to `devices/`, file import, `data/db/`, integrations, logging, or `Cargo.toml`/`Cargo.lock` | `security-reviewer` |
-| Any change under `src/ui/` | `ui-reviewer` (renders real screens to PNG, light and dark) |
-| The rider wants to release | `release-manager` (stops before the tag) |
-| Any work on the 3D world, its HUD or ambient sound | `world-builder` |
-
-A change isn't done until the reviewers that apply have reported **Ready** (or their
-findings are fixed), and anything they couldn't check has been told to the rider.
+Use it **before committing a change under `src/ui/`, or when the rider asks.** Not after every
+edit: each run builds the app from scratch. Its report is a first look, not the rider's
+review. UI work is still checked by the rider in the running app before it is committed.
