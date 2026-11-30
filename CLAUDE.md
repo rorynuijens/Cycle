@@ -156,22 +156,20 @@ gtk::Image::builder()
 
 ### 2.1 Formatting and linting
 
-```toml
-# Always run before committing:
-# cargo fmt
-# cargo clippy -- -D warnings
+```bash
+# Always run before committing — the same three checks CI runs (.github/workflows/ci.yml).
+# The host (Fedora Silverblue) has no C compiler and no GTK dev libraries, so anything
+# that compiles runs inside the `Cycle` toolbox. `cargo fmt` also works on the host.
+cargo fmt --all --check
+toolbox run -c Cycle sh -c 'cargo clippy --all-targets -- -D warnings'
+toolbox run -c Cycle sh -c 'cargo test --all'
 ```
 
 - `cargo fmt` is mandatory — no PR merges without it
-- `cargo clippy -D warnings` must pass cleanly
-- Line width: 100 characters (set in `rustfmt.toml`)
-
-```toml
-# rustfmt.toml
-max_width = 100
-tab_spaces = 4
-edition = "2021"
-```
+- `cargo clippy --all-targets -- -D warnings` must pass cleanly; `--all-targets` lints the
+  tests too
+- Line width: 100 characters, 4-space indents. These are rustfmt's defaults; there is no
+  `rustfmt.toml`. The edition (2021) comes from `Cargo.toml`.
 
 ### 2.2 Error handling
 
@@ -226,13 +224,20 @@ This is the most important architecture rule in the entire codebase.
 
 ```rust
 // CORRECT — receive DeviceEvents on the main thread via GLib timeout
-glib::timeout_add_local(Duration::from_millis(100), clone!(@strong event_rx => move || {
-    while let Ok(event) = event_rx.try_recv() {
-        // safe to update widgets here
-        handle_device_event(event);
-    }
-    glib::ControlFlow::Continue
-}));
+glib::timeout_add_local(
+    Duration::from_millis(100),
+    glib::clone!(
+        #[strong]
+        event_rx,
+        move || {
+            while let Ok(event) = event_rx.try_recv() {
+                // safe to update widgets here
+                handle_device_event(event);
+            }
+            glib::ControlFlow::Continue
+        }
+    ),
+);
 
 // WRONG — never touch a GTK widget from a tokio task
 tokio::spawn(async move {
@@ -249,7 +254,8 @@ let result = tokio::runtime::Runtime::new().unwrap().block_on(fetch_data()); // 
 // Shared mutable state in GTK closures uses Rc<RefCell<>>, not Arc<Mutex<>>
 // Rc is single-threaded (GTK main thread), RefCell gives interior mutability
 
-let engine = Rc::new(RefCell::new(WorkoutEngine::new(workout, athlete, cmd_tx)));
+// `athlete` is the shared `Rc<RefCell<AthleteProfile>>`, so a profile change reaches the engine
+let engine = Rc::new(RefCell::new(WorkoutEngine::new(workout, Rc::clone(&athlete), cmd_tx)));
 
 // In a GLib closure, clone the Rc (cheap) before moving into the closure
 let engine_clone = Rc::clone(&engine);
@@ -284,7 +290,7 @@ save_btn.connect_clicked(glib::clone!(
 ));
 ```
 
-Note the syntax: glib 0.20 replaced the old `clone!(@weak x => move || …)`
+Note the syntax: glib 0.20 (the app is on 0.22) replaced the old `clone!(@weak x => move || …)`
 form with the attribute form above. `#[weak]` defaults to returning
 `Default::default()` if the object is already gone, which is what you want for
 a handler returning `()`.
@@ -308,7 +314,7 @@ pub fn start_workout(&mut self) { ... }
 pub fn format_duration(secs: u32) -> String { ... }
 
 // Constants: SCREAMING_SNAKE_CASE
-pub const APP_ID: &str = "io.github.yourname.Cycle";
+const APP_ID: &str = "io.github.rorynuijens.Cycle";
 pub const FTMS_SERVICE_UUID: &str = "00001826-...";
 
 // GTK widget local variables: descriptive snake_case, suffix with type where ambiguous
@@ -329,29 +335,25 @@ pub struct WorkoutGraph { ... }
 ```
 src/
 ├── main.rs          # Entry point only — no business logic
-├── data/            # Pure domain types — zero GTK imports allowed
-│   ├── mod.rs
-│   ├── athlete.rs
-│   ├── workout.rs
-│   ├── session.rs
-│   └── db.rs
-├── devices/         # Hardware — zero GTK imports allowed
-│   ├── mod.rs
-│   ├── peripheral.rs
-│   ├── ftms.rs
-│   └── manager.rs
-├── training/        # Business logic — zero GTK imports allowed
-│   ├── mod.rs
-│   └── engine.rs
-└── ui/              # GTK4/Adwaita — only layer that imports gtk/adw
-    ├── mod.rs
-    ├── window.rs
+├── data/            # Domain types, storage and the 3D world's generation — no GTK
+│   ├── athlete.rs, workout.rs, session.rs, fit.rs, import.rs, route.rs, …
+│   ├── paths.rs     # every on-disk location (see §5.2)
+│   ├── keystore.rs  # API keys in the keyring (see §5.2)
+│   ├── palette.rs, biomes.json, course3d.rs, world.rs, …   # the 3D world
+│   └── db/          # SQLite: one file per area (sessions, calendar, wellness, …)
+├── devices/         # Hardware: ftms.rs (BLE FTMS), ant.rs (ANT+), manager.rs — no GTK
+├── training/        # Business logic: engine.rs, program.rs, load.rs, … — no GTK
+├── ai/              # Network clients: coach.rs (Anthropic), garmin/, intervals.rs, brief/ — no GTK
+├── audio/           # Ambient sound beds and their mixer — no GTK
+└── ui/              # GTK4/Adwaita — the only layer that imports gtk/adw
+    ├── window/
     ├── pages/
+    ├── preferences/
     └── widgets/
 ```
 
-**Rule:** `data/`, `devices/`, and `training/` modules must never import `gtk` or `adw`.
-If you need to pass UI state into these modules, use plain Rust types — not GObjects.
+**Rule:** `data/`, `devices/`, `training/`, `ai/` and `audio/` must never import `gtk` or
+`adw`. If you need to pass UI state into these modules, use plain Rust types — not GObjects.
 
 ### 2.7 Comments and documentation
 
@@ -439,7 +441,8 @@ mod tests {
         let (cmd_tx, _cmd_rx) = async_channel::bounded(16);
         WorkoutEngine::new(
             Workout::sample_threshold(),
-            AthleteProfile { ftp_watts: 250, ..AthleteProfile::default() },
+            // The engine shares the live profile with the UI, hence Rc<RefCell<>>
+            Rc::new(RefCell::new(AthleteProfile { ftp_watts: 250, ..AthleteProfile::default() })),
             cmd_tx,
         )
     }
@@ -477,15 +480,11 @@ mod tests {
     #[test]
     fn normalised_power_requires_30_seconds_of_data() {
         let mut session = crate::data::session::Session::new(None);
-        // Only 10 data points — NP should be None
+        // Only 10 data points — NP should be None.
+        // DataPoint has more fields than these (target, GPS, …) and no Default, so build
+        // points through a helper like `dp(elapsed, power)` in data/session.rs's tests.
         for i in 0..10 {
-            session.data_points.push(crate::data::session::DataPoint {
-                elapsed_secs: i,
-                power_watts: Some(200),
-                heart_rate_bpm: None,
-                cadence_rpm: None,
-                speed_kmh: None,
-            });
+            session.data_points.push(dp(i, Some(200)));
         }
         assert!(session.normalised_power().is_none());
     }
@@ -604,7 +603,7 @@ Apply this checklist when reviewing any PR or generated code.
 ### 4.3 Rust quality
 
 - [ ] Does `cargo fmt` produce no changes?
-- [ ] Does `cargo clippy -- -D warnings` pass cleanly?
+- [ ] Does `cargo clippy --all-targets -- -D warnings` pass cleanly (in the `Cycle` toolbox)?
 - [ ] Are there any `.unwrap()` calls in non-test, non-sample-data code? → **Justify or remove**
 - [ ] Are errors propagated correctly (thiserror for domain, anyhow for application)?
 - [ ] Are GTK callback errors logged (not silently swallowed)?
@@ -633,6 +632,17 @@ stamp only records that the reading happened, so do the reading first.
 - [ ] Fix what is out of date, then set the file's last line to `<!-- readme-reviewed-for: X.Y.Z -->`
 
 If you could not check a claim, say so to the rider rather than stamping over it.
+
+Then do the same for this file:
+
+- [ ] Read `CLAUDE.md` against `git log <previous tag>..HEAD`: module map (§2.6), paths and
+      keys (§5.2), integrations (§5.4), gate commands (§2.1), and every code example that
+      names a real function or type
+- [ ] Propose the fixes to the rider; commit them with the release
+
+There is no stamp for this file. Between releases, a change that alters something this file
+describes (a new top-level module, outside service, build step, tool, path or key rule)
+carries its `CLAUDE.md` edit in the same commit.
 
 ---
 
@@ -686,20 +696,25 @@ sqlx::query("SELECT * FROM workouts WHERE id = ?")
 let query = format!("SELECT * FROM workouts WHERE name = '{}'", name); // never
 ```
 
-- The database lives at `~/.local/share/cycle/cycle.db` — always use the XDG path helper
+- Every on-disk location comes from `data::paths` (`data_dir()` and friends). Never build a
+  path from `HOME` or `XDG_DATA_HOME` yourself. Where the database actually lives:
+  - installed Flatpak: `~/.var/app/io.github.rorynuijens.Cycle/data/cycle/cycle.db`
+  - release build outside Flatpak: `$XDG_DATA_HOME/cycle/` (usually `~/.local/share/cycle/`)
+  - debug build: `$XDG_DATA_HOME/cycle-dev/`, so testing never touches real data
+  - `CYCLE_DATA_HOME=<dir>` overrides all of these; `<dir>` is the folder that holds
+    `cycle.db`. Use it to test against a copy of the rider's database, never the live one.
 - Never store credentials, API tokens, or personal health data in plaintext in SQLite
-  - Strava OAuth tokens: store in the GNOME Keyring via `libsecret`, not in the database
+  - API keys (Anthropic, Intervals.icu, Garmin Connect) live in the GNOME Keyring through
+    `data::keystore` (the `keyring` crate), under service `io.github.rorynuijens.Cycle`
 - Validate all data read from SQLite before using it in the UI (DB could be corrupted or tampered)
 
 ### 5.3 File I/O and paths
 
 ```rust
-// CORRECT — use XDG directories only
+// CORRECT — every location comes from data::paths, which handles Flatpak, debug builds
+// and CYCLE_DATA_HOME (§5.2)
 fn workout_library_path() -> PathBuf {
-    let data_dir = std::env::var("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap()).join(".local/share"));
-    data_dir.join("cycle").join("workouts")
+    crate::data::paths::data_dir().join("workouts")
 }
 
 // When importing user-supplied .zwo / .erg files:
@@ -727,21 +742,20 @@ fn import_workout_file(path: &Path) -> anyhow::Result<Workout> {
 ### 5.4 Network / API
 
 ```rust
-// Strava OAuth: always use PKCE flow — never embed client secrets in the binary
-// Redirect URI must be a localhost URI (e.g. http://127.0.0.1:PORT/callback)
-// Never log access tokens — use tracing::debug!("Token acquired (not logged)")
+// The app talks to three services, all from ai/, all with keys from data::keystore:
+//   Anthropic (ai/coach.rs), Intervals.icu (ai/intervals.rs), Garmin Connect (ai/garmin.rs).
+// Never embed a secret in the binary; every key is the rider's own, typed into Preferences.
+// Garmin's personal key is exchanged for a short-lived access token: keep the token in
+// memory only, and never log a key or token — tracing::debug!("Token acquired (not logged)")
 
-// Validate TLS — never disable certificate verification
+// Validate TLS — never disable certificate verification (reqwest uses rustls here)
+// All network calls must have timeouts: set one on every client
 let client = reqwest::Client::builder()
-    .danger_accept_invalid_certs(false) // this is the default; be explicit
+    .timeout(std::time::Duration::from_secs(30))
     .build()?;
 
-// All network calls must have timeouts
-let response = client
-    .get("https://www.strava.com/api/v3/athlete")
-    .timeout(Duration::from_secs(10))
-    .send()
-    .await?;
+// Treat every response as untrusted: missing fields, wrong types, huge arrays,
+// and multi-byte text — never byte-slice a response body (`&body[..200]` panics)
 ```
 
 ### 5.5 Dependency hygiene
@@ -753,16 +767,18 @@ cargo deny check                 # verify license compliance and ban list
 cargo update                     # keep dependencies current
 ```
 
-```toml
-# Cargo.deny — deny.toml
-[advisories]
-vulnerability = "deny"
-unmaintained  = "warn"
-yanked        = "deny"
+`deny.toml` (cargo-deny's version-2 format) is the source of truth; in short:
 
-[licenses]
-allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception"]
-```
+- **Advisories:** vulnerabilities and yanked crates fail. An `ignore` entry is allowed only
+  with a written `reason` and the rider's approval (today: the unmaintained-chrono advisory,
+  which fitparser also depends on).
+- **Licences:** an allow-list of permissive licences (MIT, Apache-2.0, BSD, ISC, Zlib,
+  Unicode, MPL-2.0, CC0, BSL-1.0, and CDLA-Permissive-2.0 for webpki-roots). Add one only
+  when it is genuinely acceptable.
+- **Sources:** crates.io only; unknown registries and git sources fail.
+
+If `Cargo.lock` changes, regenerate `build-aux/cargo-sources.json` or the offline Flatpak
+build fails (`scripts/preflight.sh` checks this).
 
 ### 5.6 Logging — never log personal data
 
@@ -822,7 +838,9 @@ When asking Claude to write code for this project:
 | Embedding preferences in main window | `adw::PreferencesWindow` (separate window) |
 | `.unwrap()` in GTK callbacks | Match on Result, log errors, show `adw::Toast` |
 | Raw SQL string interpolation | `sqlx::query(...).bind(value)` |
-| Storing OAuth tokens in SQLite | GNOME Keyring via `libsecret` |
+| Storing API keys or tokens in SQLite | GNOME Keyring via `data::keystore` |
+| Building a data path from `HOME` | `data::paths::data_dir()` |
+| Running `cargo build`/`test`/`clippy` on the host | `toolbox run -c Cycle sh -c '…'` |
 
 ---
 
