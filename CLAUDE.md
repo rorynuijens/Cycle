@@ -823,3 +823,15 @@ When asking Claude to write code for this project:
 | `.unwrap()` in GTK callbacks | Match on Result, log errors, show `adw::Toast` |
 | Raw SQL string interpolation | `sqlx::query(...).bind(value)` |
 | Storing OAuth tokens in SQLite | GNOME Keyring via `libsecret` |
+
+---
+
+## 8. Agents
+
+One Claude Code agent lives in `.claude/agents/`: `ui-reviewer`. It renders the app's real
+screens to PNG with the offscreen screenshot harness, before and after a change, in light and
+dark and at several widths, and reports what it sees. It never edits source files.
+
+Use it **before committing a change under `src/ui/`, or when the rider asks.** Not after every
+edit: each run builds the app from scratch. Its report is a first look, not the rider's
+review. UI work is still checked by the rider in the running app before it is committed.
