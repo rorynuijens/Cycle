@@ -1,36 +1,64 @@
 # Refactor plan — reduce code size without losing functionality
 
-**Repo:** `rorynuijens/Cycle` (Tour du Salon) · **Baseline:** release 0.23.1
-**Goal:** remove 10–20 % of non-test Rust (≈ 7,000–14,000 lines) by removing duplication,
-with zero change in behaviour. Shorten the tests where possible, but never reduce what they cover.
+**Repo:** `rorynuijens/Cycle` (Tour du Salon) · **Written against:** 0.23.1 · **Rebased onto the
+release plan:** 2026-11-30, at 0.24.0
+**Goal:** remove duplication from non-test Rust with zero change in behaviour. The 10–20 % figure
+(≈ 7,000–14,000 lines) is an estimate for Phase 0 to confirm or correct. Shorten test *setup*
+where it repeats, but never reduce what the tests cover.
 
-> **How to run this in Claude Code:** open the repo and say
-> *"Follow docs/REFACTOR_PLAN.md. Do Phase 0, then stop and show me the report."*
-> After that, take one phase per session: *"Do Phase N of docs/REFACTOR_PLAN.md."*
-> Each phase stops for review before the next one starts.
-> Phase 7 (Blueprint pilot) doesn't depend on Phases 1–6 and can run any time on its own
-> branch: *"Do Phase 7 of docs/REFACTOR_PLAN.md."*
+This plan does not get release slots of its own. It runs **inside the repair run already
+scheduled** (0.33.0–0.43.0, 19 Feb → 30 Apr 2027). The repair run's own rule is that
+de-duplication inside a release's territory rides along and does not use up a slot, so no
+release date moves.
 
-### Run order
+> **How to run this in Claude Code:** each refactor step belongs to a repair-run release (see
+> the schedule below). When that release opens, say
+> *"Do the refactor steps for 0.3x.0 in docs/REFACTOR_PLAN.md, then stop and show me."*
+> The territory's repair findings and its refactor steps are done in the same week, the
+> fixes and the refactors in separate commits.
 
-The rider plans training in this app, so the calendar is core and daily-use. Its cleanup
-comes early, and planning must work without AI or any outside service.
+---
 
-| Step | Phase | Why here |
+## Schedule: where each phase lands
+
+The territories, their order and their dates come from the release plan (live table in the
+roadmap brief, 2026-11-06). The rider chose on 2026-11-30 to keep that order, including the
+calendar in seventh place. All dates are latest-by Fridays.
+
+| When | Release · territory | Refactor steps that land in it |
 |---|---|---|
-| 1 | Phase 0 — Measure | baseline for everything else |
-| 2 | Phase 1 — Shared player plumbing | lowest risk; proves the workflow |
-| 3 | **Phase 3 — Calendar pages** | daily-use planning surface, ~5,000 lines, no UI tests |
-| 4 | Phase 8 — Planning without AI | must hold before more planning code moves |
-| 5 | Phase 9 — Garmin first, Intervals.icu optional | feature work; see the reason there |
-| 6 | Phase 2 — Player constructors | |
-| 7 | Phase 4 — Rest of the UI | |
-| 8 | Phase 5 — Test compaction | |
-| 9 | Phase 6 — Wrap-up | |
-| any time | Phase 7 — Blueprint pilot | independent; its rollout puts the calendar second |
+| 8–12 Feb 2027 | Re-sweep week (no release) | **Phase 0 — Measure**, run alongside the three re-sweep agents |
+| 19 Feb | 0.33.0 · ride cockpit | **Phase 1** shared player plumbing · **Phase 2** player constructors |
+| 26 Feb | 0.34.0 · 3D world | Phase 4: `ui/widgets/course_view.rs`, `ui/widgets/ride_hud.rs` |
+| 5 Mar | 0.35.0 · numbers you trust (`data/session,workout,import`, `training/`) | **Phase 8** planning without AI · Phase 5 fixtures in `training/program.rs`, `training/ftp_detect.rs` |
+| 12 Mar | 0.36.0 · data layer (`data/db/*`) | Phase 5 fixtures in `data/db/sessions.rs` · Phase 9 tests for Garmin-only / neither / both in `data/db/` |
+| 19 Mar | 0.37.0 · devices (**slack week**) | Phase 4: `ui/pages/devices.rs` · Phase 5 fixtures in `devices/ant.rs` · catch-up for anything that slipped from 0.33–0.36 |
+| 26 Mar | 0.38.0 · files we are handed | Phase 5 fixtures in `data/fit.rs` (test code only — encoding is stop-and-ask) |
+| 2 Apr | 0.39.0 · calendar | **Phase 3** calendar pages · Phase 9: calendar detail without Intervals.icu |
+| 9 Apr | 0.40.0 · `ai/*` | Phase 5 fixtures in `ai/garmin/sync/tests.rs` · Phase 9 AI-suggestion check · Phase 9 rename **proposal** |
+| 16 Apr | 0.41.0 · library + preferences + onboarding | Phase 4: `library/`, `preferences/` · **Phase 9 onboarding Garmin-first** |
+| 23 Apr | 0.42.0 · dashboard, fitness, coaching, summary | **Phase 7** Blueprint pilot on the summary page · Phase 4: `coaching/plan.rs`, `dashboard.rs` · Phase 9 "Upload to Garmin Connect…" |
+| 30 Apr | 0.43.0 · cross-cutting | **Phase 6** wrap-up and result · the Blueprint rollout decision (before i18n opens 28 May) |
 
-Phases 8 and 9 are **not** pure refactors. They change behaviour on purpose, so ground rule 2
-(no behaviour changes) is replaced inside them by their own rules.
+Two weeks are heavy: 0.33.0 (both player phases) and 0.42.0 (Blueprint pilot plus two large UI
+files). If either runs long, the refactor part moves to 0.37.0, the slack week, or is dropped
+from this run and noted in Phase 6. A refactor never holds a release back.
+
+### Why this order works for the plan's own concerns
+
+- **The calendar stays seventh.** The rider's choice (2026-11-30). It gets read line by line
+  and de-duplicated in the same week, which is safer than refactoring it before its repair read.
+- **Planning without AI (Phase 8) is not urgent.** With no brief, `CoachVerdict` already defaults
+  to `Proceed`, the verdict that changes nothing (`training/program.rs`, `#[default]`), and
+  `suggest()` ignores the verdict for any day but today. What's left is tests and a manual check,
+  and it lands with the territory that owns `training/`.
+- **Blueprint before i18n.** The i18n run (0.48.0–0.51.0, 28 May → 18 Jun) assumes every string
+  is a Rust literal. The pilot in 0.42.0 and the rollout decision in 0.43.0 both come before it,
+  so strings are only extracted once, whichever way the rider decides.
+- **The string sweep and `PageContext`** stay in 0.43.0 as the repair run planned. Phase 4's
+  de-duplication must not pre-empt `PageContext`: a shared builder that takes the
+  pool/handle/athlete/toast bundle should take it as separate arguments until 0.43.0 replaces
+  them all at once.
 
 ---
 
@@ -39,13 +67,13 @@ Phases 8 and 9 are **not** pure refactors. They change behaviour on purpose, so 
 1. **CLAUDE.md wins.** Every change must still meet CLAUDE.md: HIG widgets, the 6 px grid,
    no colours in Rust, no `gtk`/`adw` in `data/`, `devices/`, `training/`, weak captures in
    dialog handlers (§2.4), no new `.unwrap()`, and GTK 4.12 / libadwaita 1.5 APIs only.
-2. **No behaviour changes.** No feature removed, no UI text changed, no layout changed, no
-   change to the DB schema or on-disk formats, no change to BLE/ANT+ byte handling.
-   If a dedup *would* change behaviour (even slightly), leave the code as it is and write it
-   down in the phase report.
-3. **Tests are a safety net, not padding.** Never delete a test case. Turning N near-identical
-   tests into one table-driven test is allowed only if every input/expected pair is kept.
-   The `cargo test` count of *cases* must not go down (use the case-count check in Phase 0).
+2. **No behaviour changes in a refactor commit.** No feature removed, no UI text changed, no
+   layout changed, no change to the DB schema or on-disk formats, no change to BLE/ANT+ byte
+   handling. If a dedup *would* change behaviour (even slightly), leave the code as it is and
+   write it down. The repair run's fixes do change behaviour; they go in their own commits,
+   never mixed with a refactor.
+3. **Tests are a safety net, not padding.** Never delete or merge a test case. The `cargo test`
+   case count must not go down (use the case-count check in Phase 0).
 4. **One refactor per commit.** Each commit is small, compiles, passes the gate, and has a
    message like `refactor(player): share connected-device list between players (-62 lines)`.
 5. **Gate after every commit:**
@@ -55,23 +83,29 @@ Phases 8 and 9 are **not** pure refactors. They change behaviour on purpose, so 
    cargo test
    ```
    If the gate fails and the fix isn't obvious within two tries, revert that commit
-   (`git reset --hard HEAD~1`), note it in the report, and move on.
-6. **Work on a branch:** `git switch -c refactor/dedup-<phase>` from `main`. Never push to
-   `main`. Push the branch and open a PR only when the rider asks.
+   (`git reset --hard HEAD~1`), note it in the release's report, and move on.
+6. **Commit only when the rider has approved,** as for any other work in the release. UI
+   refactors are checked by the rider in the running app first (light and dark, 900 px and
+   1400 px). Push and release only when asked.
 7. **Don't game the count.** Don't join lines, strip doc comments, remove blank lines that
-   `rustfmt` keeps, or move Rust into data files just to lower the number. The saving must come from
-   code that no longer exists.
+   `rustfmt` keeps, or move Rust into data files just to lower the number. The saving must come
+   from code that no longer exists.
 8. **Stop and ask** before: touching `devices/` byte parsers, `data/db/` migrations,
    `data/fit.rs` encoding, or anything in the 3D scene that affects GPX elevation or ride
    physics (see the `stylized-route` skill's hard rules).
+9. **Read before deleting "dead" code.** `PowerZone`/`HrZone` and `latest_ftp_entry` look dead
+   and are not. Date anything with `git log -S"fn <name>" -- src/` and check `docs/` first.
+10. **Carve, don't retype.** Move code with `sed` at exact line boundaries and `diff` it against
+    `HEAD`. For UI code with no tests, that diff is the only proof the move was safe.
 
 ---
 
-## Phase 0 — Measure (no code changes)
+## Phase 0 — Measure (re-sweep week, 8–12 Feb; no code changes)
 
-Make a baseline that every later phase is measured against.
+Make a baseline that every later step is measured against. Run it on `main` as it stands after
+0.32.0, not at 0.23.1: seven feature releases land in between.
 
-1. Install the tooling locally (it isn't needed in CI):
+1. Install the tooling inside the `Cycle` toolbox (it isn't needed in CI):
    ```bash
    cargo install tokei        # line counts
    npm i -g jscpd             # copy-paste detection
@@ -84,38 +118,43 @@ Make a baseline that every later phase is measured against.
      declaration is itself marked `#[cfg(test)]` (e.g. `ui/pages/calendar/screenshots.rs`).
      Print `non_test test file`, sorted by non-test lines. Don't count from the first
      `#[cfg(test)]` to the end of the file: some files put `#[cfg(test)]` on single items
-     near the top (`data/course3d.rs` does, at line 56), and that undercounts their app
-     code by thousands of lines.
+     near the top (`data/course3d.rs` does), and that undercounts their app code by thousands
+     of lines.
    - number of test cases: `cargo test -- --list 2>/dev/null | grep -c ': test$'`
    - jscpd report:
      `jscpd src --format rust --min-lines 8 --min-tokens 60 --reporters json,console --output docs/refactor/jscpd`
 3. From the jscpd output, list the **top 25 file pairs by duplicated lines**, and for each
-   pair, list the specific clones (file:line ranges).
+   pair, list the specific clones (file:line ranges). Leave out `calendar/screenshots.rs` and
+   other test-only files: they are not refactor targets.
 4. Write a **ranked refactor list** in `docs/refactor/targets.md`. For each target, give:
-   the files, the estimated lines saved, the risk (low/med/high), and the phase it belongs to.
-   Merge in the known hotspots below and confirm or reject each one with numbers.
-5. **Stop.** Show the rider the baseline totals and the ranked list. Don't start Phase 1 until
-   they approve it (they may reorder or drop targets).
+   the files, the estimated lines saved, the risk (low/med/high), and **the repair-run release
+   whose territory owns it**. Merge in the known hotspots below and confirm or reject each one
+   with numbers. A target that spans two territories goes to the later one.
+5. Feed the clone list to the re-sweep's duplication agent, so its findings and this list don't
+   overlap.
+6. **Stop.** Show the rider the baseline totals and the ranked list. They may reorder or drop
+   targets before 0.33.0 opens.
 
-### Known hotspots (measured at 0.23.1, verify in Phase 0)
+### Known hotspots (measured at 0.23.1 and 0.24.0, verify in Phase 0)
 
 | Area | Evidence | Likely saving |
 |---|---|---|
-| `ui/pages/player.rs` ↔ `ui/pages/route_player.rs` | Same-name methods ~95–100 % identical: `add_connected_device`, `remove_connected_device`, `set_stale_sensors`, `set_readings`, `widget`, `overlay_is_open`, `close_overlay`, `toggle_overlay`. `attach_overlay` 70 %, `add_intensity_shortcuts` 77 %. `new` (~500 lines each) ~45 % similar. `start_timer` only 17 % — **leave it alone**. | 300–700 |
-| `ui/pages/calendar/{detail,dialogs,screenshots,week}.rs` | ~5,350 lines, all UI, no tests. 12 dialog/row builders each in `detail.rs` and `dialogs.rs`. | 500–1,500 |
-| Large test modules | `training/program.rs` (1,563 test lines), `devices/ant.rs` (1,013), `training/ftp_detect.rs` (896), `ai/garmin/sync/tests.rs` (850), `data/db/sessions.rs` (824), `data/fit.rs` (685) | 1,500–4,000 (test lines, same cases) |
+| `ui/pages/player.rs` ↔ `ui/pages/route_player.rs` | Same-name methods ~95–100 % identical: `add_connected_device`, `remove_connected_device`, `set_stale_sensors`, `set_readings`, `widget`, `overlay_is_open`, `close_overlay`, `toggle_overlay`. `attach_overlay` 70 %, `add_intensity_shortcuts` 77 %. `new` ~45 % similar. `start_timer` only 17 % — **leave it alone**. | 300–700 |
+| `ui/pages/calendar/{detail,dialogs,week}.rs` | ~3,960 lines of app code (1,641 + 1,378 + 943 at 0.24.0), no tests. 12 dialog/row builders each in `detail.rs` and `dialogs.rs`. `screenshots.rs` (1,396) is `#[cfg(test)]` — the screenshot harness, not a target. | 400–1,200 |
+| Large test modules | `training/program.rs` (1,563 test lines), `devices/ant.rs` (1,013), `training/ftp_detect.rs` (896), `ai/garmin/sync/tests.rs` (850), `data/db/sessions.rs` (824), `data/fit.rs` (685) | setup only — see Phase 5 |
 | Biggest UI files | `ui/widgets/course_view.rs` (2,486), `ui/pages/coaching/plan.rs` (1,675), `ui/pages/devices.rs` (1,351), `ui/widgets/ride_hud.rs` (1,272), `ui/pages/dashboard.rs` (1,219) | find in Phase 0 |
+| `summary.rs:390 metric_column` | A fourth copy of the shared metric column, without its digit-width reservation (repair-run finding) | small, but fix in 0.42.0 |
 
 ---
 
-## Phase 1 — Shared player plumbing (low risk)
+## Phase 1 — Shared player plumbing (0.33.0, low risk)
 
 Target: the identical methods in the two players.
 
 1. Make a new module `src/ui/pages/player_common.rs` (or `ui/widgets/ride_chrome.rs` if it
-   reads better). Put in it a struct, e.g. `RideChrome`, that owns the pieces both players build the
-   same way: connected-device list, stale-sensor banner, readings sink, overlay/toast handling,
-   and intensity keyboard shortcuts.
+   reads better). Put in it a struct, e.g. `RideChrome`, that owns the pieces both players build
+   the same way: connected-device list, stale-sensor banner, readings sink, overlay/toast
+   handling, and intensity keyboard shortcuts.
 2. Both `PlayerPage` and `RoutePlayerPage` hold a `RideChrome` and forward to it, or they expose
    it directly if callers in `ui/window/` can be updated simply.
 3. `add_intensity_shortcuts` differs between the two (one takes two callbacks, the other takes
@@ -123,15 +162,13 @@ Target: the identical methods in the two players.
    up/down callbacks to it.
 4. `attach_overlay`: pull out the shared 65–76 lines and pass what differs in as a parameter.
 5. Keep `start_timer` and `update_cue` separate in each player; they really are different.
-6. **Manual check (ask the rider):** start a structured workout and a route ride, connect and
+6. **Manual check (rider):** start a structured workout and a route ride, connect and
    disconnect a sensor, let a sensor go stale, open/close the overlay, and use the intensity
    shortcuts. Check in light and dark mode.
 
-Report: lines saved, anything that was left duplicated and why.
+## Phase 2 — Player constructors (0.33.0, medium risk)
 
-## Phase 2 — Player constructors (medium risk)
-
-Target: the ~45 %-similar `new()` functions (~500 lines each).
+Target: the ~45 %-similar `new()` functions.
 
 1. Diff the two `new()` bodies block by block. Pull out shared *builders* (header bar,
    HUD layout, metric columns, the breakpoint/compact layout, fullscreen handling) as free
@@ -140,301 +177,233 @@ Target: the ~45 %-similar `new()` functions (~500 lines each).
    to add lines rather than remove them.
 3. Keep every weak capture weak (CLAUDE.md §2.4). Search the diff for any new strong clone
    of a window/dialog captured inside a child's handler.
-4. Manual check as in Phase 1, plus: resize to 900 px and 1400 px, and check the compact
-   breakpoint.
+4. The cockpit layout rules hold: readouts reserve their width, units sit in captions.
+5. Manual check as in Phase 1, plus: resize to 900 px and 1400 px, check the compact
+   breakpoint, and go in and out of fullscreen.
 
-## Phase 3 — Calendar pages (medium risk)
+If Phase 2 doesn't fit in the week, it moves to 0.37.0.
 
-Target: `ui/pages/calendar/` (~5,350 lines).
+## Phase 3 — Calendar pages (0.39.0, medium risk)
+
+Target: `ui/pages/calendar/` app code (not `screenshots.rs`).
 
 1. Use Phase 0's jscpd clones for these files to list repeated shapes: dialog scaffolding,
-   `adw::ActionRow` groups, date/duration rows, confirm-delete alerts, screenshot grids.
+   `adw::ActionRow` groups, date/duration rows, confirm-delete alerts.
 2. Put shared builders in `ui/widgets/dialog.rs` (it already exists; extend it) or a new
    `ui/pages/calendar/rows.rs`.
-3. Every destructive confirmation must keep `destructive-action` styling and its wording.
-4. Manual check: open every calendar dialog, edit and delete a session, view screenshots,
-   switch week/month.
+3. The long functions (`show_session_detail`, `show_intervals_detail`, the calendar's `new`,
+   `build_week_view`) are split with the fitness-page recipe: each section owns its widgets and
+   exposes a small setter. `build_week_view` was left alone in August 2026 because nothing can
+   test it; carve it with `sed` + `diff` only, and have the rider check it in the app.
+4. `plan_view` stays the single authority for program marks.
+5. Every destructive confirmation keeps `destructive-action` styling and its wording.
+6. Manual check (rider): open every calendar dialog, edit and delete a session, switch
+   week/month, click a day in the month view, and plan a week.
 
-## Phase 4 — Rest of the UI (medium risk)
+## Phase 4 — Rest of the UI (several releases, medium risk)
 
-Go down the Phase 0 ranked list for the other UI files (`course_view.rs`, `coaching/plan.rs`,
-`devices.rs`, `ride_hud.rs`, `dashboard.rs`, `library/`, `preferences/`). Only take clones
+Each file is done in the release whose territory owns it (see the schedule). Only take clones
 of **≥ 15 lines**; smaller ones usually aren't worth the extra indirection.
-For `course_view.rs`, follow the `stylized-route` skill and don't touch geometry, elevation, or
-physics code. Colours stay in `data/palette.rs` / `data/biomes.json`.
 
-## Phase 5 — Test compaction (low risk to the app, needs care)
+- `course_view.rs`, `ride_hud.rs` (0.34.0): follow the `stylized-route` skill and don't touch
+  geometry, elevation, or physics code. Colours stay in `data/palette.rs` / `data/biomes.json`.
+- `devices.rs` (0.37.0), `library/`, `preferences/` (0.41.0), `coaching/plan.rs`,
+  `dashboard.rs` (0.42.0).
+- Reuse the shared widgets that exist before writing a new one: `ZoneBar`, `Sparkline`,
+  `ApiKeyBanner`, `ApiKeyRow`, `ReloadHolder`, `spawn_to_main`.
 
-1. Before starting, save the full case list: `cargo test -- --list > docs/refactor/tests_before.txt`.
-2. In the large test modules, turn runs of near-identical `#[test]` functions into
-   table-driven tests:
-   ```rust
-   #[test]
-   fn should_classify_zone_boundaries() {
-       let cases = [
-           (200, 180, PowerZone::Tempo),     // 90 %
-           (200, 182, PowerZone::Threshold), // 91 %
-           // ... every former test becomes one row, comment keeps the old test name
-       ];
-       for (ftp, watts, want) in cases {
-           assert_eq!(zone(ftp, watts), want, "ftp={ftp} watts={watts}");
-       }
-   }
-   ```
-   Keep the old test name as a comment on each row so failures can still be traced.
-3. Move repeated fixture setup into shared helpers in each test module (or a `testutil` module
-   under `#[cfg(test)]`).
-4. Don't merge tests that check *different* behaviours just because they look alike, and
-   don't merge property tests (`proptest`). Leave `proptest-regressions/` unchanged.
-5. After each module: `cargo test` must pass, and a diff of the rows against
-   `tests_before.txt` must account for every removed test name.
+## Phase 5 — Shared test fixtures (several releases, low risk)
 
-## Phase 6 — Wrap-up
+The rider decided on 2026-11-30: **move repeated setup into helpers, but don't merge test
+cases into table-driven tests.** Each test keeps its own `should_<behaviour>_when_<condition>`
+name, so a failure still names the case.
+
+1. Before the first module, save the full case list:
+   `cargo test -- --list > docs/refactor/tests_before.txt`.
+2. In each large test module, move repeated fixture setup (pools, athletes, sessions, packets,
+   fake sources) into helpers in that module, or a `testutil` module under `#[cfg(test)]`.
+3. Don't touch property tests (`proptest`) or `proptest-regressions/`.
+4. After each module, `cargo test -- --list` must match `tests_before.txt` exactly.
+5. The modules land with their territories: `training/` 0.35.0, `data/db/` 0.36.0,
+   `devices/ant.rs` 0.37.0, `data/fit.rs` 0.38.0, `ai/garmin/sync/tests.rs` 0.40.0.
+
+## Phase 6 — Wrap-up (0.43.0)
 
 1. Re-run all of Phase 0's measurements and write `docs/refactor/result.md` with
-   before/after for: total lines, non-test lines, test lines, test cases (as rows), jscpd duplication %.
-2. Run `cargo audit` and `cargo deny check` (CLAUDE.md §5.5).
-3. This is not a release. Don't bump the version or stamp the README. If the rider then
-   releases, follow CLAUDE.md §4.5 as usual.
-4. List what was considered and left alone, with the reason for each.
+   before/after for: total lines, non-test lines, test lines, test cases, jscpd duplication %.
+2. `cargo audit` and `cargo deny check` (CLAUDE.md §5.5) run as part of the release anyway.
+3. README: 0.43.0 is a release, so CLAUDE.md §4.5 applies as usual.
+4. List what was considered and left alone, and what slipped from its release, with the reason
+   for each.
+5. Put the Blueprint rollout decision (Phase 7.4) to the rider.
 
 ---
 
-## Phase 7 — Declarative UI pilot: `SummaryPage` to Blueprint + composite template
+## Phase 7 — Blueprint pilot: `SummaryPage` (0.42.0)
 
-**Why:** every page is built by hand in Rust. Today there are no `.ui`/`.blp` files and no
-GObject subclasses, and there are ~1,400 `.clone();` calls and ~277 `RefCell`s in `ui/` to move state into
-closures. That is a large share of the UI's 42,000 lines, and it is where the dialog leak bugs
-that CLAUDE.md §2.4 warns about come from. With templates, properties, and template callbacks, most of that
-code goes away.
+**Why:** every page is built by hand in Rust. There are no `.ui`/`.blp` files and no GObject
+subclasses, and `ui/` has ~1,040 `.clone()` calls (714 of them a plain `.clone();`) and ~266
+`RefCell`s to move state into closures. That is where the dialog leak bugs CLAUDE.md §2.4
+warns about come from. With templates, properties and template callbacks, most of that goes away.
 
-**Why `summary.rs` as the pilot:** it's self-contained (~810 non-test lines). It has one
-constructor (`SummaryPage::new(on_done)`), a handful of `show_*`/`update` methods, three
-button handlers, and a few `Rc<RefCell<>>` fields. It's used in only three places:
-`ui/window/mod.rs`, `ui/window/session.rs`, and `ui/pages/calendar/screenshots.rs`.
-It has no BLE, physics, or 3D code.
+**Why `summary.rs`:** it's self-contained (~800 non-test lines). It has one constructor
+(`SummaryPage::new(on_done)`), a handful of `show_*`/`update` methods, three button handlers,
+and a few `Rc<RefCell<>>` fields. The app builds it in one place (`ui/window/mod.rs`);
+`ui/window/session.rs` calls its methods, and `calendar/screenshots.rs` builds it twice for
+screenshots. It has no BLE, physics, or 3D code. It is in 0.42.0's territory, so its repair
+read and the pilot happen in the same week.
 
-This phase is a **pilot**: the goal is to prove the pattern and measure it. Don't convert
-other pages in the same session.
+This is a **pilot**: prove the pattern and measure it. Don't convert other pages.
 
-### 7.1 Decide the toolchain (stop and ask the rider)
+### 7.1 Toolchain (decided: Blueprint, 2026-11-30)
 
-Blueprint needs `blueprint-compiler` at build time. It is **not** in `org.gnome.Sdk`, so:
-
-- **Option A (recommended): Blueprint.** Add `blueprint-compiler` as a module in
-  `io.github.rorynuijens.Cycle.yml` (built before `cycle`), and install it in the dev
-  toolbox (`dnf install blueprint-compiler`). In `build.rs`, run
-  `blueprint-compiler batch-compile` on `data/ui/*.blp` into `$OUT_DIR/ui/` *before*
-  `glib_build_tools::compile_resources`, and add that output dir as a resource source.
+- Add `blueprint-compiler` as a module in `io.github.rorynuijens.Cycle.yml` (built before
+  `cycle`; it is **not** in `org.gnome.Sdk`), and install it in the `Cycle` toolbox
+  (`dnf install blueprint-compiler`).
+- In `build.rs`, run `blueprint-compiler batch-compile` on `data/ui/*.blp` into `$OUT_DIR/ui/`
+  *before* `glib_build_tools::compile_resources`, and add that output dir as a resource source.
   Add `cargo:rerun-if-changed=data/ui/`.
-- **Option B: plain GtkBuilder `.ui` XML.** No new build tool; more verbose to read.
-  Same Rust code otherwise.
-
-Make sure the Blueprint output uses only widgets/properties available in GTK 4.12 /
-libadwaita 1.5 (CLAUDE.md §6, point 5). Check any property the compiler warns about.
+- Use only widgets/properties available in GTK 4.12 / libadwaita 1.5. Check any property the
+  compiler warns about.
+- `scripts/preflight.sh` and the release recipe must still pass with the new build step.
 
 ### 7.2 Convert
 
-1. Create `data/ui/summary-page.blp` (or `.ui`) describing the whole static layout:
-   header bar, metric columns, zone swatches container, compliance group, export banner
-   (`adw::Banner`), export and done buttons. Keep every CSS class, spacing value (6 px
-   grid), tooltip, and accessible label exactly as they are now. Register it in
-   `data/cycle.gresource.xml` under `/io/github/rorynuijens/Cycle/ui/summary-page.ui`.
+1. Create `data/ui/summary-page.blp` describing the whole static layout: header bar, metric
+   columns, zone swatches container, compliance group, export banner (`adw::Banner`), export
+   and done buttons. Keep every CSS class, spacing value (6 px grid), tooltip, and accessible
+   label exactly as they are now. Mark every user-visible string translatable (`_("…")`) so
+   the i18n run can extract it. Register it in `data/cycle.gresource.xml` under
+   `/io/github/rorynuijens/Cycle/ui/summary-page.ui`.
 2. Make `src/ui/pages/summary/` a module with `mod.rs` (public wrapper) and `imp.rs`
    (subclass):
    - `#[derive(Default, gtk::CompositeTemplate, glib::Properties)]`
      `#[template(resource = "/io/github/rorynuijens/Cycle/ui/summary-page.ui")]`
    - `#[template_child]` for every widget the code updates (labels, rows, banner, buttons).
    - Plain `RefCell<…>` fields in `imp` replace the `Rc<RefCell<…>>` fields
-     (`last_session`, `last_athlete`, `compliance_rows`, export folder URI). The object
-     owns them, so no `Rc` and no clones are needed.
-   - Button handlers become `#[template_callbacks]` methods, wired with `on_clicked`
-     in the template, so they get `&self` and capture nothing.
+     (`last_session`, `last_athlete`, `compliance_rows`, export folder URI).
+   - Button handlers become `#[template_callbacks]` methods, wired with `on_clicked` in the
+     template, so they get `&self` and capture nothing.
    - Subclass `adw::Bin` (or `gtk::Box`, whichever matches the current root widget's layout
      behaviour) so `widget()` can return `self.upcast_ref()` and callers still work.
-3. Replace the `on_done: impl Fn()` constructor argument with a custom signal `done`
-   (`glib::subclass::Signal`). Keep a thin `SummaryPage::new(on_done)` that creates
-   the object and connects the closure, so the three call sites don't change in this phase.
-   Inside `on_done`, capture any window **weakly** (CLAUDE.md §2.4).
-4. Keep `metric_column` and `zone_swatch` in Rust if they're created dynamically. Zone
+3. Replace the `on_done: impl Fn()` constructor argument with a custom signal `done`. Keep a
+   thin `SummaryPage::new(on_done)` that creates the object and connects the closure, so the
+   call sites don't change. Inside `on_done`, capture any window **weakly** (CLAUDE.md §2.4).
+4. Use the shared metric column rather than `summary.rs`'s own copy (the repair-run finding),
+   or keep `metric_column` and `zone_swatch` in Rust if they're created dynamically. Zone
    colours still come from `ui/widgets/zone_color.rs`, never from the template or CSS.
-5. Keep `segments_the_ride_reached` and its six tests unchanged. They're pure logic; move them
-   next to the wrapper or into `training/` only if that needs no other changes.
+5. Keep `segments_the_ride_reached` and its six tests unchanged.
 6. Every public method (`show_progression`, `show_integrity`, `show_ftp_test_result`,
-   `show_rpe_icon`, `update`, `widget`) keeps its signature. Callers must compile
-   without changes.
+   `show_rpe_icon`, `update`, `widget`) keeps its signature.
 
 ### 7.3 Verify
 
-- Gate: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`.
-- Build the Flatpak once (`flatpak-builder`) to prove `blueprint-compiler` resolves there.
-- **Screenshot check:** `calendar/screenshots.rs` already builds `SummaryPage` for
-  screenshots. Make screenshots before and after (light and dark, 900 px and 1400 px) and
-  compare them. They should be identical apart from anti-aliasing.
-- **Manual check (ask the rider):** finish a workout and a route ride, and check that the
-  summary shows the right numbers, zones, compliance rows, progression card, integrity notice,
-  FTP test result, and RPE icon. Test both export paths (banner button and export button) and *Done*.
-- **Leak check:** open and close the summary 20 times with
-  `GTK_DEBUG=interactive`. In GTK Inspector → Objects, the `SummaryPage` instance count
-  shouldn't grow.
+- Gate as usual, plus one Flatpak build (`flatpak-builder`) to prove `blueprint-compiler`
+  resolves there.
+- **Screenshot check:** render the summary with `calendar/screenshots.rs` before and after
+  (light and dark, 900 px and 1400 px) and compare. They should match apart from anti-aliasing.
+- **Manual check (rider):** finish a workout and a route ride; check the numbers, zones,
+  compliance rows, progression card, integrity notice, FTP test result, and RPE icon. Test both
+  export paths (banner button and export button) and *Done*.
+- **Leak check:** open and close the summary 20 times with `GTK_DEBUG=interactive`. In GTK
+  Inspector → Objects, the `SummaryPage` instance count shouldn't grow.
 
-### 7.4 Report, then decide
+### 7.4 Report, then the rider decides (0.43.0)
 
 Write `docs/refactor/blueprint-pilot.md` with:
 - Rust lines before/after for `summary`, plus `.blp` lines (counted separately and honestly)
 - `.clone()` and `RefCell` counts before/after in the module
 - build-time impact, and any GTK 4.12 / adw 1.5 snags
-- a recommendation: continue or stop. If continuing, the rollout order is:
-  1. `summary.rs` (this pilot)
-  2. **the calendar pages** (`ui/pages/calendar/`): second because the rider plans in them
-     every day and they have the worst clone-and-capture wiring (one reload closure clones
-     about fifteen values twice). If Phase 3 has already merged their shared builders,
-     convert those builders first, then `week.rs`, `month.rs`, `detail.rs`, `dialogs.rs`.
-  3. `coaching/` and `dashboard.rs` (the rest of the planning surface)
-  4. `onboarding.rs`, `library/`, `preferences/`
-  5. the players last, after Phases 1–2 have merged them
+- what Blueprint means for the i18n run: how `.blp` strings reach the `.pot` file
+- a recommendation: continue or stop.
 
-**Stop.** The rider decides whether to roll the pattern out.
-
-Expected pilot result: roughly 30–50 % fewer Rust lines in `summary`, some of them moved into
-`.blp`. Net reduction is smaller but real, and the module ends up with no strong-capture closures.
+If the rider continues, the rollout needs **its own release slots**: it is a new project, not
+repair-run quality work. Proposed order: the calendar pages, then `coaching/` and
+`dashboard.rs`, then `onboarding.rs`, `library/`, `preferences/`, the players last. The rider
+then also decides whether the rollout goes before i18n (strings extracted once, i18n slips
+again) or after it (i18n stays on 28 May, converted pages move their strings a second time).
 
 ---
 
-## Phase 8 — Planning works without AI (behaviour check, small fixes allowed)
+## Phase 8 — Planning works without AI (0.35.0; tests, fixes only if a test fails)
 
-**Why:** the rider plans training in this app. The calendar and the program rules read the
-morning brief's verdict (`CoachVerdict`, via `ui/brief_store.rs`) to decide when to ease off.
-Planning must not silently change, stall, or break when there's no Anthropic key, the key is
-refused, the API is down, or the brief is still loading. AI may *add* to a plan; it must
-never be needed to *have* one.
+**Why:** the rider plans training in this app. AI may *add* to a plan; it must never be needed
+to *have* one. The core already holds: no brief means `CoachVerdict::Proceed`, and `suggest()`
+only applies the verdict to today's session. This phase proves it with tests and checks the
+edges.
 
-**Rules for this phase:** a behaviour change is allowed only where the app currently fails or
-degrades without AI. Each such change gets its own commit, a test, and a line in the report.
+**Rules:** a behaviour change is allowed only where a test shows the app failing or degrading
+without AI. Each such change gets its own commit, its test, and a line in the release notes.
 
-1. **Map it.** List every place planning code reads AI output: `CoachVerdict`,
-   `BriefStore`, `ai_cache`, `ai::coach`, `ai::naming`, and `icu_workouts` used for AI
-   suggestions. For each one, write what happens when the value is missing, stale, or an error.
-   Start with `training/program.rs` (`plan_view`, `suggest`), `training/rollover.rs`,
-   `ui/pages/calendar/mod.rs` (the reload passes `verdict.get()` into `plan_view`),
-   `ui/pages/coaching/`, and `ui/pages/dashboard.rs`.
-2. **Write the missing tests** in `training/` (pure, no GTK): for each planning rule, assert
-   that the result with `CoachVerdict::default()` (no brief) matches the no-AI behaviour the rider
-   would expect. Name them `should_<…>_when_no_brief`. The rules to cover are building
-   a block, rollover, matching a ride to a planned day, and adjusting after missed or extra load.
-3. **Fix what fails.** Typical fixes: treat "no verdict" as neutral rather than "rest";
-   never block a calendar reload on the brief; show the plan first and add the AI line when
-   it arrives; keep a refused or expired key's error to one `adw::Toast` or `adw::Banner`, never
-   an empty planning page.
-4. **Manual check (ask the rider):** remove the Anthropic key in Preferences, restart, and use
-   the calendar, coaching page, and dashboard. Schedule, ride, and let a block roll over. Then
-   do it again with a deliberately wrong key. Nothing should be empty, stuck, or blocked.
-5. **Report:** every dependency found, what it did before and after, and the tests added.
+1. **Map it.** List every place planning code reads AI output: `CoachVerdict`, `BriefStore`,
+   `ai_cache`, `ai::coach`, `ai::naming`. For each one, write what happens when the value is
+   missing, stale, or an error. Start with `training/program.rs` (`plan_view`, `suggest`),
+   `training/rollover.rs`, `ui/pages/calendar/mod.rs` (the reload passes `verdict.get()` into
+   `plan_view`), `ui/pages/coaching/`, and `ui/pages/dashboard.rs`.
+2. **Write the tests** in `training/` (pure, no GTK): for each planning rule, assert that the
+   result with `CoachVerdict::default()` matches the no-AI behaviour. Name them
+   `should_<…>_when_no_brief`. Cover building a block, rollover, matching a ride to a planned
+   day, and adjusting after missed or extra load. Some may exist already; don't duplicate them.
+3. **Fix only what fails.** Never block a calendar reload on the brief; keep a refused or
+   expired key's error to one `adw::Toast` or `adw::Banner`, never an empty planning page.
+4. **Manual check (rider):** with the debug build and a copy of the database, remove the
+   Anthropic key, restart, and use the calendar, coaching page, and dashboard. Then again with
+   a deliberately wrong key. Nothing should be empty, stuck, or blocked. (A launch with a
+   valid key bills a brief; with no key or a wrong one, this check costs nothing.)
 
-## Phase 9 — Garmin Connect first, Intervals.icu optional (feature change)
+## Phase 9 — What is left of "Garmin first" (spread over 0.36.0–0.42.0)
 
-**Why:** in October 2026 Garmin changed its developer terms on sharing users' data with
-services it hasn't approved. Intervals.icu warned that it would probably have to stop
-passing Garmin-originated data (activities, FIT files, streams, wellness, including history)
-through its own API. On 14 October its developer said the requirements weren't new and
-were part of Garmin reopening its developer program, so nothing is confirmed. But this app
-reading Garmin data *through* Intervals.icu is exactly the path at risk. Reading it
-directly from Garmin's Personal API isn't. The rider has decided to move to Garmin.
+**Most of this shipped in 0.22.0 (25 Oct 2026):** Garmin Connect sync for activities, FIT files
+and wellness, history import, load computed locally, Intervals.icu twins folded into the Garmin
+rows, the key-expiry date with a week's warning (`garmin::sync::expiry_notice`), and the
+Intervals.icu group reworded to library and upload.
 
-**Where things stand at 0.23.1:**
-- Incoming data already prefers Garmin. `ui/brief_store.rs::sync_activities` and the
-  calendar's sync button use Garmin when a Garmin key is set, and fall back to Intervals.icu
-  otherwise. Garmin data lands in the same tables as Intervals.icu data, with ids prefixed `g`.
-  `garmin::sync` already folds duplicate Intervals.icu copies into the Garmin ones.
-- These still depend on Intervals.icu specifically:
-  - **ride upload**: `ui/window/session.rs` → `intervals::upload_fit_activity`
-  - **workout library download** for AI suggestions: `ui/preferences/integrations.rs` →
-    `intervals::fetch_workouts`; read back as `icu_workouts` in `ai/brief/input.rs` and
-    `ui/pages/coaching/data.rs`
-  - **calendar detail extras**: `ui/pages/calendar/detail.rs` →
-    `intervals::fetch_combined_activity_data`
-  - **stream backfill without Garmin**: `intervals::backfill_streams` (calendar, brief)
-  - **onboarding**: offers Intervals.icu setup (`ui/pages/onboarding.rs`)
-  - **naming**: `IntervalsActivity`, `load_intervals_*`, `icu_*` are used for *all* outside
-    activities, Garmin's included
-- Garmin's Personal API is **read-only**. There is no way to upload a ride to Garmin
-  Connect through it. The personal key also **expires** (`settings::garmin_key_expires`).
-
-**Rules for this phase:**
-- **Never delete local history.** Activities, wellness, and streams already stored from
-  Intervals.icu stay in SQLite, whatever happens to Intervals.icu's API. That local copy is
-  the real hedge against both services.
+**Rider decisions from 2026-10-24 that this phase must keep:**
+- Rides reach Garmin Connect because the rider **uploads the FIT by hand**. No automated path.
+- **The Intervals.icu workout library stays.** It is not demoted or made harder to reach.
+- The optional Intervals.icu upload switch stays as it is.
+- **Never delete local history**, whatever happens to Intervals.icu's API.
 - **No schema change without asking.** Renaming tables or columns needs a migration and a
-  backup (`data/backup.rs`). Propose it in the report; don't do it unasked.
-- Intervals.icu stays as an **optional** integration until the rider says to remove it.
-  Uploading the app's *own* rides there isn't Garmin data, and Intervals.icu said uploads are
-  likely unaffected.
+  backup (`data/backup.rs`).
 
-### 9.1 Garmin as the default
+What is left:
 
-1. Onboarding: offer Garmin Connect first and Intervals.icu as "optional, for uploading rides".
-2. Preferences → Integrations: Garmin group first. Describe Intervals.icu as optional upload and
-   history. Keep `adw::PreferencesGroup`/`adw::ActionRow` (CLAUDE.md §1.1).
-3. UI text: replace Intervals.icu-first wording (e.g. "Set your Garmin key, or your
-   Intervals.icu Athlete ID and key, first", "Sync activities from Garmin Connect, or from
-   Intervals.icu without a Garmin key") with Garmin-first wording. Show the list of changed
-   strings to the rider before committing.
-4. Make the Garmin key's expiry hard to miss: an `adw::Banner` on the dashboard a week
-   before it expires, with a button to Preferences. Check what `expiry_notice` does now
-   first; extend it, don't duplicate it.
-
-### 9.2 Everything works with Intervals.icu not configured
-
-For each Intervals.icu-only path above, make sure that with no Intervals.icu credentials there are
-no error toasts, no empty cards, and no "configure Intervals.icu" nags:
-- **Calendar detail:** where `fetch_combined_activity_data` fills in extras, use the Garmin
-  activity's FIT file or `garmin::sync::fetch_streams_json` for Garmin activities. Hide the
-  extras quietly when neither is available.
-- **AI suggestions:** must work from the local library alone. `icu_workouts` becomes an
-  optional extra, and an empty list is the normal case (ties into Phase 8).
-- **Fitness, progression, dashboard, player** (`load_intervals_activities` /
-  `load_intervals_tss_pairs` callers): already read local tables, so check that they read
-  Garmin rows the same way.
-- Add tests in `ai/garmin/sync/tests.rs` and `data/db/` for: Garmin only; neither service; and
-  both services, where Garmin wins and Intervals.icu copies fold in (some of this may exist already).
-
-### 9.3 Getting rides out without Intervals.icu
-
-Garmin offers no upload API to personal users, so be honest in the UI:
-1. After a ride, the summary's export already writes a FIT file. Add a secondary action,
-   "Upload to Garmin Connect…", that saves the FIT (if it isn't saved yet) and opens Garmin
-   Connect's manual import page in the browser (`gtk::UriLauncher`, available
-   since GTK 4.10). Verify the current import page URL before
-   hard-coding it, and keep it in one constant.
-2. Keep the existing ride card (`ui/ride_card.rs`) next to it, since it was built for this flow.
-3. Keep automatic Intervals.icu upload as an option, off by default for new setups, and
-   unchanged for riders who already have it on.
-
-### 9.4 Naming (propose, then ask)
-
-`IntervalsActivity`, `load_intervals_*`, and `icu_*` now describe outside activities from
-any source. Propose a Rust-only rename (e.g. `ExternalActivity`, `load_external_*`) that
-keeps table and column names, with an estimate of how many files it touches. **Don't
-start the rename without the rider's go-ahead.** It's a large mechanical change and
-conflicts with any refactor phase in progress, so it's best done between phases.
-
-### 9.5 Verify and report
-
-- Gate as usual, plus a manual run (ask the rider) with: Garmin only; Garmin + Intervals.icu;
-  neither. Each time, open the calendar, fitness, coaching, dashboard, summary, and Preferences.
-- README: update the integrations section and "Current limitations" at the next release
-  (CLAUDE.md §4.5). Don't stamp it in this phase.
-- Report: what moved to Garmin, what is still Intervals.icu-only and why, and the rename proposal.
+1. **Tests (0.36.0 `data/db/`, 0.40.0 `ai/`):** Garmin only; neither service; both, where Garmin
+   wins and Intervals.icu copies fold in. Check `ai/garmin/sync/tests.rs` first — much of this
+   exists.
+2. **Calendar detail without Intervals.icu (0.39.0):** where `fetch_combined_activity_data` fills
+   in extras, check that a Garmin activity uses its FIT file or `garmin::sync::fetch_streams_json`,
+   and that with neither available the extras are hidden quietly — no error toast, no empty card.
+3. **AI suggestions (0.40.0):** check that they still work when the Intervals.icu library is
+   empty or not set up. The library stays an input when it is there.
+4. **Onboarding (0.41.0):** it still offers Intervals.icu as step 2
+   (`ui/pages/onboarding.rs`). Offer Garmin Connect first, then Intervals.icu for the workout
+   library and optional upload. Show the changed strings to the rider before committing.
+5. **"Upload to Garmin Connect…" (0.42.0):** on the summary page, a secondary action that saves
+   the FIT (if it isn't saved yet) and opens Garmin Connect's manual import page in the browser
+   (`gtk::UriLauncher`, GTK 4.10+). It only opens the page: no attach, no automated upload.
+   Verify the current import page URL before hard-coding it, and keep it in one constant.
+6. **Rename proposal (0.40.0, propose only):** `IntervalsActivity`, `load_intervals_*` and
+   `icu_*` now describe outside activities from any source. Propose a Rust-only rename (e.g.
+   `ExternalActivity`, `load_external_*`) that keeps table and column names, with the number of
+   files it touches. **Don't start it without the rider's go-ahead.** If approved, it goes in
+   0.43.0's cross-cutting week, alongside `PageContext`, never in the middle of another
+   territory's refactor.
+7. README: update the integrations section and "Current limitations" in the release that
+   changes them (CLAUDE.md §4.5).
 
 ---
 
 ## Expected result
 
-| | Baseline (0.23.1) | Realistic target |
+Measured again in Phase 0; these are the 0.23.1 figures.
+
+| | Baseline (0.23.1) | Realistic target (after 0.43.0) |
 |---|---|---|
-| Total Rust lines | 109,620 | ~95,000–100,000 |
-| Non-test lines | ~72,900 | ~60,000–65,000 |
-| Test lines | ~36,900 | ~32,000–35,000 (same cases) |
+| Total Rust lines | 109,620 (111,008 at 0.24.0) | Phase 0 sets it, plus whatever 0.25.0–0.32.0 add |
+| Non-test lines | ~72,900 | an estimated 8–12 % fewer than the Phase 0 figure |
+| Test lines | ~36,900 | a little fewer, same cases |
+| Test cases | — | **not one fewer** |
 | Features | all | all |
 
 A 75 % cut is not reachable without removing features or tests; this plan doesn't try to.
