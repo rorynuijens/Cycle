@@ -90,6 +90,26 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.24.0" date="2026-11-30">
+      <description>
+        <p>Weather and time of day in the 3D world:</p>
+        <ul>
+          <li>Ride a route in the morning, by day, in the evening or at
+              night, under a clear sky, overcast or in rain. Choose it for
+              each route beside the scenery, and once for all workouts under
+              Preferences, Training, 3D World. Routes start on a clear day,
+              looking as they always have.</li>
+          <li>A clear night has a moon and stars, and the cue signs light
+              up after dark.</li>
+          <li>At night the bike carries a red rear lamp and a white front
+              lamp that lights the road ahead.</li>
+          <li>Only the light changes: the road, the gradient and your
+              numbers stay exactly the same.</li>
+          <li>Updated libraries, including a newer SQLite with a security
+              fix.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.23.1" date="2026-11-06">
       <description>
         <p>The ambient sound from 0.23.0 now plays. It was silent in the
