@@ -462,7 +462,7 @@ pub fn show_schedule_dialog(
 }
 
 /// Read a saved route's GPX from disk, and how its 3D world looks: the
-/// scenery chosen for it, and the rider's animals switch.
+/// scenery and conditions chosen for it, and the rider's animals switch.
 async fn load_saved_route(
     pool: &SqlitePool,
     route_id: i64,
@@ -479,6 +479,7 @@ async fn load_saved_route(
         crate::data::biome::WorldLook {
             scenery: saved.scenery,
             animals,
+            conditions: saved.conditions,
         },
     ))
 }

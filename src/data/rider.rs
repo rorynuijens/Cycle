@@ -8,7 +8,7 @@
 //! Pure: no GTK, no GL. Rider space: metres, x forward, y up, z to the right.
 
 use crate::data::animals::cuboid;
-use crate::data::course3d::{Mesh, Vertex, MATERIAL_PLAIN};
+use crate::data::course3d::{Mesh, Vertex, MATERIAL_LAMP, MATERIAL_PLAIN};
 use crate::data::palette::{self, Rgb};
 
 /// Where the legs hang from, in rider space.
@@ -135,6 +135,19 @@ pub fn body(a: &Avatar) -> Mesh {
     m.extend(cuboid([-0.12, 0.36, -0.03], [0.44, 0.43, 0.03], frame));
     m.extend(cuboid([0.42, WHEEL_R, -0.03], [0.48, 0.86, 0.03], frame));
     m.extend(cuboid([0.42, 0.86, -0.22], [0.5, 0.9, 0.22], kit));
+    // Lamps: white on the front of the bars, red on the seat post under the
+    // saddle. The same for the ghost, so it can be found in the dark too.
+    let lamp = |rgb: Rgb| [rgb[0], rgb[1], rgb[2], MATERIAL_LAMP];
+    m.extend(cuboid(
+        FRONT_LAMP_FROM,
+        FRONT_LAMP_TO,
+        lamp(palette::LAMP_FRONT),
+    ));
+    m.extend(cuboid(
+        REAR_LAMP_FROM,
+        REAR_LAMP_TO,
+        lamp(palette::LAMP_REAR),
+    ));
     // Rider: saddle, hips, a back bent over the bars, arms, head.
     m.extend(cuboid([-0.26, 0.86, -0.08], [-0.02, 0.92, 0.08], kit));
     m.extend(cuboid([-0.26, 0.9, -0.17], [0.0, 1.06, 0.17], kit));
@@ -171,6 +184,21 @@ pub fn body(a: &Avatar) -> Mesh {
     }
     m
 }
+
+/// The front lamp's box, on the front of the bars.
+const FRONT_LAMP_FROM: [f32; 3] = [0.5, 0.8, -0.04];
+const FRONT_LAMP_TO: [f32; 3] = [0.57, 0.87, 0.04];
+/// The rear lamp's box, on the back of the seat post under the saddle.
+const REAR_LAMP_FROM: [f32; 3] = [-0.25, 0.72, -0.04];
+const REAR_LAMP_TO: [f32; 3] = [-0.18, 0.8, 0.04];
+
+/// Where the front lamp's light leaves it, in rider space: the middle of its
+/// face. The road ahead is lit from here.
+pub const FRONT_LAMP: [f32; 3] = [
+    FRONT_LAMP_TO[0],
+    (FRONT_LAMP_FROM[1] + FRONT_LAMP_TO[1]) / 2.0,
+    0.0,
+];
 
 /// The hair's box: the back and sides of the head, below the helmet's rim.
 const HAIR_FROM: [f32; 3] = [0.285, 1.27, -0.118];
@@ -382,6 +410,46 @@ mod tests {
             back(&hair) < head_back,
             "the hair covers the back of the head"
         );
+    }
+
+    #[test]
+    fn should_put_a_white_lamp_ahead_of_the_bars_and_a_red_one_under_the_saddle() {
+        use crate::data::course3d::MATERIAL_LAMP;
+        for a in [Avatar::default(), Avatar::ghost()] {
+            let m = body(&a);
+            let lamp = |rgb: Rgb| -> Vec<[f32; 3]> {
+                m.vertices
+                    .iter()
+                    .filter(|v| v.colour == [rgb[0], rgb[1], rgb[2], MATERIAL_LAMP])
+                    .map(|v| v.pos)
+                    .collect()
+            };
+            let (front, rear) = (lamp(palette::LAMP_FRONT), lamp(palette::LAMP_REAR));
+            assert!(!front.is_empty() && !rear.is_empty(), "{a:?}");
+            let others: Vec<_> = m
+                .vertices
+                .iter()
+                .filter(|v| v.colour[3] != MATERIAL_LAMP)
+                .map(|v| v.pos)
+                .collect();
+            // Nothing else on the bike is lit, and only these two are lamps.
+            assert_eq!(front.len() + rear.len() + others.len(), m.vertices.len());
+            // The front lamp is the foremost thing at bar height, so its face
+            // is open to the road; the beam leaves from that face.
+            let bars_front = others
+                .iter()
+                .filter(|p| (0.75..0.95).contains(&p[1]))
+                .map(|p| p[0])
+                .fold(f32::MIN, f32::max);
+            let front_x = front.iter().map(|p| p[0]).fold(f32::MIN, f32::max);
+            assert!(front_x > bars_front, "{front_x} vs {bars_front}");
+            assert_eq!(FRONT_LAMP[0], front_x);
+            // The rear lamp is behind the seat post, under the saddle, and
+            // clear of the back wheel.
+            let rear_x = rear.iter().map(|p| p[0]).fold(f32::MAX, f32::min);
+            assert!(rear_x < -0.18, "{rear_x}");
+            assert!(rear.iter().all(|p| p[1] < 0.86 && p[1] > 2.0 * WHEEL_R));
+        }
     }
 
     #[test]

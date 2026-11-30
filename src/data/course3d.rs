@@ -122,6 +122,12 @@ pub const MATERIAL_CLOUD: f32 = 6.0;
 pub const MATERIAL_DETAIL: f32 = 7.0;
 /// Falling water: white streaks run down it. Props only.
 pub const MATERIAL_FALLS: f32 = 8.0;
+/// Stars and the moon: their own light, untouched by sun, shade or haze.
+pub const MATERIAL_NIGHT_SKY: f32 = 9.0;
+/// A cue sign's panel and letters: plain by day, lit from within after dark.
+pub const MATERIAL_SIGN: f32 = 10.0;
+/// A bike lamp's lens: plain by day, its own colour at night.
+pub const MATERIAL_LAMP: f32 = 11.0;
 
 /// Ground steeper than this (rise over run, about 50°) is bare rock;
 /// gentler banks stay green.
@@ -499,6 +505,8 @@ pub struct CourseScene {
     /// high, is [`Sky::backdrop`].
     pub horizons: Vec<(biome::Biome, Mesh)>,
     pub clouds: Mesh,
+    /// The stars and moon, around the eye, drawn only on a clear night.
+    pub night_sky: Mesh,
     /// Where along the route each animal encounter happens — see
     /// `data/encounters.rs`.
     pub encounters: Vec<encounters::Trigger>,
@@ -592,6 +600,7 @@ impl CourseScene {
             props,
             horizons,
             clouds: sky::clouds(world.seed()),
+            night_sky: sky::night_sky(world.seed(), crate::data::palette::HOUR_NIGHT.sun),
             skies,
             lands,
             encounters,
@@ -2023,7 +2032,6 @@ pub fn mul4(a: &Mat4, b: &Mat4) -> Mat4 {
 }
 
 /// `m × v` for a point (w = 1), returning all four components.
-#[cfg(test)]
 pub fn transform(m: &Mat4, v: [f32; 3]) -> [f32; 4] {
     let mut out = [0.0; 4];
     for (r, o) in out.iter_mut().enumerate() {

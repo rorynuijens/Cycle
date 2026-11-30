@@ -20,7 +20,7 @@ use sqlx::{AssertSqlSafe, SqlitePool};
 ///
 /// Bump this when adding to [`MIGRATIONS`]; the test at the bottom of this file
 /// fails if the two disagree.
-pub const SCHEMA_VERSION: i32 = 9;
+pub const SCHEMA_VERSION: i32 = 10;
 
 /// Version describing the schema as it stood before versioning existed.
 ///
@@ -231,6 +231,17 @@ const MIGRATIONS: &[Migration] = &[
             // emulation moves a rider at. Only such a ride is a time worth
             // racing. 0 for every ride before this: nothing says otherwise.
             "ALTER TABLE sessions ADD COLUMN rider_driven INTEGER NOT NULL DEFAULT 0",
+        ],
+    },
+    Migration {
+        version: 10,
+        name: "choose a route's time of day and weather",
+        statements: &[
+            // The keys of an `atmosphere::TimeOfDay` and `Weather`, chosen
+            // beside the scenery. NULL, so every route saved before this, is
+            // the clear day the 3D view has always drawn.
+            "ALTER TABLE routes ADD COLUMN time_of_day TEXT",
+            "ALTER TABLE routes ADD COLUMN weather TEXT",
         ],
     },
 ];
@@ -952,6 +963,37 @@ mod tests {
         let routes = crate::data::db::load_routes(&pool).await.unwrap();
         assert_eq!(routes.len(), 1, "the route survived");
         assert_eq!(routes[0].scenery, crate::data::biome::Scenery::Countryside);
+    }
+
+    // ── v10: a route's conditions ───────────────────────────────────────────
+
+    #[tokio::test]
+    async fn should_keep_a_route_saved_before_v10_on_a_clear_day() {
+        let pool = empty_pool().await;
+        establish_baseline(&pool).await.unwrap();
+        set_user_version(&pool, 9).await.unwrap();
+        for m in MIGRATIONS.iter().filter(|m| m.version <= 9) {
+            for stmt in m.statements {
+                sqlx::query(*stmt).execute(&pool).await.ok();
+            }
+        }
+        sqlx::query(
+            "INSERT INTO routes (id, name, file_name, distance_m, elevation_gain_m, added_at, scenery)
+             VALUES (1, 'Alpe', 'alpe.gpx', 13800, 1071, '2026-09-01T09:00:00Z', 'mixed')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        run(&pool).await.expect("v10 applies to a v9 database");
+
+        let routes = crate::data::db::load_routes(&pool).await.unwrap();
+        assert_eq!(routes.len(), 1, "the route survived");
+        assert_eq!(routes[0].scenery, crate::data::biome::Scenery::Mixed);
+        assert_eq!(
+            routes[0].conditions,
+            crate::data::atmosphere::Conditions::default()
+        );
     }
 
     // ── v9: which route a ride was on ────────────────────────────────────────

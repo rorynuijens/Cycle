@@ -8,7 +8,7 @@ use std::rc::Rc;
 use crate::data::db::{self, SavedRoute};
 use crate::data::route::Route;
 
-use super::detail::{show_route_detail, RememberScenery};
+use super::detail::{show_route_detail, RememberWorld};
 use super::RebuildHolder;
 
 /// What a route row's buttons need.
@@ -201,7 +201,7 @@ fn build_row(route: &SavedRoute, ctx: &Rc<RouteRows>) -> adw::ActionRow {
         let file_name = file_name.clone();
         let pool = pool_open.clone();
         let (pool_settings, rt_settings) = (pool_open.clone(), rt_open.clone());
-        let remember = RememberScenery {
+        let remember = RememberWorld {
             route_id,
             pool: pool_open.clone(),
             rt_handle: rt_open.clone(),
@@ -217,12 +217,17 @@ fn build_row(route: &SavedRoute, ctx: &Rc<RouteRows>) -> adw::ActionRow {
                     .await
                     .inspect_err(|e| tracing::warn!("Could not read the route's scenery: {e}"))
                     .unwrap_or_default();
-                Ok::<_, anyhow::Error>((route, scenery))
+                let conditions = db::route_conditions(&pool, route_id)
+                    .await
+                    .inspect_err(|e| tracing::warn!("Could not read the route's conditions: {e}"))
+                    .unwrap_or_default();
+                Ok::<_, anyhow::Error>((route, scenery, conditions))
             },
             move |parsed| match parsed {
-                Ok((route, scenery)) => show_route_detail(
+                Ok((route, scenery, conditions)) => show_route_detail(
                     route,
                     scenery,
+                    conditions,
                     Some(remember),
                     (pool_settings.clone(), rt_settings.clone()),
                     parent.as_ref(),

@@ -401,6 +401,200 @@ pub const LIGHT: Light = Light {
     crack: [0.72, 0.72, 0.82],
 };
 
+/// The light of one time of day: where the sun stands, what it paints with,
+/// and how much of the biome's own sky gives way to this hour's.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Hour {
+    pub sun: [f32; 3],
+    pub light: Light,
+    pub sky_top: Rgb,
+    pub sky_horizon: Rgb,
+    pub sky_take: f32,
+    pub cloud: Rgb,
+    /// What a weather's greys are multiplied by at this hour: how bright they
+    /// come out, and how warm or blue.
+    pub ambient: Rgb,
+    /// Whether the moon and stars are out, under a clear sky.
+    pub stars: bool,
+    /// How far cue signs shine by their own light, 0–1.
+    pub sign_glow: f32,
+    /// Whether the bike's lamps are on, 0–1.
+    pub lamps: f32,
+}
+
+/// Today's world: nothing here differs from the biome's own sky and [`LIGHT`].
+pub const HOUR_DAY: Hour = Hour {
+    sun: [-0.45, 0.85, 0.40],
+    light: LIGHT,
+    sky_top: BASE.sky_top,
+    sky_horizon: BASE.sky_horizon,
+    sky_take: 0.0,
+    cloud: BASE.cloud,
+    ambient: [1.0, 1.0, 1.0],
+    stars: false,
+    sign_glow: 0.0,
+    lamps: 0.0,
+};
+
+pub const HOUR_MORNING: Hour = Hour {
+    sun: [0.75, 0.32, 0.35],
+    light: Light {
+        sunlit: [1.08, 0.97, 0.82],
+        shade: [0.46, 0.52, 0.82],
+        rim: hex(0xFFC98A),
+        haze: hex(0xC9C8E2),
+        horizon_glow: hex(0xFFE9C8),
+        ..LIGHT
+    },
+    sky_top: hex(0x8FB6E6),
+    sky_horizon: hex(0xFCE3C4),
+    sky_take: 0.8,
+    cloud: hex(0xFFF0E0),
+    ambient: [0.97, 0.95, 0.92],
+    stars: false,
+    sign_glow: 0.0,
+    lamps: 0.0,
+};
+
+pub const HOUR_EVENING: Hour = Hour {
+    sun: [-0.80, 0.22, 0.35],
+    light: Light {
+        sunlit: [1.15, 0.84, 0.62],
+        shade: [0.38, 0.38, 0.70],
+        rim: hex(0xFF9C5A),
+        haze: hex(0xC79AB8),
+        horizon_glow: hex(0xFFD29A),
+        corner: [0.70, 0.66, 0.82],
+        ..LIGHT
+    },
+    sky_top: hex(0x5B6FB0),
+    sky_horizon: hex(0xF9B27A),
+    sky_take: 0.9,
+    cloud: hex(0xFFC9A6),
+    ambient: [0.78, 0.68, 0.66],
+    stars: false,
+    sign_glow: 0.45,
+    lamps: 0.0,
+};
+
+pub const HOUR_NIGHT: Hour = Hour {
+    // The moon: low enough to be seen from the saddle when riding towards it.
+    sun: [0.55, 0.38, -0.70],
+    light: Light {
+        sunlit: [0.42, 0.50, 0.72],
+        shade: [0.18, 0.22, 0.40],
+        rim: hex(0x6C84C0),
+        haze: hex(0x1C2A4A),
+        horizon_glow: hex(0x2C3C66),
+        corner: [0.70, 0.70, 0.85],
+        ..LIGHT
+    },
+    sky_top: hex(0x0B1330),
+    sky_horizon: hex(0x1E2C50),
+    sky_take: 1.0,
+    cloud: hex(0x39456A),
+    ambient: [0.15, 0.20, 0.34],
+    stars: true,
+    sign_glow: 0.9,
+    lamps: 1.0,
+};
+
+/// What a weather lays over any hour.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Front {
+    /// How far sun and shade close on each other: 1 is no direct sun at all.
+    pub flat: f32,
+    /// What all the light is multiplied by.
+    pub dim: f32,
+    pub sky_top: Rgb,
+    pub sky_horizon: Rgb,
+    /// How much of the hour's sky gives way to this weather's.
+    pub sky_take: f32,
+    pub haze: Rgb,
+    pub cloud: Rgb,
+    /// How far drifting cloud shadows darken the sun.
+    pub cloud_shadow: f32,
+    /// What the biome's haze density is multiplied by. Never below 1: the
+    /// world's far edge has to stay hidden.
+    pub fog: f32,
+    /// How heavily rain falls, 0–1.
+    pub rain: f32,
+    /// How near the eye the haze begins, in metres.
+    pub fog_start_m: f32,
+    /// How much of the far mountains and the clouds this weather hides, 0–1.
+    pub veil: f32,
+    /// How far cue signs shine at least, under this weather, 0–1.
+    pub sign_glow: f32,
+}
+
+pub const FRONT_CLEAR: Front = Front {
+    flat: 0.0,
+    dim: 1.0,
+    sky_top: BASE.sky_top,
+    sky_horizon: BASE.sky_horizon,
+    sky_take: 0.0,
+    haze: LIGHT.haze,
+    cloud: BASE.cloud,
+    cloud_shadow: 0.6,
+    fog: 1.0,
+    rain: 0.0,
+    fog_start_m: crate::data::biome::FOG_START_M,
+    veil: 0.0,
+    sign_glow: 0.0,
+};
+
+pub const FRONT_OVERCAST: Front = Front {
+    flat: 0.85,
+    dim: 0.84,
+    sky_top: hex(0x9AA3AE),
+    sky_horizon: hex(0xC9CFD6),
+    sky_take: 0.95,
+    haze: hex(0xB4BCC6),
+    cloud: hex(0xB8BEC6),
+    cloud_shadow: 0.0,
+    fog: 1.25,
+    rain: 0.0,
+    fog_start_m: crate::data::biome::FOG_START_M,
+    veil: 0.7,
+    sign_glow: 0.15,
+};
+
+pub const FRONT_RAIN: Front = Front {
+    flat: 0.95,
+    dim: 0.68,
+    sky_top: hex(0x6C7682),
+    sky_horizon: hex(0x9CA6B0),
+    sky_take: 1.0,
+    haze: hex(0x8E9AA8),
+    cloud: hex(0x808896),
+    cloud_shadow: 0.0,
+    fog: 2.2,
+    rain: 0.8,
+    fog_start_m: 120.0,
+    veil: 0.85,
+    sign_glow: 0.35,
+};
+
+/// The night sky: its stars, the moon, and the moon's darker seas.
+pub const STAR: Rgb = hex(0xF4F6FF);
+pub const MOON: Rgb = hex(0xF2EFDC);
+pub const MOON_SEA: Rgb = hex(0xC9C8BC);
+
+/// The rain's streaks.
+pub const RAIN_STREAK: Rgb = hex(0xDCE6F2);
+
+/// The bike's lamps: white at the front, red at the back. By day they are
+/// only their lenses; at night they shine by their own light.
+pub const LAMP_FRONT: Rgb = hex(0xFFF6E2);
+pub const LAMP_REAR: Rgb = hex(0xFF2E22);
+/// The front lamp's round pool of light on the road: how bright at its
+/// middle, how far ahead of the lamp that middle is, and its radius, in
+/// metres. It is what shows the front lamp from the chase camera, which only
+/// ever sees the bike from behind.
+pub const LAMP_BEAM: f32 = 0.75;
+pub const LAMP_POOL_AHEAD_M: f32 = 4.0;
+pub const LAMP_POOL_RADIUS_M: f32 = 3.2;
+
 /// Names a biome may not override: the track and the rider look the same
 /// everywhere.
 pub const FIXED: [&str; 16] = [

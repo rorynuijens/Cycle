@@ -13,7 +13,9 @@
 
 use crate::data::animals::cuboid;
 use crate::data::athlete::ZONE_COLORS;
-use crate::data::course3d::{direction_at, position_at, Mesh, RoadPoint, MATERIAL_PLAIN};
+use crate::data::course3d::{
+    direction_at, position_at, Mesh, RoadPoint, MATERIAL_PLAIN, MATERIAL_SIGN,
+};
 use crate::data::palette;
 use crate::data::roadway::TRACK_HALF_WIDTH_M;
 
@@ -96,6 +98,7 @@ pub fn sign(road: &[RoadPoint], s: &Sign, look: Look) -> Mesh {
     let (rx, rz) = (-fz, fx);
     let p = &palette::BASE;
     let c = |rgb: [f32; 3]| [rgb[0], rgb[1], rgb[2], MATERIAL_PLAIN];
+    let shining = |rgb: [f32; 3]| [rgb[0], rgb[1], rgb[2], MATERIAL_SIGN];
     let zone = zone_rgb(s.zone);
     let ink = if luminance(zone) < 0.45 {
         p.banner
@@ -153,7 +156,7 @@ pub fn sign(road: &[RoadPoint], s: &Sign, look: Look) -> Mesh {
     add(
         [mid - half_w, low, face],
         [mid + half_w, high, -face],
-        c(zone),
+        shining(zone),
     );
     for (lo, hi) in text_blocks(
         &s.label,
@@ -164,7 +167,7 @@ pub fn sign(road: &[RoadPoint], s: &Sign, look: Look) -> Mesh {
         add(
             [mid + lo[0], centre_up + lo[1], face - PROUD_M],
             [mid + hi[0], centre_up + hi[1], face],
-            c(ink),
+            shining(ink),
         );
     }
 
@@ -511,6 +514,23 @@ mod tests {
         assert!(!sign(&road(), &sign_at(200.0, "GO", 99), Look::Gantry)
             .vertices
             .is_empty());
+    }
+
+    #[test]
+    fn should_light_the_panel_and_its_letters_but_not_the_posts_or_the_stripe() {
+        let p = &palette::BASE;
+        let m = sign(&road(), &sign_at(200.0, "GO", 5), Look::Gantry);
+        let zone = zone_rgb(5);
+        let material_of = |rgb: [f32; 3], wanted: f32| {
+            m.vertices
+                .iter()
+                .any(|v| v.colour[..3] == rgb && v.colour[3] == wanted)
+        };
+        assert!(material_of(zone, MATERIAL_SIGN), "the panel");
+        assert!(material_of(p.banner, MATERIAL_SIGN), "the letters");
+        assert!(material_of(zone, MATERIAL_PLAIN), "the stripe");
+        assert!(material_of(p.concrete, MATERIAL_PLAIN), "the posts");
+        assert!(!material_of(p.concrete, MATERIAL_SIGN), "a post lit up");
     }
 
     #[test]

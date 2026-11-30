@@ -8,6 +8,7 @@ use gtk::glib;
 use sqlx::SqlitePool;
 use std::rc::Rc;
 
+use crate::data::atmosphere::{TimeOfDay, Weather};
 use crate::data::biome::{Scenery, WorldLook};
 use crate::data::settings::{self, AmbientSound, TrainingSettings};
 use crate::ui::spawn_write;
@@ -120,6 +121,32 @@ pub fn build(
         )
         .build();
     world_group.add(&scenery_row);
+    let time_labels: Vec<&str> = TimeOfDay::CHOICES.iter().map(|t| t.label()).collect();
+    let time_row = adw::ComboRow::builder()
+        .title("Workout Time of Day")
+        .subtitle("Routes keep the time picked for each of them")
+        .model(&gtk::StringList::new(&time_labels))
+        .selected(
+            TimeOfDay::CHOICES
+                .iter()
+                .position(|t| *t == workout_look.conditions.time)
+                .unwrap_or(0) as u32,
+        )
+        .build();
+    world_group.add(&time_row);
+    let weather_labels: Vec<&str> = Weather::CHOICES.iter().map(|w| w.label()).collect();
+    let weather_row = adw::ComboRow::builder()
+        .title("Workout Weather")
+        .subtitle("Routes keep the weather picked for each of them")
+        .model(&gtk::StringList::new(&weather_labels))
+        .selected(
+            Weather::CHOICES
+                .iter()
+                .position(|w| *w == workout_look.conditions.weather)
+                .unwrap_or(0) as u32,
+        )
+        .build();
+    world_group.add(&weather_row);
     let animals_row = adw::SwitchRow::builder()
         .title("Animals")
         .subtitle("Herds, birds and animal encounters, on every route and workout")
@@ -232,6 +259,36 @@ pub fn build(
                 &pool,
                 "the workout scenery",
                 move |pool| async move { settings::set_workout_scenery(&pool, picked).await },
+            );
+        });
+    }
+    {
+        let pool = pool.clone();
+        let rt_handle = rt_handle.clone();
+        time_row.connect_selected_notify(move |row| {
+            let Some(&picked) = TimeOfDay::CHOICES.get(row.selected() as usize) else {
+                return;
+            };
+            spawn_write(
+                &rt_handle,
+                &pool,
+                "the workout time of day",
+                move |pool| async move { settings::set_workout_time_of_day(&pool, picked).await },
+            );
+        });
+    }
+    {
+        let pool = pool.clone();
+        let rt_handle = rt_handle.clone();
+        weather_row.connect_selected_notify(move |row| {
+            let Some(&picked) = Weather::CHOICES.get(row.selected() as usize) else {
+                return;
+            };
+            spawn_write(
+                &rt_handle,
+                &pool,
+                "the workout weather",
+                move |pool| async move { settings::set_workout_weather(&pool, picked).await },
             );
         });
     }

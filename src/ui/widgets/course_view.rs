@@ -25,6 +25,7 @@ use std::sync::OnceLock;
 
 use crate::audio;
 use crate::data::ambience;
+use crate::data::atmosphere::Atmosphere;
 use crate::data::biome;
 use crate::data::course3d::{self, CameraPose, CourseScene, Mat4, Mesh, RiderPose, Sky};
 use crate::data::cue_signs;
@@ -48,10 +49,6 @@ const MIN_HFOV_DEG: f32 = 114.0;
 const NEAR_M: f32 = 0.5;
 /// Past the mountains on the horizon.
 const FAR_M: f32 = 9_000.0;
-
-/// Where the sun is: high in the south-west, so slopes facing it are lit
-/// and slopes facing away fall into shade. Not normalised here; the shader does.
-const SUN_DIR: [f32; 3] = [-0.45, 0.85, 0.40];
 
 /// The clouds drift round the sky this fast, in radians a second.
 const CLOUD_DRIFT: f32 = 0.0025;
@@ -352,6 +349,18 @@ uniform vec3 u_haze;
 uniform vec3 u_patch_cool;
 uniform vec3 u_patch_warm;
 uniform vec3 u_crack;
+uniform vec3 u_cloud;
+uniform float u_cloud_shadow;
+uniform float u_veil;
+uniform float u_sign_glow;
+// The bike's lamps: 0 by day. The front one lights a round pool of road
+// u_lamp_pool.x ahead of u_lamp_at along u_lamp_dir (flat, unit length),
+// u_lamp_pool.y across.
+uniform float u_lamp;
+uniform vec3 u_lamp_at;
+uniform vec2 u_lamp_dir;
+uniform vec3 u_lamp_light;
+uniform vec2 u_lamp_pool;
 // 1 but for the ghost rider, drawn see-through.
 uniform float u_alpha;
 out vec4 frag;
@@ -456,16 +465,22 @@ void main() {
             * sin(v_world.z * 0.17 - v_world.x * 0.07 - u_time * 1.1);
         c = mix(c, u_foam, 0.35 * step(0.55, w));
     }
+    if (material == 9.0) {
+        // Stars and the moon shine by their own light.
+        frag = vec4(c, 1.0);
+        return;
+    }
     if (material == 6.0) {
         // Clouds: white, a little shade underneath, no haze.
-        frag = vec4(c * (0.9 + 0.1 * clamp(n.y, 0.0, 1.0)) - 0.06 * clamp(-n.y, 0.0, 1.0), 1.0);
+        vec3 puff = u_cloud * (c * (0.9 + 0.1 * clamp(n.y, 0.0, 1.0)) - 0.06 * clamp(-n.y, 0.0, 1.0));
+        frag = vec4(mix(puff, mix(u_horizon, u_zenith, 0.6), u_veil), 1.0);
         return;
     }
     float sunward = smoothstep(0.0, 0.45, dot(n, normalize(u_sun)));
     // Big, soft cloud shadows: smaller ones read as camouflage on a hill.
     vec2 q = v_world.xz / 420.0 + vec2(u_time * 0.004, u_time * 0.0015);
     float cloud = smoothstep(0.5, 0.8, 0.7 * noise2(q) + 0.3 * noise2(q * 2.1 + 7.0));
-    sunward *= 1.0 - 0.6 * cloud;
+    sunward *= 1.0 - u_cloud_shadow * cloud;
     vec3 lit = c * mix(u_shade, u_sunlit, sunward);
     lit += c * u_zenith * 0.10 * max(n.y, 0.0);
     // The glow is for walls, trunks and crowns, not the ground: at a low
@@ -475,8 +490,25 @@ void main() {
     if (material == 5.0) {
         // Far mountains: pale and blue with distance, palest at their feet.
         float up = clamp((v_rel.y + 120.0) / 1100.0, 0.0, 1.0);
-        frag = vec4(mix(lit, mix(u_horizon, u_haze, 0.6), mix(0.72, 0.32, up)), 1.0);
+        vec3 far_rock = mix(lit, mix(u_horizon, u_haze, 0.6), mix(0.72, 0.32, up));
+        frag = vec4(mix(far_rock, u_horizon, u_veil), 1.0);
         return;
+    }
+    // A cue sign's face shines by its own light after dark.
+    if (material == 10.0) lit = mix(lit, c, u_sign_glow);
+    // A bike lamp's lens shines by its own light after dark.
+    if (material == 11.0) lit = mix(lit, c, u_lamp);
+    if (u_lamp > 0.0) {
+        // The front lamp's pool on the road ahead: round, brightest in its
+        // middle and fading softly to its rim. Only what stands about road
+        // height is lit, not a hillside above it.
+        vec3 to = v_world - u_lamp_at;
+        float along = dot(to.xz, u_lamp_dir);
+        float across = dot(to.xz, vec2(-u_lamp_dir.y, u_lamp_dir.x));
+        float off_middle = length(vec2(along - u_lamp_pool.x, across));
+        float pool = (1.0 - smoothstep(0.2 * u_lamp_pool.y, u_lamp_pool.y, off_middle))
+            * (1.0 - smoothstep(0.5, 2.5, abs(to.y + 0.85)));
+        lit += c * u_lamp_light * (u_lamp * pool);
     }
     lit = mix(lit, u_haze, 0.6 * (1.0 - exp(-away / 450.0)));
     float k = max(away - u_fog_start, 0.0) * u_fog_density;
@@ -531,9 +563,24 @@ precision highp sampler2D;
 in vec2 v_uv;
 uniform sampler2D u_colour;
 uniform vec3 u_corner;
+uniform vec3 u_streak;
+uniform float u_rain;
+uniform float u_time;
 out vec4 frag;
 void main() {
     vec3 c = texture(u_colour, v_uv).rgb;
+    if (u_rain > 0.0) {
+        // Rain: thin streaks falling a column at a time, each at its own pace.
+        float across = v_uv.x + v_uv.y * 0.05;
+        float column = floor(across * 200.0);
+        float h = fract(sin(column * 12.9898) * 43758.5453);
+        float fall = fract(v_uv.y * (0.8 + 0.5 * h) + u_time * (1.8 + h) + h * 7.0);
+        // Thin at any size: about a pixel and a half across, wherever it is.
+        float off = abs(fract(across * 200.0) - 0.5) / (200.0 * fwidth(across));
+        float thin = 1.0 - smoothstep(0.4, 1.1, off);
+        float streak = thin * smoothstep(0.86, 1.0, fall) * step(0.35, h);
+        c = mix(c, u_streak, 0.38 * u_rain * streak);
+    }
     float grey = dot(c, vec3(0.299, 0.587, 0.114));
     c = mix(vec3(grey), c, 1.08);
     vec2 off = v_uv - vec2(0.5, 0.55);
@@ -673,6 +720,8 @@ impl Glide {
 /// Everything living in the GL context. Created on realize, dropped on
 /// unrealize — the context and everything in it go together.
 struct GlState {
+    /// The time of day and the weather the world is painted under.
+    atmosphere: Atmosphere,
     gl: glow::Context,
     program: glow::Program,
     sky_program: glow::Program,
@@ -690,6 +739,7 @@ struct GlState {
     /// none of it.
     horizons: Vec<MeshGl>,
     clouds: MeshGl,
+    night_sky: MeshGl,
     rider_body: MeshGl,
     rider_leg: MeshGl,
     /// The ghost rider: the rider's shape in the ghost's colours.
@@ -746,6 +796,15 @@ struct SceneUniforms {
     horizon: Uniform,
     zenith: Uniform,
     sun: Uniform,
+    cloud: Uniform,
+    cloud_shadow: Uniform,
+    veil: Uniform,
+    sign_glow: Uniform,
+    lamp: Uniform,
+    lamp_at: Uniform,
+    lamp_dir: Uniform,
+    lamp_light: Uniform,
+    lamp_pool: Uniform,
     foam: Uniform,
     fog_start: Uniform,
     fog_density: Uniform,
@@ -774,6 +833,15 @@ impl SceneUniforms {
             horizon: at("u_horizon"),
             zenith: at("u_zenith"),
             sun: at("u_sun"),
+            cloud: at("u_cloud"),
+            cloud_shadow: at("u_cloud_shadow"),
+            veil: at("u_veil"),
+            sign_glow: at("u_sign_glow"),
+            lamp: at("u_lamp"),
+            lamp_at: at("u_lamp_at"),
+            lamp_dir: at("u_lamp_dir"),
+            lamp_light: at("u_lamp_light"),
+            lamp_pool: at("u_lamp_pool"),
             foam: at("u_foam"),
             fog_start: at("u_fog_start"),
             fog_density: at("u_fog_density"),
@@ -794,8 +862,16 @@ impl SceneUniforms {
     }
 
     /// Set every one for a frame. The model starts as the identity.
-    unsafe fn set(&self, gl: &glow::Context, mvp: &Mat4, eye: &[f32; 3], sky: &Sky, time_s: f32) {
-        let light = &palette::LIGHT;
+    unsafe fn set(
+        &self,
+        gl: &glow::Context,
+        mvp: &Mat4,
+        eye: &[f32; 3],
+        sky: &Sky,
+        atmosphere: &Atmosphere,
+        time_s: f32,
+    ) {
+        let light = &atmosphere.light;
         gl.uniform_3_f32_slice(self.sunlit.as_ref(), &light.sunlit);
         gl.uniform_3_f32_slice(self.shade.as_ref(), &light.shade);
         gl.uniform_3_f32_slice(self.rim.as_ref(), &light.rim);
@@ -809,9 +885,13 @@ impl SceneUniforms {
         gl.uniform_3_f32_slice(self.eye.as_ref(), eye);
         gl.uniform_3_f32_slice(self.horizon.as_ref(), &sky.horizon);
         gl.uniform_3_f32_slice(self.zenith.as_ref(), &sky.top);
-        gl.uniform_3_f32_slice(self.sun.as_ref(), &SUN_DIR);
+        gl.uniform_3_f32_slice(self.sun.as_ref(), &atmosphere.sun);
+        gl.uniform_3_f32_slice(self.cloud.as_ref(), &atmosphere.cloud);
+        gl.uniform_1_f32(self.cloud_shadow.as_ref(), atmosphere.cloud_shadow);
+        gl.uniform_1_f32(self.veil.as_ref(), atmosphere.veil);
+        gl.uniform_1_f32(self.sign_glow.as_ref(), atmosphere.sign_glow);
         gl.uniform_3_f32_slice(self.foam.as_ref(), &palette::BASE.foam);
-        gl.uniform_1_f32(self.fog_start.as_ref(), biome::FOG_START_M);
+        gl.uniform_1_f32(self.fog_start.as_ref(), atmosphere.fog_start_m);
         gl.uniform_1_f32(self.fog_density.as_ref(), sky.fog_density);
         gl.uniform_1_f32(self.time.as_ref(), time_s);
         gl.uniform_1_f32(self.orbit.as_ref(), props::ORBIT_M);
@@ -822,6 +902,25 @@ impl SceneUniforms {
             crate::data::kit::HUB_Y,
         );
         gl.uniform_1_f32(self.legs.as_ref(), crate::data::kit::LEGS_TOP);
+    }
+
+    /// The bike's lamps for a frame: on or off with the hour, and the front
+    /// one's light leaving the bike where it is now.
+    unsafe fn set_lamp(&self, gl: &glow::Context, atmosphere: &Atmosphere, rider: &RiderPose) {
+        gl.uniform_1_f32(self.lamp.as_ref(), atmosphere.lamps);
+        let beam = palette::LAMP_FRONT.map(|c| c * palette::LAMP_BEAM);
+        gl.uniform_3_f32_slice(self.lamp_light.as_ref(), &beam);
+        gl.uniform_2_f32(
+            self.lamp_pool.as_ref(),
+            palette::LAMP_POOL_AHEAD_M,
+            palette::LAMP_POOL_RADIUS_M,
+        );
+        // The front lamp where it is on the bike, and which way the bike
+        // faces, flat.
+        let lamp_at = course3d::transform(&course3d::rider_model(rider), rider::FRONT_LAMP);
+        gl.uniform_3_f32(self.lamp_at.as_ref(), lamp_at[0], lamp_at[1], lamp_at[2]);
+        let (sin, cos) = rider.yaw.sin_cos();
+        gl.uniform_2_f32(self.lamp_dir.as_ref(), cos, sin);
     }
 }
 
@@ -837,6 +936,9 @@ struct Uniforms {
     p_wind: Uniform,
     finish_colour: Uniform,
     finish_corner: Uniform,
+    finish_streak: Uniform,
+    finish_rain: Uniform,
+    finish_time: Uniform,
     hud_image: Uniform,
 }
 
@@ -1451,7 +1553,9 @@ impl Inner {
         if self.needs_upload.get() {
             self.needs_upload.set(false);
             let scene = self.scene.borrow();
-            state.upload(scene.as_ref(), self.look.get().animals);
+            let look = self.look.get();
+            state.upload(scene.as_ref(), look.animals);
+            state.atmosphere = Atmosphere::of(look.conditions.time, look.conditions.weather);
         }
 
         let scale = area.scale_factor();
@@ -1743,6 +1847,7 @@ impl GlState {
                 .map(|_| MeshGl::new(&gl, &empty))
                 .collect::<Result<Vec<_>, _>>()?;
             let clouds = MeshGl::new(&gl, &empty)?;
+            let night_sky = MeshGl::new(&gl, &empty)?;
             let rider_body = MeshGl::faceted(&gl, &rider::body(&rider::Avatar::default()))?;
             let rider_leg = MeshGl::faceted(&gl, &rider::leg(&rider::Avatar::default()))?;
             let ghost_body = MeshGl::faceted(&gl, &rider::body(&rider::Avatar::ghost()))?;
@@ -1764,9 +1869,13 @@ impl GlState {
                 p_wind: at(prop_program, "u_wind"),
                 finish_colour: at(finish_program, "u_colour"),
                 finish_corner: at(finish_program, "u_corner"),
+                finish_streak: at(finish_program, "u_streak"),
+                finish_rain: at(finish_program, "u_rain"),
+                finish_time: at(finish_program, "u_time"),
                 hud_image: at(hud_program, "u_hud"),
             };
             Ok(Self {
+                atmosphere: Atmosphere::default(),
                 gl,
                 program,
                 sky_program,
@@ -1778,6 +1887,7 @@ impl GlState {
                 world,
                 horizons,
                 clouds,
+                night_sky,
                 rider_body,
                 rider_leg,
                 ghost_body,
@@ -1831,6 +1941,8 @@ impl GlState {
             horizon.replace(&self.gl, mesh);
         }
         self.clouds.replace(&self.gl, scene.map(|s| &s.clouds));
+        self.night_sky
+            .replace(&self.gl, scene.map(|s| &s.night_sky));
     }
 
     /// Send this frame's encounter animals, shape by shape. A frame with
@@ -1885,6 +1997,8 @@ impl GlState {
         time_s: f32,
         live: &[Prop],
     ) {
+        let atmosphere = self.atmosphere;
+        let sky = atmosphere.sky(sky);
         self.upload_live(live);
         // Logged on the first frame that has a scene to draw, which is the
         // one that matters if the rider sees only sky.
@@ -1934,7 +2048,7 @@ impl GlState {
             gl.use_program(Some(self.sky_program));
             gl.uniform_3_f32_slice(u.sky_horizon.as_ref(), &sky.horizon);
             gl.uniform_3_f32_slice(u.sky_zenith.as_ref(), &sky.top);
-            gl.uniform_3_f32_slice(u.sky_glow.as_ref(), &palette::LIGHT.horizon_glow);
+            gl.uniform_3_f32_slice(u.sky_glow.as_ref(), &atmosphere.light.horizon_glow);
             gl.bind_vertex_array(Some(self.empty_vao));
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
 
@@ -1948,12 +2062,18 @@ impl GlState {
                 gl.enable(glow::DEPTH_TEST);
                 gl.depth_func(glow::LEQUAL);
                 gl.use_program(Some(self.program));
-                u.scene.set(gl, &mvp, &camera.eye, &sky, time_s);
+                u.scene
+                    .set(gl, &mvp, &camera.eye, &sky, &atmosphere, time_s);
+                u.scene.set_lamp(gl, &atmosphere, &rider_pose);
 
                 // The horizon, around the eye: mountains, and the clouds
                 // drifting slowly round. Then depth is cleared, so the world
                 // always stands in front of it.
                 let around = course3d::translation(camera.eye);
+                if atmosphere.stars {
+                    gl.uniform_matrix_4_f32_slice(u.scene.model.as_ref(), false, &around);
+                    self.night_sky.draw(gl);
+                }
                 // Each biome's horizon at its height: on a mixed ride one
                 // sinks into the haze as the next rises out of it.
                 for (k, horizon) in self.horizons.iter().enumerate() {
@@ -1987,7 +2107,9 @@ impl GlState {
                 );
 
                 gl.use_program(Some(self.prop_program));
-                u.props.set(gl, &mvp, &camera.eye, &sky, time_s);
+                u.props
+                    .set(gl, &mvp, &camera.eye, &sky, &atmosphere, time_s);
+                u.props.set_lamp(gl, &atmosphere, &rider_pose);
                 gl.uniform_2_f32(u.p_wind.as_ref(), self.wind[0], self.wind[1]);
                 // Which way the camera looks, flat, and how wide: chunks
                 // wholly behind it or off to a side are not drawn. A little
@@ -2056,7 +2178,10 @@ impl GlState {
             gl.active_texture(glow::TEXTURE0);
             gl.bind_texture(glow::TEXTURE_2D, Some(colour_tex));
             gl.uniform_1_i32(u.finish_colour.as_ref(), 0);
-            gl.uniform_3_f32_slice(u.finish_corner.as_ref(), &palette::LIGHT.corner);
+            gl.uniform_3_f32_slice(u.finish_corner.as_ref(), &atmosphere.light.corner);
+            gl.uniform_3_f32_slice(u.finish_streak.as_ref(), &palette::RAIN_STREAK);
+            gl.uniform_1_f32(u.finish_rain.as_ref(), atmosphere.rain);
+            gl.uniform_1_f32(u.finish_time.as_ref(), time_s);
             gl.bind_vertex_array(Some(self.empty_vao));
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
             gl.bind_vertex_array(None);
@@ -2209,6 +2334,7 @@ impl GlState {
         for mesh in [
             &self.world,
             &self.clouds,
+            &self.night_sky,
             &self.rider_body,
             &self.rider_leg,
             &self.ghost_body,
@@ -3187,6 +3313,18 @@ mod offscreen {
                 live.clear();
             }
             state.upload(Some(&scene), animals);
+            // CYCLE_3D_HOUR=<morning|day|evening|night>
+            // CYCLE_3D_WEATHER=<clear|overcast|rain>
+            state.atmosphere = Atmosphere::of(
+                std::env::var("CYCLE_3D_HOUR")
+                    .ok()
+                    .map(|k| crate::data::atmosphere::TimeOfDay::from_key(&k).expect("an hour"))
+                    .unwrap_or_default(),
+                std::env::var("CYCLE_3D_WEATHER")
+                    .ok()
+                    .map(|k| crate::data::atmosphere::Weather::from_key(&k).expect("a weather"))
+                    .unwrap_or_default(),
+            );
             // CYCLE_3D_GTK_STATE=1 leaves the context as GTK's renderer
             // leaves it — depth cleared to 0, depth test on — which once
             // showed the rider nothing but sky.

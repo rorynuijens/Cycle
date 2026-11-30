@@ -9,7 +9,7 @@
 
 use crate::data::animals::cuboid;
 use crate::data::biome::{HorizonKind, HorizonRules};
-use crate::data::course3d::{Mesh, Vertex, MATERIAL_BACKDROP, MATERIAL_CLOUD};
+use crate::data::course3d::{Mesh, Vertex, MATERIAL_BACKDROP, MATERIAL_CLOUD, MATERIAL_NIGHT_SKY};
 use crate::data::palette::{self, Palette};
 use crate::data::world::splitmix;
 
@@ -171,6 +171,145 @@ pub fn clouds(seed: u64) -> Mesh {
     m
 }
 
+/// The stars and moon hang this far from the eye: beyond every mountain.
+pub const NIGHT_SKY_M: f32 = 7_000.0;
+/// How many stars are in the sky.
+const STARS: u64 = 420;
+/// Stars this near the horizon would only sit in its haze.
+const STAR_LOW_DEG: f32 = 4.0;
+/// How wide the moon looks from the middle to its edge. Well above the real
+/// quarter of a degree: it has to read as the moon from the saddle.
+const MOON_RADIUS_DEG: f32 = 2.6;
+const MOON_SIDES: usize = 18;
+
+fn normalised(p: [f32; 3]) -> [f32; 3] {
+    let l = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
+    [p[0] / l, p[1] / l, p[2] / l]
+}
+
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+/// Two ways across a face looking back along `way` at the eye.
+fn face(way: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+    let across = normalised(cross(way, [0.0, 1.0, 0.0]));
+    (across, cross(across, way))
+}
+
+/// A flat many-sided shape on the sky at `at`: `size` across the sky, its
+/// corners from `corner`, which takes the angle round it and gives a radius.
+fn sky_patch(
+    m: &mut Mesh,
+    way: [f32; 3],
+    at: f32,
+    sides: usize,
+    size: f32,
+    rgb: impl Fn(usize) -> [f32; 3],
+    corner: impl Fn(usize) -> f32,
+) {
+    let (across, up) = face(way);
+    let centre = [way[0] * at, way[1] * at, way[2] * at];
+    let on = |a: f32, r: f32| {
+        [
+            centre[0] + (across[0] * a.cos() + up[0] * a.sin()) * r,
+            centre[1] + (across[1] * a.cos() + up[1] * a.sin()) * r,
+            centre[2] + (across[2] * a.cos() + up[2] * a.sin()) * r,
+        ]
+    };
+    for s in 0..sides {
+        let step = std::f32::consts::TAU / sides as f32;
+        let colour = rgb(s);
+        let mid = push(m, centre, colour, MATERIAL_NIGHT_SKY);
+        let a = push(
+            m,
+            on(s as f32 * step, size * corner(s)),
+            colour,
+            MATERIAL_NIGHT_SKY,
+        );
+        let t = (s + 1) % sides;
+        let b = push(
+            m,
+            on(t as f32 * step, size * corner(t)),
+            colour,
+            MATERIAL_NIGHT_SKY,
+        );
+        m.indices.extend_from_slice(&[mid, a, b]);
+    }
+}
+
+/// The night sky, seeded by `seed`: stars over the whole dome and the moon
+/// standing in `moon_way`, where the moonlight comes from. Clear of the moon
+/// itself, and fainter towards the horizon.
+pub fn night_sky(seed: u64, moon_way: [f32; 3]) -> Mesh {
+    let mut m = Mesh::default();
+    let moon_way = normalised(moon_way);
+    let low = STAR_LOW_DEG.to_radians().sin();
+    for k in 0..STARS {
+        let h = splitmix(seed ^ 0x57A2 ^ k);
+        let azimuth = unit(h) * std::f32::consts::TAU;
+        // Even over the dome, not bunched overhead.
+        let y = low + (1.0 - low) * unit(h.rotate_left(11));
+        let flat = (1.0 - y * y).sqrt();
+        let way = [flat * azimuth.cos(), y, flat * azimuth.sin()];
+        let near_moon = way[0] * moon_way[0] + way[1] * moon_way[1] + way[2] * moon_way[2];
+        if near_moon > (MOON_RADIUS_DEG * 2.0).to_radians().cos() {
+            continue;
+        }
+        // Mostly faint, a few bright: a sky, not a grid of dots.
+        let bright = unit(h.rotate_left(23)).powi(3);
+        let size = 11.0 + 17.0 * bright;
+        let glow = (0.45 + 0.55 * bright) * (0.5 + 0.5 * (y / 0.35).min(1.0));
+        let colour = [
+            palette::STAR[0] * glow,
+            palette::STAR[1] * glow,
+            palette::STAR[2] * glow,
+        ];
+        sky_patch(&mut m, way, NIGHT_SKY_M, 4, size, |_| colour, |_| 1.0);
+    }
+    let radius = NIGHT_SKY_M * MOON_RADIUS_DEG.to_radians().tan();
+    sky_patch(
+        &mut m,
+        moon_way,
+        NIGHT_SKY_M,
+        MOON_SIDES,
+        radius,
+        // Each facet a shade of its own, like every other low-poly face.
+        |s| {
+            let k = 0.97 + 0.05 * unit(splitmix(seed ^ 0x300D ^ s as u64));
+            [
+                palette::MOON[0] * k,
+                palette::MOON[1] * k,
+                palette::MOON[2] * k,
+            ]
+        },
+        |_| 1.0,
+    );
+    // Its seas: a few darker shapes, a little in front of the disc.
+    let (across, up) = face(moon_way);
+    for (dx, dy, r) in [(-0.3, 0.3, 0.34), (0.28, 0.12, 0.26), (-0.05, -0.38, 0.22)] {
+        let way = normalised([
+            moon_way[0] + (across[0] * dx + up[0] * dy) * MOON_RADIUS_DEG.to_radians().tan(),
+            moon_way[1] + (across[1] * dx + up[1] * dy) * MOON_RADIUS_DEG.to_radians().tan(),
+            moon_way[2] + (across[2] * dx + up[2] * dy) * MOON_RADIUS_DEG.to_radians().tan(),
+        ]);
+        sky_patch(
+            &mut m,
+            way,
+            NIGHT_SKY_M - 40.0,
+            7,
+            radius * r,
+            |_| palette::MOON_SEA,
+            |s| 0.8 + 0.3 * unit(splitmix(seed ^ 0x5EA ^ s as u64)),
+        );
+    }
+    m
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -277,6 +416,61 @@ mod tests {
             assert!(v.pos[1] > 50.0, "a cloud at {:?}", v.pos);
             assert_eq!(v.colour[3], MATERIAL_CLOUD);
         }
+    }
+
+    const MOON_WAY: [f32; 3] = palette::HOUR_NIGHT.sun;
+
+    #[test]
+    fn should_hang_every_star_above_the_horizon_and_beyond_the_mountains() {
+        let m = night_sky(9, MOON_WAY);
+        assert!(!m.vertices.is_empty());
+        for v in &m.vertices {
+            assert_eq!(v.colour[3], MATERIAL_NIGHT_SKY);
+            assert!(v.pos[1] > 0.0, "below the horizon: {:?}", v.pos);
+            let away = (v.pos[0].powi(2) + v.pos[1].powi(2) + v.pos[2].powi(2)).sqrt();
+            assert!(away > MOUNTAINS_TO_M, "{away} m");
+            // Inside the view's far plane of 9 km.
+            assert!(away < 9_000.0, "{away} m");
+        }
+    }
+
+    #[test]
+    fn should_stand_the_moon_where_its_light_comes_from() {
+        let m = night_sky(9, MOON_WAY);
+        // Its seas are one colour and only theirs, so they find the moon.
+        let seas: Vec<&Vertex> = m
+            .vertices
+            .iter()
+            .filter(|v| v.colour[..3] == palette::MOON_SEA)
+            .collect();
+        assert!(!seas.is_empty());
+        let way = normalised(MOON_WAY);
+        for v in seas {
+            let p = normalised(v.pos);
+            let cos = p[0] * way[0] + p[1] * way[1] + p[2] * way[2];
+            assert!(cos.acos().to_degrees() < MOON_RADIUS_DEG, "{:?}", v.pos);
+        }
+    }
+
+    #[test]
+    fn should_keep_stars_off_the_moon() {
+        let m = night_sky(9, MOON_WAY);
+        let way = normalised(MOON_WAY);
+        let moon_rgb = |c: &[f32]| c[0] > c[2] + 0.02;
+        for v in m.vertices.iter().filter(|v| !moon_rgb(&v.colour)) {
+            let p = normalised(v.pos);
+            let cos = p[0] * way[0] + p[1] * way[1] + p[2] * way[2];
+            assert!(cos.acos().to_degrees() > MOON_RADIUS_DEG, "{:?}", v.pos);
+        }
+    }
+
+    #[test]
+    fn should_build_the_same_night_for_the_same_seed() {
+        assert_eq!(night_sky(5, MOON_WAY), night_sky(5, MOON_WAY));
+        assert_ne!(night_sky(5, MOON_WAY), night_sky(6, MOON_WAY));
+        let m = night_sky(5, MOON_WAY);
+        let n = m.vertices.len() as u32;
+        assert!(m.indices.iter().all(|&i| i < n));
     }
 
     #[test]

@@ -29,7 +29,7 @@ use crate::data::workout::{Workout, WorkoutCategory};
 use crate::ui::widgets::zone_color::{category_zone_rgb, zone_swatch};
 
 use crate::data::biome::Scenery;
-use detail::{show_route_detail, RememberScenery};
+use detail::{show_route_detail, RememberWorld};
 use editor::show_workout_editor;
 use filter::Filter;
 use routes::{save_route_to_library, RouteRows};
@@ -618,7 +618,7 @@ fn connect_gpx(
                         // Keep the route: copy the GPX into the library so
                         // it can be ridden again without finding the file.
                         // The window opens once the route is saved, so a
-                        // scenery picked in it is remembered for the route.
+                        // world picked in it is remembered for the route.
                         let parent = parent_for_closure.clone();
                         let on_start = Rc::clone(&on_start_route_inner);
                         let (pool, rt) = (pool_gpx_inner.clone(), rt_gpx_inner.clone());
@@ -632,7 +632,7 @@ fn connect_gpx(
                             Rc::clone(&reload_routes_inner),
                             Rc::clone(&on_toast_inner),
                             Box::new(move |saved_id| {
-                                let remember = saved_id.map(|route_id| RememberScenery {
+                                let remember = saved_id.map(|route_id| RememberWorld {
                                     route_id,
                                     pool,
                                     rt_handle: rt,
@@ -640,6 +640,7 @@ fn connect_gpx(
                                 show_route_detail(
                                     route_shown,
                                     Scenery::default(),
+                                    Default::default(),
                                     remember,
                                     settings,
                                     parent.as_ref(),

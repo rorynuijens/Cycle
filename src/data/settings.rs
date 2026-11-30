@@ -18,6 +18,7 @@
 use anyhow::Result;
 use sqlx::SqlitePool;
 
+use super::atmosphere::{Conditions, TimeOfDay, Weather};
 use super::biome::{Scenery, WorldLook};
 use super::db;
 use super::training_profile::TrainingProfile;
@@ -40,6 +41,9 @@ pub mod keys {
     pub const ANIMALS_3D: &str = "view3d.animals";
     /// The scenery every workout is ridden through in 3D.
     pub const WORKOUT_SCENERY: &str = "view3d.workout_scenery";
+    /// The time of day and weather every workout is ridden under in 3D.
+    pub const WORKOUT_TIME_OF_DAY: &str = "view3d.workout_time_of_day";
+    pub const WORKOUT_WEATHER: &str = "view3d.workout_weather";
     /// Whether the workout page last showed the 3D road in place of its graph.
     pub const WORKOUT_ROAD: &str = "view3d.workout_road";
     /// The sound of the land the 3D road passes through, and how loud.
@@ -200,12 +204,35 @@ pub async fn set_workout_scenery(pool: &SqlitePool, scenery: Scenery) -> Result<
     db::set_setting(pool, keys::WORKOUT_SCENERY, scenery.key()).await
 }
 
-/// How a workout's 3D world looks: its scenery, and the animals switch every
-/// 3D ride shares.
+/// The time of day and weather workouts are ridden under: one choice for them
+/// all, as the scenery is. A clear day until the rider picks otherwise, or when
+/// what is stored is not a choice there is.
+pub async fn workout_conditions(pool: &SqlitePool) -> Result<Conditions> {
+    Ok(Conditions::from_keys(
+        db::get_setting(pool, keys::WORKOUT_TIME_OF_DAY)
+            .await?
+            .as_deref(),
+        db::get_setting(pool, keys::WORKOUT_WEATHER)
+            .await?
+            .as_deref(),
+    ))
+}
+
+pub async fn set_workout_time_of_day(pool: &SqlitePool, time: TimeOfDay) -> Result<()> {
+    db::set_setting(pool, keys::WORKOUT_TIME_OF_DAY, time.key()).await
+}
+
+pub async fn set_workout_weather(pool: &SqlitePool, weather: Weather) -> Result<()> {
+    db::set_setting(pool, keys::WORKOUT_WEATHER, weather.key()).await
+}
+
+/// How a workout's 3D world looks: its scenery and conditions, and the animals
+/// switch every 3D ride shares.
 pub async fn workout_look(pool: &SqlitePool) -> Result<WorldLook> {
     Ok(WorldLook {
         scenery: workout_scenery(pool).await?,
         animals: animals_3d(pool).await?,
+        conditions: workout_conditions(pool).await?,
     })
 }
 
@@ -759,6 +786,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn should_ride_workouts_on_a_clear_day_until_other_conditions_are_picked() {
+        let pool = test_pool().await;
+        assert_eq!(
+            workout_look(&pool).await.unwrap().conditions,
+            Conditions::default()
+        );
+        set_workout_time_of_day(&pool, TimeOfDay::Evening)
+            .await
+            .unwrap();
+        set_workout_weather(&pool, Weather::Rain).await.unwrap();
+        assert_eq!(
+            workout_look(&pool).await.unwrap().conditions,
+            Conditions {
+                time: TimeOfDay::Evening,
+                weather: Weather::Rain,
+            }
+        );
+        // What is stored but is no choice reads as the default, on its own.
+        db::set_setting(&pool, keys::WORKOUT_WEATHER, "mist")
+            .await
+            .unwrap();
+        assert_eq!(
+            workout_conditions(&pool).await.unwrap(),
+            Conditions {
+                time: TimeOfDay::Evening,
+                weather: Weather::Clear,
+            }
+        );
+    }
+
+    #[tokio::test]
     async fn should_ride_workouts_through_the_countryside_until_another_scenery_is_picked() {
         use crate::data::biome::Biome;
         let pool = test_pool().await;
@@ -770,7 +828,8 @@ mod tests {
             workout_look(&pool).await.unwrap(),
             WorldLook {
                 scenery: desert,
-                animals: false
+                animals: false,
+                conditions: Conditions::default(),
             }
         );
         // A tampered or retired key is read as the countryside, not an error.

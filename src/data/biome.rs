@@ -551,6 +551,8 @@ pub enum Scenery {
 pub struct WorldLook {
     pub scenery: Scenery,
     pub animals: bool,
+    /// The time of day and weather it is painted under.
+    pub conditions: crate::data::atmosphere::Conditions,
 }
 
 impl Default for WorldLook {
@@ -558,6 +560,7 @@ impl Default for WorldLook {
         Self {
             scenery: Scenery::default(),
             animals: true,
+            conditions: Default::default(),
         }
     }
 }

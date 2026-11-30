@@ -2,6 +2,7 @@ pub mod ai_cache;
 pub mod ambience;
 pub mod animals;
 pub mod athlete;
+pub mod atmosphere;
 pub mod backup;
 pub mod bends;
 pub mod biome;

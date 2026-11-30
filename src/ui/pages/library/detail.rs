@@ -5,6 +5,7 @@ use adw::prelude::*;
 use sqlx::SqlitePool;
 use std::rc::Rc;
 
+use crate::data::atmosphere::{Conditions, TimeOfDay, Weather};
 use crate::data::biome::Scenery;
 use crate::data::db;
 use crate::data::route::Route;
@@ -227,8 +228,8 @@ pub fn show_workout_detail(
     win.present();
 }
 
-/// Where a saved route's scenery is remembered.
-pub struct RememberScenery {
+/// Where a saved route's scenery and conditions are remembered.
+pub struct RememberWorld {
     pub route_id: i64,
     pub pool: SqlitePool,
     pub rt_handle: tokio::runtime::Handle,
@@ -243,19 +244,50 @@ fn scenery_blurb(scenery: Scenery) -> &'static str {
     }
 }
 
-/// The route's stats, profile and map, its scenery, and the button that
-/// rides it. `scenery` is the choice so far; `remember` keeps a change to it
-/// for a saved route — a route that is not saved rides in it just this once.
+/// Keep `conditions` for a saved route. A route that is not saved rides under
+/// them just this once.
+fn remember_conditions(
+    remember: &Option<RememberWorld>,
+    conditions: Conditions,
+    toast_overlay: adw::ToastOverlay,
+) {
+    let Some(remember) = remember else {
+        return;
+    };
+    let (pool, id) = (remember.pool.clone(), remember.route_id);
+    crate::ui::spawn_to_main(
+        &remember.rt_handle,
+        async move { db::set_route_conditions(&pool, id, conditions).await },
+        move |res| {
+            if let Err(e) = res {
+                tracing::error!("Could not save the route's conditions: {e}");
+                toast_overlay.add_toast(
+                    adw::Toast::builder()
+                        .title("Could not remember the time and weather for next time")
+                        .timeout(4)
+                        .build(),
+                );
+            }
+        },
+    );
+}
+
+/// The route's stats, profile and map, its scenery and conditions, and the
+/// button that rides it. `scenery` and `conditions` are the choices so far;
+/// `remember` keeps a change to them for a saved route — a route that is not
+/// saved rides under them just this once.
 pub fn show_route_detail(
     route: Route,
     scenery: Scenery,
-    remember: Option<RememberScenery>,
+    conditions: Conditions,
+    remember: Option<RememberWorld>,
     settings: (SqlitePool, tokio::runtime::Handle),
     parent: Option<&gtk::Window>,
     on_start_route: crate::ui::StartRoute,
 ) {
     // Taken before `remember` moves into the scenery handler below.
     let route_id = remember.as_ref().map(|r| r.route_id);
+    let remember = Rc::new(remember);
     let win = adw::Window::builder()
         .modal(true)
         .title(&route.name)
@@ -434,6 +466,31 @@ pub fn show_route_detail(
         .description("The road, its climbs and its distance stay the same")
         .build();
     scenery_group.add(&scenery_row);
+    let chosen_conditions = Rc::new(std::cell::Cell::new(conditions));
+    let time_labels: Vec<&str> = TimeOfDay::CHOICES.iter().map(|t| t.label()).collect();
+    let time_row = adw::ComboRow::builder()
+        .title("Time of Day")
+        .model(&gtk::StringList::new(&time_labels))
+        .selected(
+            TimeOfDay::CHOICES
+                .iter()
+                .position(|t| *t == conditions.time)
+                .unwrap_or(0) as u32,
+        )
+        .build();
+    scenery_group.add(&time_row);
+    let weather_labels: Vec<&str> = Weather::CHOICES.iter().map(|w| w.label()).collect();
+    let weather_row = adw::ComboRow::builder()
+        .title("Weather")
+        .model(&gtk::StringList::new(&weather_labels))
+        .selected(
+            Weather::CHOICES
+                .iter()
+                .position(|w| *w == conditions.weather)
+                .unwrap_or(0) as u32,
+        )
+        .build();
+    scenery_group.add(&weather_row);
     // One switch for every route, read as the window opens; it answers only
     // once the stored value is in, so the read is never saved back.
     let animals = Rc::new(std::cell::Cell::new(true));
@@ -540,7 +597,47 @@ pub fn show_route_detail(
 
     let toast_overlay = adw::ToastOverlay::new();
     {
+        let chosen = Rc::clone(&chosen_conditions);
+        let remember = Rc::clone(&remember);
+        // Weak: the rows and the overlay are inside this window (CLAUDE.md §2.4).
+        time_row.connect_selected_notify(glib::clone!(
+            #[weak]
+            toast_overlay,
+            move |row| {
+                let Some(&time) = TimeOfDay::CHOICES.get(row.selected() as usize) else {
+                    return;
+                };
+                let picked = Conditions {
+                    time,
+                    ..chosen.get()
+                };
+                chosen.set(picked);
+                remember_conditions(&remember, picked, toast_overlay);
+            }
+        ));
+    }
+    {
+        let chosen = Rc::clone(&chosen_conditions);
+        let remember = Rc::clone(&remember);
+        weather_row.connect_selected_notify(glib::clone!(
+            #[weak]
+            toast_overlay,
+            move |row| {
+                let Some(&weather) = Weather::CHOICES.get(row.selected() as usize) else {
+                    return;
+                };
+                let picked = Conditions {
+                    weather,
+                    ..chosen.get()
+                };
+                chosen.set(picked);
+                remember_conditions(&remember, picked, toast_overlay);
+            }
+        ));
+    }
+    {
         let chosen = Rc::clone(&chosen);
+        let remember = Rc::clone(&remember);
         // Weak: the row and the overlay are both inside this window
         // (CLAUDE.md §2.4).
         scenery_row.connect_selected_notify(glib::clone!(
@@ -552,7 +649,7 @@ pub fn show_route_detail(
                 };
                 chosen.set(picked);
                 row.set_subtitle(scenery_blurb(picked));
-                let Some(remember) = &remember else {
+                let Some(remember) = remember.as_ref() else {
                     return;
                 };
                 let (pool, id) = (remember.pool.clone(), remember.route_id);
@@ -596,6 +693,7 @@ pub fn show_route_detail(
                 look: crate::data::biome::WorldLook {
                     scenery: chosen.get(),
                     animals: animals.get(),
+                    conditions: chosen_conditions.get(),
                 },
                 race: race.get(),
             });
