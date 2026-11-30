@@ -6,12 +6,15 @@
 use adw::prelude::*;
 use gtk::glib;
 use sqlx::SqlitePool;
+use std::cell::Cell;
 use std::rc::Rc;
 
 use crate::data::atmosphere::{TimeOfDay, Weather};
 use crate::data::biome::{Scenery, WorldLook};
+use crate::data::rider::Part;
 use crate::data::settings::{self, AmbientSound, TrainingSettings};
 use crate::ui::spawn_write;
+use crate::ui::widgets::rider_preview::RiderPreview;
 
 /// Build the Training page.
 #[allow(clippy::too_many_arguments)] // preferences window wiring
@@ -154,6 +157,54 @@ pub fn build(
         .build();
     world_group.add(&animals_row);
     page.add(&world_group);
+
+    // Stored as each row changes; the 3D view takes it up as the next ride
+    // starts, as it does the scenery.
+    let rider_group = adw::PreferencesGroup::builder()
+        .title("Your Rider")
+        .description(
+            "How you look on the 3D road, on every route and workout, from your \
+             next ride on.",
+        )
+        .build();
+    let look = Rc::new(Cell::new(workout_look.rider));
+    let preview = RiderPreview::new(look.get().avatar());
+    rider_group.add(
+        &gtk::ListBoxRow::builder()
+            .activatable(false)
+            .selectable(false)
+            .child(preview.widget())
+            .build(),
+    );
+    let preview = Rc::new(preview);
+    for part in Part::ALL {
+        let labels: Vec<&str> = part.choices().iter().map(|c| c.label).collect();
+        let row = adw::ComboRow::builder()
+            .title(part.label())
+            .model(&gtk::StringList::new(&labels))
+            .selected(look.get().pick(part) as u32)
+            .build();
+        rider_group.add(&row);
+        let look = Rc::clone(&look);
+        let preview = Rc::clone(&preview);
+        let pool = pool.clone();
+        let rt_handle = rt_handle.clone();
+        row.connect_selected_notify(move |row| {
+            let next = look.get().with(part, row.selected() as usize);
+            if next == look.get() {
+                return;
+            }
+            look.set(next);
+            preview.set_avatar(next.avatar());
+            spawn_write(
+                &rt_handle,
+                &pool,
+                "your rider's look",
+                move |pool| async move { settings::set_rider_part(&pool, &next, part).await },
+            );
+        });
+    }
+    page.add(&rider_group);
 
     // Heard at once: the player is told as the row changes, and the value is
     // stored after the slider settles.

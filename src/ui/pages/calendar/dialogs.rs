@@ -462,7 +462,7 @@ pub fn show_schedule_dialog(
 }
 
 /// Read a saved route's GPX from disk, and how its 3D world looks: the
-/// scenery and conditions chosen for it, and the rider's animals switch.
+/// scenery and conditions chosen for it, and the rider's animals switch and look.
 async fn load_saved_route(
     pool: &SqlitePool,
     route_id: i64,
@@ -474,12 +474,14 @@ async fn load_saved_route(
         .ok_or_else(|| anyhow::anyhow!("route {route_id} is no longer in the library"))?;
     let route = Route::from_gpx_path(&db::routes_dir()?.join(&saved.file_name))?;
     let animals = crate::data::settings::animals_3d(pool).await?;
+    let rider = crate::data::settings::rider_look(pool).await?;
     Ok((
         route,
         crate::data::biome::WorldLook {
             scenery: saved.scenery,
             animals,
             conditions: saved.conditions,
+            rider,
         },
     ))
 }

@@ -21,6 +21,7 @@ use sqlx::SqlitePool;
 use super::atmosphere::{Conditions, TimeOfDay, Weather};
 use super::biome::{Scenery, WorldLook};
 use super::db;
+use super::rider::{Part, RiderLook};
 use super::training_profile::TrainingProfile;
 use crate::devices::peripheral::Transport;
 use crate::training::ftp_detect::Snooze;
@@ -44,6 +45,15 @@ pub mod keys {
     /// The time of day and weather every workout is ridden under in 3D.
     pub const WORKOUT_TIME_OF_DAY: &str = "view3d.workout_time_of_day";
     pub const WORKOUT_WEATHER: &str = "view3d.workout_weather";
+    /// The rider's own look in 3D, one key per part (`rider::Part`).
+    pub const RIDER_JERSEY: &str = "view3d.rider_jersey";
+    pub const RIDER_BAND: &str = "view3d.rider_band";
+    pub const RIDER_HELMET: &str = "view3d.rider_helmet";
+    pub const RIDER_SHORTS: &str = "view3d.rider_shorts";
+    pub const RIDER_FRAME: &str = "view3d.rider_frame";
+    pub const RIDER_SKIN: &str = "view3d.rider_skin";
+    pub const RIDER_HAIR: &str = "view3d.rider_hair";
+    pub const RIDER_HAIR_STYLE: &str = "view3d.rider_hair_style";
     /// Whether the workout page last showed the 3D road in place of its graph.
     pub const WORKOUT_ROAD: &str = "view3d.workout_road";
     /// The sound of the land the 3D road passes through, and how loud.
@@ -227,13 +237,48 @@ pub async fn set_workout_weather(pool: &SqlitePool, weather: Weather) -> Result<
 }
 
 /// How a workout's 3D world looks: its scenery and conditions, and the animals
-/// switch every 3D ride shares.
+/// switch and rider every 3D ride shares.
 pub async fn workout_look(pool: &SqlitePool) -> Result<WorldLook> {
     Ok(WorldLook {
         scenery: workout_scenery(pool).await?,
         animals: animals_3d(pool).await?,
         conditions: workout_conditions(pool).await?,
+        rider: rider_look(pool).await?,
     })
+}
+
+/// The settings key holding the rider's pick for `part`.
+fn rider_key(part: Part) -> &'static str {
+    match part {
+        Part::Jersey => keys::RIDER_JERSEY,
+        Part::Band => keys::RIDER_BAND,
+        Part::Helmet => keys::RIDER_HELMET,
+        Part::Shorts => keys::RIDER_SHORTS,
+        Part::Frame => keys::RIDER_FRAME,
+        Part::Skin => keys::RIDER_SKIN,
+        Part::Hair => keys::RIDER_HAIR,
+        Part::HairStyle => keys::RIDER_HAIR_STYLE,
+    }
+}
+
+/// The rider's own look, the same on every route and workout. Today's rider
+/// for any part not picked, or stored as something that is not a choice.
+pub async fn rider_look(pool: &SqlitePool) -> Result<RiderLook> {
+    let mut stored = Vec::with_capacity(Part::ALL.len());
+    for part in Part::ALL {
+        stored.push((part, db::get_setting(pool, rider_key(part)).await?));
+    }
+    Ok(RiderLook::from_keys(|part| {
+        stored
+            .iter()
+            .find(|(p, _)| *p == part)
+            .and_then(|(_, v)| v.as_deref())
+    }))
+}
+
+/// Store what `look` has picked for `part`.
+pub async fn set_rider_part(pool: &SqlitePool, look: &RiderLook, part: Part) -> Result<()> {
+    db::set_setting(pool, rider_key(part), look.key(part)).await
 }
 
 /// Whether the workout page opens on the 3D road. Off for a new rider: the
@@ -830,6 +875,7 @@ mod tests {
                 scenery: desert,
                 animals: false,
                 conditions: Conditions::default(),
+                rider: RiderLook::default(),
             }
         );
         // A tampered or retired key is read as the countryside, not an error.
@@ -1200,5 +1246,30 @@ mod tests {
         set_overlay_size(&pool, 420, 300).await.unwrap();
         assert_eq!(load_window(&pool).await.unwrap().size(), Some((1280, 800)));
         assert_eq!(load_overlay(&pool).await.unwrap().size(), Some((420, 300)));
+    }
+
+    #[tokio::test]
+    async fn should_store_and_read_back_the_riders_look_part_by_part() {
+        let pool = test_pool().await;
+        assert_eq!(rider_look(&pool).await.unwrap(), RiderLook::default());
+
+        let look = RiderLook::default()
+            .with(Part::Jersey, 1)
+            .with(Part::Band, 9)
+            .with(Part::HairStyle, 1);
+        for part in [Part::Jersey, Part::Band, Part::HairStyle] {
+            set_rider_part(&pool, &look, part).await.unwrap();
+        }
+        assert_eq!(rider_look(&pool).await.unwrap(), look);
+        assert_eq!(workout_look(&pool).await.unwrap().rider, look);
+    }
+
+    #[tokio::test]
+    async fn should_read_a_tampered_rider_key_as_todays_rider() {
+        let pool = test_pool().await;
+        db::set_setting(&pool, keys::RIDER_HELMET, "chrome")
+            .await
+            .unwrap();
+        assert_eq!(rider_look(&pool).await.unwrap(), RiderLook::default());
     }
 }

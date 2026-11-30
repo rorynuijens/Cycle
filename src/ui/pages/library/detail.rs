@@ -494,6 +494,10 @@ pub fn show_route_detail(
     // One switch for every route, read as the window opens; it answers only
     // once the stored value is in, so the read is never saved back.
     let animals = Rc::new(std::cell::Cell::new(true));
+    // The rider's own look, read with the switch; today's rider until then.
+    let rider = Rc::new(std::cell::Cell::new(
+        crate::data::rider::RiderLook::default(),
+    ));
     let animals_row = adw::SwitchRow::builder()
         .title("Animals")
         .subtitle("Herds, birds and animal encounters, on every route and workout")
@@ -505,17 +509,23 @@ pub fn show_route_detail(
     {
         let (pool, rt) = settings;
         let animals = Rc::clone(&animals);
+        let rider = Rc::clone(&rider);
         let pool_read = pool.clone();
         crate::ui::spawn_to_main(
             &rt.clone(),
-            async move { crate::data::settings::animals_3d(&pool_read).await },
+            async move {
+                let on = crate::data::settings::animals_3d(&pool_read).await?;
+                let look = crate::data::settings::rider_look(&pool_read).await?;
+                anyhow::Ok((on, look))
+            },
             glib::clone!(
                 #[weak]
                 animals_row,
                 move |res| {
-                    let on = res
-                        .inspect_err(|e| tracing::warn!("Could not read the animals switch: {e}"))
-                        .unwrap_or(true);
+                    let (on, look) = res
+                        .inspect_err(|e| tracing::warn!("Could not read the 3D settings: {e}"))
+                        .unwrap_or((true, Default::default()));
+                    rider.set(look);
                     animals.set(on);
                     animals_row.set_active(on);
                     animals_row.set_sensitive(true);
@@ -694,6 +704,7 @@ pub fn show_route_detail(
                     scenery: chosen.get(),
                     animals: animals.get(),
                     conditions: chosen_conditions.get(),
+                    rider: rider.get(),
                 },
                 race: race.get(),
             });

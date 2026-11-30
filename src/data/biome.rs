@@ -545,14 +545,16 @@ pub enum Scenery {
     Mixed,
 }
 
-/// How the 3D world round a ride looks: the route's scenery, and whether
-/// animals are about — one switch, for every route.
+/// How the 3D world round a ride looks: the route's scenery, whether
+/// animals are about — one switch, for every route — and the rider's look.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct WorldLook {
     pub scenery: Scenery,
     pub animals: bool,
     /// The time of day and weather it is painted under.
     pub conditions: crate::data::atmosphere::Conditions,
+    /// The rider's own look: one, for every route and workout.
+    pub rider: crate::data::rider::RiderLook,
 }
 
 impl Default for WorldLook {
@@ -561,6 +563,7 @@ impl Default for WorldLook {
             scenery: Scenery::default(),
             animals: true,
             conditions: Default::default(),
+            rider: Default::default(),
         }
     }
 }

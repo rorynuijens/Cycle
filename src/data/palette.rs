@@ -769,6 +769,76 @@ impl Palette {
     }
 }
 
+/// A colour the rider can pick for part of their own look (`rider::RiderLook`):
+/// a stable key, stored in settings; the name shown in Preferences; the colour.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Swatch {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub rgb: Rgb,
+}
+
+const fn swatch(key: &'static str, label: &'static str, rgb: Rgb) -> Swatch {
+    Swatch { key, label, rgb }
+}
+
+/// Jerseys, and the band across one. The first is the default rider's.
+pub const JERSEYS: [Swatch; 10] = [
+    swatch("orange", "Orange", BASE.jersey),
+    swatch("blue", "Blue", hex(0x2F6FD6)),
+    swatch("sky", "Sky Blue", hex(0x5BB8F0)),
+    swatch("red", "Red", hex(0xD8363A)),
+    swatch("green", "Green", hex(0x2E9D5B)),
+    swatch("teal", "Teal", hex(0x1FA5A0)),
+    swatch("yellow", "Yellow", hex(0xF6D84A)),
+    swatch("pink", "Pink", hex(0xE8609A)),
+    swatch("white", "White", hex(0xF2F2EE)),
+    swatch("black", "Black", hex(0x22252C)),
+];
+
+/// Helmets. The first is the default rider's.
+pub const HELMETS: [Swatch; 5] = [
+    swatch("yellow", "Yellow", BASE.helmet),
+    swatch("white", "White", hex(0xF2F2EE)),
+    swatch("black", "Black", hex(0x22252C)),
+    swatch("red", "Red", hex(0xD8363A)),
+    swatch("blue", "Blue", hex(0x2F6FD6)),
+];
+
+/// Shorts, which also colour the shoes, the saddle and the helmet's straps.
+/// The first is the default rider's.
+pub const SHORTS: [Swatch; 3] = [
+    swatch("navy", "Navy", BASE.kit),
+    swatch("black", "Black", hex(0x16181D)),
+    swatch("blue", "Blue", hex(0x2F4F9A)),
+];
+
+/// Bike frames. The first is the default rider's.
+pub const FRAMES: [Swatch; 6] = [
+    swatch("red", "Red", BASE.frame),
+    swatch("black", "Black", hex(0x22252C)),
+    swatch("white", "White", hex(0xF2F2EE)),
+    swatch("blue", "Blue", hex(0x2F6FD6)),
+    swatch("sky", "Sky Blue", hex(0x5BB8F0)),
+    swatch("green", "Green", hex(0x2E9D5B)),
+];
+
+/// Skin tones, light to dark. The default rider's is the second.
+pub const SKINS: [Swatch; 4] = [
+    swatch("light", "Light", hex(0xF1C9A8)),
+    swatch("medium", "Medium", BASE.skin),
+    swatch("tan", "Tan", hex(0xC98E62)),
+    swatch("dark", "Dark", hex(0x7A4E33)),
+];
+
+/// Hair. The first is the default rider's.
+pub const HAIRS: [Swatch; 4] = [
+    swatch("brown", "Brown", BASE.hair),
+    swatch("black", "Black", hex(0x231E1C)),
+    swatch("blond", "Blond", hex(0xE0C070)),
+    swatch("red", "Red", hex(0xB0532A)),
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;

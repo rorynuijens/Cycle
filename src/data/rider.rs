@@ -3,7 +3,7 @@
 //! Built of boxes, facing +x, wheels on the ground at y = 0. The legs are
 //! their own mesh, hung from the hip, so the view can turn them with the
 //! cranks; everything else is one mesh. What the rider looks like is an
-//! [`Avatar`]: today always the default, one day the rider's own.
+//! [`Avatar`], made from the [`RiderLook`] the rider picks in Preferences.
 //!
 //! Pure: no GTK, no GL. Rider space: metres, x forward, y up, z to the right.
 
@@ -31,10 +31,8 @@ fn rgba(rgb: Rgb) -> [f32; 4] {
     [rgb[0], rgb[1], rgb[2], MATERIAL_PLAIN]
 }
 
-/// How the rider and the bike look: every colour the meshes are built from.
-///
-/// TODO(avatar): let riders make their own — build, outfit, bike. Only the
-/// default exists today, from the palette.
+/// How the rider and the bike look: every colour the meshes are built from,
+/// a band across the jersey, and whether the hair is tied back.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Avatar {
     pub helmet: Rgb,
@@ -45,6 +43,10 @@ pub struct Avatar {
     pub kit: Rgb,
     pub frame: Rgb,
     pub tyre: Rgb,
+    /// A band of this colour round the jersey, across the shoulders.
+    pub band: Option<Rgb>,
+    /// Hair tied back in a ponytail below the helmet.
+    pub ponytail: bool,
 }
 
 impl Default for Avatar {
@@ -58,13 +60,24 @@ impl Default for Avatar {
             kit: p.kit,
             frame: p.frame,
             tyre: p.tyre,
+            band: None,
+            ponytail: false,
         }
     }
 }
 
 impl Avatar {
-    /// The ghost rider: the rider's own shape, pale all over, its kit and
-    /// tyres a soft blue so the shape still reads.
+    /// The ghost of this rider: the same shape, hair style included, pale all
+    /// over, its kit and tyres a soft blue so the shape still reads. No band:
+    /// the ghost wears no colours.
+    pub fn ghost_of(&self) -> Self {
+        Self {
+            ponytail: self.ponytail,
+            ..Self::ghost()
+        }
+    }
+
+    /// The ghost rider in the default rider's shape.
     pub fn ghost() -> Self {
         let p = &palette::BASE;
         Self {
@@ -75,6 +88,180 @@ impl Avatar {
             kit: p.ghost_trim,
             frame: p.ghost,
             tyre: p.ghost_trim,
+            band: None,
+            ponytail: false,
+        }
+    }
+}
+
+/// A part of the rider's look that can be picked in Preferences.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Part {
+    Jersey,
+    Band,
+    Helmet,
+    Shorts,
+    Frame,
+    Skin,
+    Hair,
+    HairStyle,
+}
+
+/// One choice for a part: the key stored in settings, the name shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Choice {
+    pub key: &'static str,
+    pub label: &'static str,
+}
+
+impl Part {
+    /// Every part, in the order Preferences lists them.
+    pub const ALL: [Part; 8] = [
+        Part::Jersey,
+        Part::Band,
+        Part::Helmet,
+        Part::Shorts,
+        Part::Frame,
+        Part::Skin,
+        Part::Hair,
+        Part::HairStyle,
+    ];
+
+    /// The part's name in Preferences.
+    pub fn label(self) -> &'static str {
+        match self {
+            Part::Jersey => "Jersey",
+            Part::Band => "Jersey Band",
+            Part::Helmet => "Helmet",
+            Part::Shorts => "Shorts and Shoes",
+            Part::Frame => "Bike Frame",
+            Part::Skin => "Skin",
+            Part::Hair => "Hair Colour",
+            Part::HairStyle => "Hair Style",
+        }
+    }
+
+    /// What can be picked for this part. Never empty.
+    pub fn choices(self) -> Vec<Choice> {
+        let from = |list: &[palette::Swatch]| -> Vec<Choice> {
+            list.iter()
+                .map(|s| Choice {
+                    key: s.key,
+                    label: s.label,
+                })
+                .collect()
+        };
+        match self {
+            Part::Jersey => from(&palette::JERSEYS),
+            Part::Band => {
+                let mut c = vec![Choice {
+                    key: "none",
+                    label: "None",
+                }];
+                c.extend(from(&palette::JERSEYS));
+                c
+            }
+            Part::Helmet => from(&palette::HELMETS),
+            Part::Shorts => from(&palette::SHORTS),
+            Part::Frame => from(&palette::FRAMES),
+            Part::Skin => from(&palette::SKINS),
+            Part::Hair => from(&palette::HAIRS),
+            Part::HairStyle => vec![
+                Choice {
+                    key: "short",
+                    label: "Short",
+                },
+                Choice {
+                    key: "ponytail",
+                    label: "Ponytail",
+                },
+            ],
+        }
+    }
+
+    /// The default rider's choice for this part, as an index into
+    /// [`Part::choices`].
+    fn default_pick(self) -> usize {
+        match self {
+            // The second skin tone; "none" for the band; everything else the
+            // first in its list.
+            Part::Skin => 1,
+            _ => 0,
+        }
+    }
+
+    fn index(self) -> usize {
+        Part::ALL
+            .iter()
+            .position(|p| *p == self)
+            .expect("Part::ALL lists every part")
+    }
+}
+
+/// What the rider picked for each part of their look: an index into each
+/// part's [`Part::choices`]. Today's rider until they pick otherwise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct RiderLook {
+    picks: [usize; Part::ALL.len()],
+}
+
+impl Default for RiderLook {
+    fn default() -> Self {
+        Self {
+            picks: Part::ALL.map(Part::default_pick),
+        }
+    }
+}
+
+impl RiderLook {
+    /// The look stored as one key per part. A part with nothing stored, or
+    /// with a key that is not one of its choices, keeps the default.
+    pub fn from_keys<'a>(stored: impl Fn(Part) -> Option<&'a str>) -> Self {
+        let mut look = Self::default();
+        for part in Part::ALL {
+            if let Some(i) =
+                stored(part).and_then(|key| part.choices().iter().position(|c| c.key == key))
+            {
+                look.picks[part.index()] = i;
+            }
+        }
+        look
+    }
+
+    /// Which choice is picked for `part`, as an index into its choices.
+    pub fn pick(&self, part: Part) -> usize {
+        self.picks[part.index()]
+    }
+
+    /// The key stored for `part`.
+    pub fn key(&self, part: Part) -> &'static str {
+        part.choices()[self.pick(part)].key
+    }
+
+    /// The look with `choice` picked for `part`; out of range is ignored.
+    pub fn with(mut self, part: Part, choice: usize) -> Self {
+        if choice < part.choices().len() {
+            self.picks[part.index()] = choice;
+        }
+        self
+    }
+
+    /// The colours and shape the meshes are built from.
+    pub fn avatar(&self) -> Avatar {
+        let rgb = |list: &[palette::Swatch], part: Part| list[self.pick(part)].rgb;
+        Avatar {
+            jersey: rgb(&palette::JERSEYS, Part::Jersey),
+            band: match self.pick(Part::Band) {
+                0 => None,
+                i => Some(palette::JERSEYS[i - 1].rgb),
+            },
+            helmet: rgb(&palette::HELMETS, Part::Helmet),
+            kit: rgb(&palette::SHORTS, Part::Shorts),
+            frame: rgb(&palette::FRAMES, Part::Frame),
+            skin: rgb(&palette::SKINS, Part::Skin),
+            hair: rgb(&palette::HAIRS, Part::Hair),
+            ponytail: self.pick(Part::HairStyle) == 1,
+            tyre: palette::BASE.tyre,
         }
     }
 }
@@ -152,12 +339,21 @@ pub fn body(a: &Avatar) -> Mesh {
     m.extend(cuboid([-0.26, 0.86, -0.08], [-0.02, 0.92, 0.08], kit));
     m.extend(cuboid([-0.26, 0.9, -0.17], [0.0, 1.06, 0.17], kit));
     m.extend(cuboid([-0.2, 1.02, -0.19], [0.32, 1.3, 0.19], jersey));
+    if let Some(band) = a.band {
+        // A shade proud of the jersey all round, so the two never fight.
+        m.extend(cuboid(BAND_FROM, BAND_TO, rgba(band)));
+    }
     for z in [-0.2f32, 0.2] {
         m.extend(cuboid([0.28, 0.9, z - 0.05], [0.4, 1.24, z + 0.05], skin));
     }
     m.extend(cuboid([0.3, 1.24, -0.11], [0.52, 1.44, 0.11], skin));
     // Hair over the back and sides of the head, showing below the helmet.
     m.extend(cuboid(HAIR_FROM, HAIR_TO, hair));
+    if a.ponytail {
+        // Out of the back of the helmet and down towards the shoulders.
+        m.extend(cuboid([0.2, 1.31, -0.045], [0.3, 1.41, 0.045], hair));
+        m.extend(cuboid([0.13, 1.2, -0.04], [0.22, 1.33, 0.04], hair));
+    }
     // The helmet: a shell sitting on top of the hair, drawn out to a tail at
     // the back, dark vents along its crown and a strap down either cheek.
     m.extend(cuboid(HELMET_FROM, HELMET_TO, helmet));
@@ -199,6 +395,11 @@ pub const FRONT_LAMP: [f32; 3] = [
     (FRONT_LAMP_FROM[1] + FRONT_LAMP_TO[1]) / 2.0,
     0.0,
 ];
+
+/// The jersey's band: round the torso just behind the shoulders, where the
+/// camera behind the rider sees it as a stripe across the back.
+const BAND_FROM: [f32; 3] = [0.0, 1.014, -0.196];
+const BAND_TO: [f32; 3] = [0.11, 1.306, 0.196];
 
 /// The hair's box: the back and sides of the head, below the helmet's rim.
 const HAIR_FROM: [f32; 3] = [0.285, 1.27, -0.118];
@@ -590,5 +791,108 @@ mod tests {
         let mut sane = Cranks::default();
         let b = frames(&mut sane, 61, &|_| 0.0, &|_| Some(250.0));
         assert_eq!(a, b);
+    }
+
+    // ── The rider's own look ────────────────────────────────────────────────
+
+    #[test]
+    fn should_draw_todays_rider_when_nothing_is_picked() {
+        assert_eq!(RiderLook::default().avatar(), Avatar::default());
+    }
+
+    #[test]
+    fn should_keep_todays_rider_when_nothing_is_stored() {
+        let look = RiderLook::from_keys(|_| None);
+        assert_eq!(look, RiderLook::default());
+        assert_eq!(look.key(Part::Skin), "medium");
+        assert_eq!(look.key(Part::Band), "none");
+        assert_eq!(look.key(Part::HairStyle), "short");
+    }
+
+    #[test]
+    fn should_keep_the_default_for_a_part_whose_stored_key_is_not_a_choice() {
+        let look = RiderLook::from_keys(|part| match part {
+            Part::Jersey => Some("plaid"),
+            Part::Helmet => Some("white"),
+            _ => None,
+        });
+        assert_eq!(look.key(Part::Jersey), "orange");
+        assert_eq!(look.key(Part::Helmet), "white");
+    }
+
+    #[test]
+    fn should_read_back_every_choice_of_every_part_from_its_key() {
+        for part in Part::ALL {
+            for (i, choice) in part.choices().iter().enumerate() {
+                let look = RiderLook::from_keys(|p| (p == part).then_some(choice.key));
+                assert_eq!(look.pick(part), i, "{part:?} {}", choice.key);
+                assert_eq!(look.key(part), choice.key);
+            }
+        }
+    }
+
+    #[test]
+    fn should_give_every_choice_of_a_part_its_own_key() {
+        for part in Part::ALL {
+            let keys: std::collections::HashSet<_> = part.choices().iter().map(|c| c.key).collect();
+            assert_eq!(keys.len(), part.choices().len(), "{part:?}");
+        }
+    }
+
+    #[test]
+    fn should_colour_the_band_with_the_jersey_swatch_of_the_same_name() {
+        let look = RiderLook::default().with(Part::Band, 1);
+        assert_eq!(look.key(Part::Band), palette::JERSEYS[0].key);
+        assert_eq!(look.avatar().band, Some(palette::JERSEYS[0].rgb));
+        let last = Part::Band.choices().len() - 1;
+        let black = RiderLook::default().with(Part::Band, last);
+        assert_eq!(black.key(Part::Band), "black");
+        assert_eq!(black.avatar().band, Some(palette::JERSEYS[9].rgb));
+    }
+
+    #[test]
+    fn should_ignore_a_pick_past_the_end_of_the_choices() {
+        let look = RiderLook::default().with(Part::HairStyle, 2);
+        assert_eq!(look, RiderLook::default());
+    }
+
+    #[test]
+    fn should_tie_the_hair_back_only_for_a_ponytail() {
+        assert!(!RiderLook::default().avatar().ponytail);
+        assert!(
+            RiderLook::default()
+                .with(Part::HairStyle, 1)
+                .avatar()
+                .ponytail
+        );
+    }
+
+    #[test]
+    fn should_add_the_band_and_ponytail_to_the_mesh() {
+        let plain = body(&Avatar::default()).vertices.len();
+        let banded = Avatar {
+            band: Some(palette::JERSEYS[8].rgb),
+            ..Avatar::default()
+        };
+        let tied = Avatar {
+            ponytail: true,
+            ..Avatar::default()
+        };
+        assert!(body(&banded).vertices.len() > plain);
+        assert!(body(&tied).vertices.len() > plain);
+    }
+
+    #[test]
+    fn should_give_the_ghost_the_riders_hair_style_and_none_of_its_colours() {
+        let me = RiderLook::default()
+            .with(Part::HairStyle, 1)
+            .with(Part::Band, 3)
+            .with(Part::Jersey, 2)
+            .avatar();
+        let ghost = me.ghost_of();
+        assert!(ghost.ponytail);
+        assert_eq!(ghost.band, None);
+        assert_eq!(ghost.jersey, Avatar::ghost().jersey);
+        assert_eq!(Avatar::default().ghost_of(), Avatar::ghost());
     }
 }

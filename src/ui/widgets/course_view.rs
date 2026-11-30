@@ -742,6 +742,8 @@ struct GlState {
     night_sky: MeshGl,
     rider_body: MeshGl,
     rider_leg: MeshGl,
+    /// Whose look the rider meshes were built from.
+    rider: rider::Avatar,
     /// The ghost rider: the rider's shape in the ghost's colours.
     ghost_body: MeshGl,
     ghost_leg: MeshGl,
@@ -1555,6 +1557,7 @@ impl Inner {
             let scene = self.scene.borrow();
             let look = self.look.get();
             state.upload(scene.as_ref(), look.animals);
+            state.dress(look.rider.avatar());
             state.atmosphere = Atmosphere::of(look.conditions.time, look.conditions.weather);
         }
 
@@ -1721,23 +1724,11 @@ impl MeshGl {
     /// across. Drawn the same way; the land's meshes leave slot 2 off and
     /// read it as zero.
     unsafe fn faceted(gl: &glow::Context, mesh: &Mesh) -> Result<Self, String> {
-        let facets = mesh.faceted();
         let vao = gl.create_vertex_array()?;
         let vbo = gl.create_buffer()?;
         let ebo = gl.create_buffer()?;
         gl.bind_vertex_array(Some(vao));
-        gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo));
-        let bytes: Vec<u8> = facets
-            .iter()
-            .flat_map(|v| v.pos.iter().chain(&v.colour).chain(&v.normal))
-            .flat_map(|f| f.to_ne_bytes())
-            .collect();
-        gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, &bytes, glow::STATIC_DRAW);
-        gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(ebo));
-        let indices: Vec<u8> = (0..facets.len() as u32)
-            .flat_map(|i| i.to_ne_bytes())
-            .collect();
-        gl.buffer_data_u8_slice(glow::ELEMENT_ARRAY_BUFFER, &indices, glow::STATIC_DRAW);
+        let index_count = Self::send_facets(gl, vbo, ebo, mesh);
         let stride = std::mem::size_of::<course3d::FacetVertex>() as i32;
         gl.enable_vertex_attrib_array(0);
         gl.vertex_attrib_pointer_f32(0, 3, glow::FLOAT, false, stride, 0);
@@ -1750,8 +1741,40 @@ impl MeshGl {
             vao,
             vbo,
             ebo,
-            index_count: facets.len() as i32,
+            index_count,
         })
+    }
+
+    /// Replace what a [`MeshGl::faceted`] mesh holds with `mesh`, keeping its
+    /// layout: the rider changing their look between rides.
+    unsafe fn replace_faceted(&mut self, gl: &glow::Context, mesh: &Mesh) {
+        gl.bind_vertex_array(Some(self.vao));
+        self.index_count = Self::send_facets(gl, self.vbo, self.ebo, mesh);
+        gl.bind_vertex_array(None);
+    }
+
+    /// Fill `vbo` and `ebo` with `mesh` as facets, with the vertex array they
+    /// belong to bound; how many indices that is.
+    unsafe fn send_facets(
+        gl: &glow::Context,
+        vbo: glow::Buffer,
+        ebo: glow::Buffer,
+        mesh: &Mesh,
+    ) -> i32 {
+        let facets = mesh.faceted();
+        gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo));
+        let bytes: Vec<u8> = facets
+            .iter()
+            .flat_map(|v| v.pos.iter().chain(&v.colour).chain(&v.normal))
+            .flat_map(|f| f.to_ne_bytes())
+            .collect();
+        gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, &bytes, glow::STATIC_DRAW);
+        gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(ebo));
+        let indices: Vec<u8> = (0..facets.len() as u32)
+            .flat_map(|i| i.to_ne_bytes())
+            .collect();
+        gl.buffer_data_u8_slice(glow::ELEMENT_ARRAY_BUFFER, &indices, glow::STATIC_DRAW);
+        facets.len() as i32
     }
 
     /// Replace what is on the GPU with `mesh`, or with nothing.
@@ -1848,10 +1871,12 @@ impl GlState {
                 .collect::<Result<Vec<_>, _>>()?;
             let clouds = MeshGl::new(&gl, &empty)?;
             let night_sky = MeshGl::new(&gl, &empty)?;
-            let rider_body = MeshGl::faceted(&gl, &rider::body(&rider::Avatar::default()))?;
-            let rider_leg = MeshGl::faceted(&gl, &rider::leg(&rider::Avatar::default()))?;
-            let ghost_body = MeshGl::faceted(&gl, &rider::body(&rider::Avatar::ghost()))?;
-            let ghost_leg = MeshGl::faceted(&gl, &rider::leg(&rider::Avatar::ghost()))?;
+            // Today's rider until the first upload says whose look to draw.
+            let me = rider::Avatar::default();
+            let rider_body = MeshGl::faceted(&gl, &rider::body(&me))?;
+            let rider_leg = MeshGl::faceted(&gl, &rider::leg(&me))?;
+            let ghost_body = MeshGl::faceted(&gl, &rider::body(&me.ghost_of()))?;
+            let ghost_leg = MeshGl::faceted(&gl, &rider::leg(&me.ghost_of()))?;
             let props = Shape::ALL
                 .iter()
                 .map(|&shape| PropShape::new(&gl, shape))
@@ -1890,6 +1915,7 @@ impl GlState {
                 night_sky,
                 rider_body,
                 rider_leg,
+                rider: me,
                 ghost_body,
                 ghost_leg,
                 props,
@@ -1943,6 +1969,28 @@ impl GlState {
         self.clouds.replace(&self.gl, scene.map(|s| &s.clouds));
         self.night_sky
             .replace(&self.gl, scene.map(|s| &s.night_sky));
+    }
+
+    /// Rebuild the rider and the ghost in `avatar`'s look, if it is not the
+    /// look they already wear.
+    fn dress(&mut self, avatar: rider::Avatar) {
+        if self.rider == avatar {
+            return;
+        }
+        let ghost = avatar.ghost_of();
+        // SAFETY: called from `render`, with the GLArea's context current,
+        // and the buffers replaced are this state's own.
+        unsafe {
+            self.rider_body
+                .replace_faceted(&self.gl, &rider::body(&avatar));
+            self.rider_leg
+                .replace_faceted(&self.gl, &rider::leg(&avatar));
+            self.ghost_body
+                .replace_faceted(&self.gl, &rider::body(&ghost));
+            self.ghost_leg
+                .replace_faceted(&self.gl, &rider::leg(&ghost));
+        }
+        self.rider = avatar;
     }
 
     /// Send this frame's encounter animals, shape by shape. A frame with
@@ -3313,6 +3361,23 @@ mod offscreen {
                 live.clear();
             }
             state.upload(Some(&scene), animals);
+            // CYCLE_3D_RIDER=jersey=blue,band=white,hair_style=ponytail,…:
+            // the rider's own look, by part and stored key.
+            let wanted = std::env::var("CYCLE_3D_RIDER").unwrap_or_default();
+            let picks: Vec<(&str, &str)> = wanted
+                .split(',')
+                .filter_map(|kv| kv.split_once('='))
+                .collect();
+            let look = rider::RiderLook::from_keys(|part| {
+                let name = format!("{part:?}").to_lowercase();
+                let name = if name == "hairstyle" {
+                    "hair_style".into()
+                } else {
+                    name
+                };
+                picks.iter().find(|(k, _)| *k == name).map(|(_, v)| *v)
+            });
+            state.dress(look.avatar());
             // CYCLE_3D_HOUR=<morning|day|evening|night>
             // CYCLE_3D_WEATHER=<clear|overcast|rain>
             state.atmosphere = Atmosphere::of(
