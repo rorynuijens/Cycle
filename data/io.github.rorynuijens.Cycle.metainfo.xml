@@ -90,6 +90,23 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.25.0" date="2026-12-01">
+      <description>
+        <p>Your own rider in the 3D world:</p>
+        <ul>
+          <li>Choose how the cyclist looks: the jersey and a band across it,
+              the helmet, shorts and shoes, bike frame, skin tone, hair
+              colour, and short hair or a ponytail. Find it under
+              Preferences, Training, Your Rider.</li>
+          <li>A small picture of the rider from behind shows each choice as
+              you make it.</li>
+          <li>The look is the same on every route and workout. The ghost
+              keeps its pale colours but takes your hair style.</li>
+          <li>Nothing changes until you choose: the rider starts as they
+              have always looked.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.24.0" date="2026-11-30">
       <description>
         <p>Weather and time of day in the 3D world:</p>

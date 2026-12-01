@@ -104,7 +104,7 @@ Run this whenever you like. It updates Tour du Salon along with everything else 
 Every [release](https://github.com/rorynuijens/Cycle/releases) also has a `.flatpak` file attached. Download it and run:
 
 ```bash
-flatpak install ./cycle-0.24.0.flatpak
+flatpak install ./cycle-0.25.0.flatpak
 ```
 
 This is handy for a machine that cannot reach the repository, but it is a one-off: `flatpak update` will not find new versions, so you have to repeat the download for each release. The repository in step 1 is the better option if it works for you.
@@ -154,6 +154,8 @@ GPX routes can be ridden in simulation mode: the trainer's resistance follows th
 ### 3D view and ambient sound
 
 Rides can be shown in a stylised 3D world built around the road, with a choice of scenery from countryside to desert, coast and mountains, or a mix of them. The road follows the route's real elevation, while everything beside it is made up and never affects the ride's numbers. A ghost can ride the same route alongside you, based on an earlier ride.
+
+The cyclist in the 3D world can look like you: pick the jersey and a band across it, the helmet, shorts, bike frame, skin tone, hair colour, and short hair or a ponytail in Preferences → Training → Your Rider, with a preview of the rider from behind. The look is the same on every route and workout, and the ghost takes your hair style in its own pale colours.
 
 Each route can also be ridden in the morning, by day, in the evening or at night, under a clear sky, overcast or in rain; workouts take one choice for all of them, in Preferences → Training → 3D World. A clear night has a moon and stars, and the bike carries a red rear lamp and a white front lamp that lights the road ahead. Weather and time of day change only the light: rain never slows you down and the resistance stays the same.
 
@@ -255,4 +257,4 @@ The application assumes familiarity with power-based training concepts: FTP, TSS
 
 - Session data is stored in a local SQLite database (`~/.var/app/io.github.rorynuijens.Cycle/data/cycle/cycle.db` in the Flatpak sandbox). A snapshot is taken automatically before a schema upgrade, but there is no scheduled backup or cloud sync. Copies outside your computer are made by hand, from Preferences → Data: **Export History** saves everything to one file, and **Export Every Ride** writes one FIT file per ride.
 
-<!-- readme-reviewed-for: 0.24.0 -->
+<!-- readme-reviewed-for: 0.25.0 -->
