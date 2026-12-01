@@ -127,6 +127,9 @@ Use Adwaita semantic CSS classes — never hardcode font sizes:
     which is not themed — a road is grey and grass is green in dark mode too. Every 3D
     colour lives by name in `data/palette.rs`; a biome's overrides live in
     `data/biomes.json`. No mesh builder or shader names a colour of its own.
+    The rider preview in Preferences (`ui/widgets/rider_preview.rs`) is a picture of the
+    same world and follows the same rule: its colours, the road behind the rider included,
+    come from `data/palette.rs`, so it matches the 3D rider in both themes.
 - Always support both light and dark themes (Adwaita handles this automatically if you don't hardcode)
 - Test UI in both themes before marking a task complete
 
