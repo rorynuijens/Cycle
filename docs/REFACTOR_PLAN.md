@@ -44,6 +44,9 @@ Two weeks are heavy: 0.33.0 (both player phases) and 0.42.0 (Blueprint pilot plu
 files). If either runs long, the refactor part moves to 0.37.0, the slack week, or is dropped
 from this run and noted in Phase 6. A refactor never holds a release back.
 
+**Phase 10** (the external review of 2026-12-03) adds a few small items that land in the same
+releases; its own table says where. It does not add release slots.
+
 ### Why this order works for the plan's own concerns
 
 - **The calendar stays seventh.** The rider's choice (2026-11-30). It gets read line by line
@@ -234,7 +237,7 @@ name, so a failure still names the case.
 2. `cargo audit` and `cargo deny check` (CLAUDE.md §5.5) run as part of the release anyway.
 3. README: 0.43.0 is a release, so CLAUDE.md §4.5 applies as usual.
 4. List what was considered and left alone, and what slipped from its release, with the reason
-   for each.
+   for each. Start from Phase 10.10 (the review points that were checked and rejected).
 5. Put the Blueprint rollout decision (Phase 7.4) to the rider.
 
 ---
@@ -391,6 +394,205 @@ What is left:
    territory's refactor.
 7. README: update the integrations section and "Current limitations" in the release that
    changes them (CLAUDE.md §4.5).
+
+---
+
+## Phase 10 — Findings from an external review (Gemini, 2026-12-03)
+
+Gemini reviewed the repository layout and configuration files and sent eleven recommendations.
+Each was checked against the code at 0.25.0 (`cargo tree` for the dependency claims, `wc`/`grep`
+for sizes and tests, a measurement for the assets). Eight hold up in whole or in part and are
+below. The others, and the wrong halves of two of the eight, are in 10.10 with the evidence,
+so nobody has to check them again.
+One more (the `player.rs` / `route_player.rs` split) is already Phases 1–2.
+
+| # | Item | Lands in | Risk |
+|---|---|---|---|
+| 10.1 | Licence contradiction: **rider decides** | before the next release | none |
+| 10.2 | Trim `tokio` and `sqlx` features | 0.43.0 | low |
+| 10.3 | Shrink the RPE thumbnails | 0.42.0 (summary week) | low |
+| 10.4 | `proptest` for the AI/cloud parsers | 0.40.0 | low |
+| 10.5 | Migration coverage map | 0.36.0 | low |
+| 10.6 | Module splits (propose only) | with Phase 4 | medium |
+| 10.7 | Slim `CLAUDE.md` | 0.43.0 | low |
+| 10.8 | `--device=all`: document and spike | 0.37.0 | none |
+| 10.9 | Dependency notes kept in `docs/` | 0.43.0 | none |
+
+### 10.1 Licence contradiction — decided 2026-12-03: GPL-3.0-or-later
+
+**Done:** `Cargo.toml`, `meson.build`, the metainfo, the README and `LICENSE` now agree, and
+`scripts/preflight.sh` checks it. The analysis below is kept for the record.
+
+`LICENSE` is the GPL-3.0 text. `meson.build` says `license: 'MIT'`, the metainfo says
+`<project_license>MIT</project_license>`, `Cargo.toml` has no `license` field, and the README
+does not state one. Three files disagree with the fourth, and the metainfo licence is what a
+software store shows.
+
+This is not a refactor and **not a choice for Claude to make**: it decides what others may do
+with the code. Put the question to the rider first, with these facts:
+
+- Keeping GPL-3.0-or-later fits the `LICENSE` file already in the repo and the permissive
+  dependency allow-list in `deny.toml` (MIT, Apache-2.0, MPL-2.0 and the rest can all be
+  linked into a GPL-3 program). Choosing MIT means replacing the `LICENSE` file.
+- Check the bundled assets against the choice: `data/sounds/CREDITS.md` and `sources.json`
+  (the ambient sounds), the Fredoka font, and `data/icons/symbolic/README.md` (the GNOME icon
+  kit, CC0). None is expected to block either choice, but the rider has not had them listed
+  against a licence before.
+
+Once decided, one commit: set `meson.build`, the metainfo, a `license = "<SPDX>"` line in
+`Cargo.toml`, and a line in the README; then add a check to `scripts/preflight.sh` that the four
+agree, so it cannot drift again.
+
+**Keep `private = { ignore = true }` in `deny.toml`**, contrary to the review's step 3. With a
+`license` field and no ignore, cargo-deny would test the app's own licence against the
+dependency allow-list; GPL is not on it, and adding GPL there would also admit GPL
+dependencies. The ignore is correct for an unpublished binary crate; only its comment needs
+updating.
+
+### 10.2 `tokio` and `sqlx` features (0.43.0, low risk)
+
+Verified with `cargo tree` on a trial edit (reverted):
+
+- **`tokio = { features = ["full"] }`:** the app itself uses `rt-multi-thread`, `sync`, `time`,
+  `fs` (eight `tokio::fs` calls), `macros` (`#[tokio::test]`, `select!`) and `spawn_blocking`.
+  With exactly `["rt-multi-thread", "sync", "time", "fs", "macros"]`, `process`, `signal` and
+  `io-std` drop out of the tree; `net` and `io-util` stay because dependencies request them.
+  **Do not copy the review's list:** it omits `fs`, and the build would break.
+- **`sqlx`:** with `default-features = false, features = ["sqlite", "runtime-tokio", "macros"]`
+  the `any` and `json` features drop out (nothing in `src/` uses `AnyPool`, `sqlx::types::Json`,
+  `sqlx::migrate` or the `query!` macros). Do **not** add `migrate`: the app has its own
+  migrator in `data/migrate.rs`.
+- **The review's main claim is wrong:** `sqlx-mysql` and `sqlx-postgres` are not compiled.
+  `cargo tree -i sqlx-postgres` and `-i sqlx-mysql` print nothing. They appear in `Cargo.lock`
+  only because of how sqlx declares its optional crates. So there is no driver bloat to remove.
+
+The gain is real but small. Do it in the cross-cutting week: change both lines, regenerate
+`Cargo.lock` and `build-aux/cargo-sources.json` (preflight checks this), run the gate, and
+compare `cargo build --timings` and the Flatpak size before and after. Keep the change only if
+it builds clean and `cargo test` still lists the same cases.
+
+### 10.3 RPE thumbnails (0.42.0, with the summary page)
+
+`data/thumbnails/rpe_1..6.png` total 2.75 MB, compiled into the binary through
+`cycle.gresource`. Two facts the review missed:
+
+- **They are 1024×1024 JPEGs with a `.png` extension**, so `oxipng`/`pngquant` (the review's
+  suggestion) cannot process them.
+- **They are shown at 48 px** (`pixel_size(48)` in `summary.rs`, `calendar/detail.rs` and
+  `widgets/rpe_dialog.rs`): about 10× more pixels than the largest screen scale needs.
+
+Measured: re-encoded as real PNGs, 256×256 comes to ~0.40 MB and 192×192 to ~0.25 MB (from
+2.75 MB). Keep the file names and resource paths so `ui/resources.rs` does not change
+(GdkPixbuf sniffs the content, not the extension). Use 256 px unless the rider prefers
+192. **Visual check (rider):** the RPE dialog, summary page and calendar detail at 1× and 2×
+scale, light and dark. Keep the 1024 px originals outside `data/` (or in git history) in case a
+larger use appears.
+
+### 10.4 `proptest` for the AI and cloud parsers (0.40.0, low risk)
+
+CLAUDE.md §5.4 says every network response is untrusted. `proptest` today covers BLE/ANT+, GPX,
+FIT and streams (`data/` and `devices/`); `src/ai/` has none, even though `brief/parse.rs`
+(27 tests) reads model output, the least predictable input in the app, and `garmin.rs` (18) and
+`intervals.rs` (18) read third-party JSON. The example tests are good; they cover the cases
+someone thought of.
+
+Add to `ai/brief/parse.rs`, `ai/garmin.rs` (plus `garmin/sync`) and `ai/intervals.rs`:
+
+1. A property that any string or arbitrary JSON value fed to the parser never panics and gives
+   an `Err` or a degraded value.
+2. A property that a known-good fixture cut at any byte offset (on a char boundary) does the same.
+3. Multi-byte text in every text field, because of the byte-slice panic CLAUDE.md warns about.
+
+Tests only. If a property finds a panic, the fix is its own commit, and the seed goes into
+`proptest-regressions/`.
+
+### 10.5 Migration coverage map (0.36.0, tests only)
+
+The review described migrations as "25 minor versions" and proposed snapshotting `0.10.0`,
+`0.16.0` and so on. That mixes up two numbers: the **schema** is versioned by SQLite's
+`user_version` (baseline 1, about nine migration entries), not by the app version. The suite
+already has a v1→current chain, pre-versioning adoption, before-v7/v8/v9/v10 cases, the v4 table
+rebuild, a newer-database refusal and failed-step-not-recorded. So the request is mostly met.
+
+The residual is small: for each migration entry, name the test that runs it against a database
+holding real rows, and add the ones that are missing. `data/migrate.rs` is a stop-and-ask area
+(ground rule 8), so this is tests only and the rider sees the list before any test is added.
+
+### 10.6 Splitting large files — propose only
+
+The review's sizes count tests. At 0.25.0:
+
+| File | Lines | Of which tests | App code |
+|---|---|---|---|
+| `data/course3d.rs` | 3,729 | ~1,660 | ~2,070 |
+| `devices/ant.rs` | 2,238 | ~1,010 | ~1,225 |
+| `training/program.rs` | 2,420 | ~1,560 | ~860 |
+| `ui/widgets/course_view.rs` | 2,486 | — | 2,486 |
+| `ui/pages/coaching/plan.rs` | 1,675 | — | 1,675 |
+
+(Phase 0 replaces these with exact counts.) `program.rs` is mostly tests, so it is not a
+split candidate. Moving code into submodules saves no lines, so this does not serve the plan's
+goal. Do it only where Phase 4 already has the file open, with the carve-and-diff method
+(ground rule 10), and only if the rider asks for it:
+
+- `course_view.rs` (0.34.0): separate the GL state, the camera/render loop and the HUD overlay
+  glue. Stop-and-ask applies to anything touching elevation or physics.
+- `coaching/plan.rs` (0.42.0): the section-per-module recipe already used for the fitness page.
+- `devices/ant.rs`: its seams are visible in the file (USB stick transport `AntStick`, framing
+  and `checksum`, the page parsers, the `AntLink` state machine, `run`). A split would also
+  let tests sit beside the code they cover. It is a `devices/` byte path, so it needs the
+  rider's explicit go-ahead and a pure-move diff as proof. Propose it in 0.37.0; do not start it.
+
+### 10.7 Slim `CLAUDE.md` (0.43.0, low risk)
+
+Confirmed: 858 lines, 33.5 KB, read at the start of every session. Move the long worked
+examples (the §3 test samples, the §6 prompt patterns, the longer snippets in §2.4 and §5) to
+`docs/CONTRIBUTING.md`, and keep the rules, tables and checklists in `CLAUDE.md`.
+
+Constraints: **keep every section number**. This plan, `scripts/preflight.sh` and comments in
+the code cite §2.3, §2.4, §4.5, §5.2 and §5.5. Keep §4.5 (the pre-release reading) in place, since the
+release process reads it there. It is the rider's standing instruction file, so show the diff
+before committing. The review's suggestion of a separate `RELEASE_CHECKLIST.md` is not needed:
+the release checklist is already short.
+
+### 10.8 `--device=all` (0.37.0, document and spike; no change to the manifest)
+
+The manifest already explains why in a comment, and the rider has already dealt with GNOME
+Software's risk label once (the `gvfsd` entry). Flathub is not a target (it does not accept AI-written projects), so the review's
+"Flathub audit" point does not apply. What is missing is a note in `docs/publishing.md`; it has
+none (checked). Add three lines there: why `--device=all`, what it exposes, and the condition
+for dropping it.
+
+There is a real path: xdg-desktop-portal now has a USB portal
+(`org.freedesktop.portal.Usb`), and Flatpak 1.17+ accepts conditional permissions
+(`--device-if=…:has-usb-portal`). Whether this app can use it is **unverified**. In the
+devices week, a read-only spike answers three questions and writes the result into
+`docs/publishing.md`:
+
+1. Does the GNOME 50 runtime's Flatpak support `--device-if` and the USB portal?
+2. Can `rusb`/libusb open a device from a portal-supplied file descriptor
+   (`libusb_wrap_sys_device`)? That means a change in the `AntStick` transport.
+3. What does the rider see: a per-device permission prompt for the ANT+ stick?
+
+The answer decides whether to do it. It touches `devices/ant.rs`, so it needs the rider's
+go-ahead.
+
+### 10.9 Dependency notes
+
+- `chrono`: the advisory ignore in `deny.toml` already records why and when to revisit. At each
+  release, when `cargo deny check` runs, note whether `fitparser` has a release that drops
+  `chrono`, and whether `RUSTSEC-2026-0543` changed. Nothing else.
+- `thiserror`: see 10.10. Revisit only when `pulseaudio` moves to `thiserror` 2.
+
+### 10.10 Checked and rejected
+
+| Claim | Finding |
+|---|---|
+| `build.rs` directory watches are unreliable; walk the files | Cargo scans a directory named in `rerun-if-changed` for changes to anything inside it. All files in `cycle.gresource.xml` sit under the three watched directories. Phase 7.1 already adds `data/ui/`. Nothing to change. |
+| `sqlx` compiles MySQL/Postgres | They are in `Cargo.lock` only; `cargo tree -i` shows they are not built. See 10.2 for the smaller real point. |
+| Upgrade `thiserror` to 2 to unify | `pulseaudio 0.3.2` still depends on `thiserror 1.0.69`, so both versions stay. Only three files use `thiserror` directly. No benefit; revisit when `pulseaudio` moves. |
+| Confine `chrono` to `fit.rs` and move to `jiff`/`time` | `chrono` appears in 75 files and `fitparser` needs it anyway. Confining it is a cross-cutting rewrite with nothing gained while `fitparser` keeps it. `deny.toml` already records the revisit conditions (10.9). |
+| Move the `.ogg` beds out of `cycle.gresource` into `$datadir` | They are **not** in the gresource; they are `include_bytes!` in `audio/beds.rs`. Data embedded this way is read-only and paged in when used, so it costs little startup memory. Loading from `$datadir` would add a path lookup (`data::paths`, Flatpak and debug builds) and a new failure mode, for about 1.9 MB. |
 
 ---
 
