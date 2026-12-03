@@ -71,6 +71,26 @@ else
     echo "meson.build is $meson_version"
 fi
 
+# The app's licence is written in four places, and they once disagreed (MIT in meson and
+# the metainfo, GPL-3.0 in LICENSE, nothing in Cargo.toml). Cargo.toml is the reference.
+cargo_license=$(grep -m1 '^license = ' Cargo.toml | cut -d'"' -f2 || true)
+meson_license=$(grep -m1 "^  license: " meson.build | cut -d"'" -f2 || true)
+metainfo_license=$(sed -n 's|.*<project_license>\(.*\)</project_license>.*|\1|p' "$METAINFO" | head -n 1 || true)
+if [ -z "$cargo_license" ]; then
+    fail "Cargo.toml has no license field"
+elif [ "$meson_license" != "$cargo_license" ] || [ "$metainfo_license" != "$cargo_license" ]; then
+    fail "licence mismatch: Cargo.toml '$cargo_license', meson.build '$meson_license', metainfo '$metainfo_license'"
+else
+    echo "Cargo.toml, meson.build and the metainfo all say $cargo_license"
+fi
+case "$cargo_license" in
+    GPL-3.0*) license_text='GNU GENERAL PUBLIC LICENSE' ;;
+    *) license_text='' ;;
+esac
+if [ -n "$license_text" ] && ! head -n 5 LICENSE | grep -q "$license_text"; then
+    fail "Cargo.toml says $cargo_license but LICENSE is not the $license_text text"
+fi
+
 # The release list is the changelog GNOME Software shows, and the gate above
 # ignores the date entirely. Dating an entry to the day it was drafted rather
 # than the day it ships has already had to be corrected by hand once (d83f4e3).

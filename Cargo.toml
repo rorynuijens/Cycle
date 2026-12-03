@@ -4,6 +4,7 @@ version = "0.25.0"
 edition = "2021"
 authors = ["Rory Nuijens"]
 description = "Indoor cycling training app"
+license = "GPL-3.0-or-later"
 # Application crate — built via meson/flatpak, never published to crates.io.
 publish = false
 # Keep cargo's file scan out of meson/flatpak-builder artifact dirs — _build can

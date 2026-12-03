@@ -38,9 +38,11 @@ allow = [
 ]
 confidence-threshold = 0.8
 
-# The Cycle binary crate is not published and has no `license` field of its own —
-# skip license checks for the workspace's own crate. (Add a `license`/`license-file`
-# to Cargo.toml if you later want it covered too.)
+# The Cycle binary crate is GPL-3.0-or-later (Cargo.toml, meson.build, the metainfo
+# and LICENSE all agree; scripts/preflight.sh checks it). That licence is deliberately
+# NOT in the allow-list above: the list is for dependencies, and adding GPL to it
+# would let GPL-licensed dependencies in too. The crate is not published, so skip
+# the license check for the workspace's own crate rather than allow its licence.
 private = { ignore = true }
 
 [bans]

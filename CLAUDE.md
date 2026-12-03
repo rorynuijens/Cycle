@@ -777,7 +777,10 @@ cargo update                     # keep dependencies current
   which fitparser also depends on).
 - **Licences:** an allow-list of permissive licences (MIT, Apache-2.0, BSD, ISC, Zlib,
   Unicode, MPL-2.0, CC0, BSL-1.0, and CDLA-Permissive-2.0 for webpki-roots). Add one only
-  when it is genuinely acceptable.
+  when it is genuinely acceptable. The allow-list is for dependencies: the app's own licence,
+  GPL-3.0-or-later, is skipped on purpose (`private = { ignore = true }`) and must never be
+  added to it. `Cargo.toml`, `meson.build`, the metainfo and `LICENSE` must all say the same
+  thing; `scripts/preflight.sh` checks it.
 - **Sources:** crates.io only; unknown registries and git sources fail.
 
 If `Cargo.lock` changes, regenerate `build-aux/cargo-sources.json` or the offline Flatpak

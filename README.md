@@ -257,4 +257,14 @@ The application assumes familiarity with power-based training concepts: FTP, TSS
 
 - Session data is stored in a local SQLite database (`~/.var/app/io.github.rorynuijens.Cycle/data/cycle/cycle.db` in the Flatpak sandbox). A snapshot is taken automatically before a schema upgrade, but there is no scheduled backup or cloud sync. Copies outside your computer are made by hand, from Preferences → Data: **Export History** saves everything to one file, and **Export Every Ride** writes one FIT file per ride.
 
+## Licence
+
+Tour du Salon is free software, released under the
+[GNU General Public License, version 3 or (at your option) any later version](LICENSE)
+(`GPL-3.0-or-later`).
+
+Bundled assets keep their own terms, all of which allow this: the ambient sounds are CC0 or
+public domain (`data/sounds/CREDITS.md`), the Fredoka font is under the SIL Open Font License 1.1
+(`data/fonts/`), and the GNOME icon kit icons are CC0 (`data/icons/symbolic/README.md`).
+
 <!-- readme-reviewed-for: 0.25.0 -->
