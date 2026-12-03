@@ -47,6 +47,9 @@ from this run and noted in Phase 6. A refactor never holds a release back.
 **Phase 10** (the external review of 2026-12-03) adds a few small items that land in the same
 releases; its own table says where. It does not add release slots.
 
+**Phase 11** (the security review of 2026-12-03) does the same: its items land in the
+releases whose territory owns the code, and it adds no release slots.
+
 ### Why this order works for the plan's own concerns
 
 - **The calendar stays seventh.** The rider's choice (2026-11-30). It gets read line by line
@@ -593,6 +596,228 @@ go-ahead.
 | Upgrade `thiserror` to 2 to unify | `pulseaudio 0.3.2` still depends on `thiserror 1.0.69`, so both versions stay. Only three files use `thiserror` directly. No benefit; revisit when `pulseaudio` moves. |
 | Confine `chrono` to `fit.rs` and move to `jiff`/`time` | `chrono` appears in 75 files and `fitparser` needs it anyway. Confining it is a cross-cutting rewrite with nothing gained while `fitparser` keeps it. `deny.toml` already records the revisit conditions (10.9). |
 | Move the `.ogg` beds out of `cycle.gresource` into `$datadir` | They are **not** in the gresource; they are `include_bytes!` in `audio/beds.rs`. Data embedded this way is read-only and paged in when used, so it costs little startup memory. Loading from `$datadir` would add a path lookup (`data::paths`, Flatpak and debug builds) and a new failure mode, for about 1.9 MB. |
+
+---
+
+## Phase 11 — Security hardening (security review, 2026-12-03)
+
+A review of the repository at 0.25.0 looked for ways to make the app harder to attack. It read
+the manifests, the Flatpak sandbox, both workflows, `data/keystore.rs`, the three HTTP clients,
+the Garmin zip path, the import code, `ui/markdown.rs` and the device parsers. It did **not**
+run `cargo audit` or `cargo deny`, and did not read all of `src/`.
+
+The app is already in good shape: keys live in the keyring, TLS is rustls, imports and the
+Garmin zip are size-capped, AI text is XML-escaped before Pango, ERG targets are clamped to
+1,000 W on both the BLE and ANT+ paths, and `deny.toml` bans unknown sources. What follows is the
+part that is not covered by CLAUDE.md §5, Phase 10 or `preflight.sh`.
+
+This phase adds no release slots. Every item lands in a release whose territory already owns the
+code. Rules from the top of this plan apply, with these additions:
+
+- **Each fix is its own commit with its own test**, named `should_<…>_when_<…>`. None rides
+  inside a refactor commit.
+- **Nothing here touches `devices/` byte parsers or `data/migrate.rs`.** If an item turns out to,
+  stop and ask (ground rule 8).
+- **Manual checks are the rider's**, listed per item. A change that stops a sync, a ride or an
+  import from working is a failed change, whatever the tests say.
+
+| # | Item | Lands in | Risk |
+|---|---|---|---|
+| 11.1 | Byte-slice panic and body logging in `ai/intervals.rs` | 0.40.0 | low |
+| 11.2 | One hardened HTTP client, capped response reads | 0.40.0 | medium |
+| 11.3 | Validate IDs before they go into URLs | 0.40.0 | low |
+| 11.4 | Treat text from outside as untrusted in AI prompts | 0.40.0 | medium |
+| 11.5 | Hostile database import: schema allow-list | 0.36.0 | medium |
+| 11.6 | File permissions on the data directory | 0.36.0 | low |
+| 11.7 | ANT udev rule: drop `MODE="0666"` (**rider decides**) | 0.37.0 | low |
+| 11.8 | Keyring failure leaves a plaintext key | 0.40.0 | low |
+| 11.9 | Release profile, `--locked`, CI and `release.yml` | 0.43.0 | medium |
+| 11.10 | Contain `unsafe` | 0.34.0 / 0.42.0 | medium |
+| 11.11 | `SECURITY.md`, SBOM, repository settings | 0.43.0 | none |
+
+### 11.1 Byte-slice panic and body logging (0.40.0, low risk)
+
+`ai/intervals.rs:404` logs `&body[..body.len().min(200)]`. CLAUDE.md §5.4 forbids exactly this:
+slicing a `&str` by byte count panics when byte 200 falls inside a multi-byte character. It only
+runs with debug logging on, but it does run, and a non-ASCII response body is enough. The same
+file logs whole response bodies and URLs at debug level (`ai/intervals.rs:344` and `:394`), which
+includes GPS data and conflicts with §5.6.
+
+1. Truncate on a character boundary (`chars().take(200)`, or a small helper next to the
+   existing `insight_preview`).
+2. Log status, length and endpoint name instead of bodies and URLs. If a body is still needed for
+   debugging, behind a `CYCLE_LOG_BODIES` environment variable that is off by default.
+3. Test with multi-byte text across byte 200. Phase 10.4's property tests may find the panic
+   first; if so this is that fix, in its own commit.
+
+### 11.2 One hardened HTTP client, capped reads (0.40.0, medium risk)
+
+`ai/coach.rs`, `ai/garmin.rs` and `ai/intervals.rs` each build their own `reqwest::Client`. None
+sets `https_only` or a redirect policy. Only `fetch_activity_fit` checks a size, and it does so
+after `.bytes()` has buffered the body, so a chunked response without `Content-Length` is read
+in full first. The Intervals `.text()` calls, the Anthropic `.json()` call and every error body
+(`anyhow::bail!("API error {status}: {body_text}")`) have no cap.
+
+1. Add one `ai::http` module: a client builder with the timeout, `https_only(true)` and a
+   redirect policy of none (all three base URLs are fixed), and a `read_capped(response, max)`
+   helper that streams with `chunk()` and fails when the cap is passed. Remove
+   `danger_accept_invalid_certs(false)` while there; it is the default and does nothing.
+2. Move all three clients onto it. This also removes three copies of the builder.
+3. **Pick the caps from real responses, not from this plan.** Measure the largest response each
+   endpoint gives on the rider's own account (activity list, wellness range, streams) and set the
+   cap with generous headroom. Error bodies get a small cap and are truncated on a character
+   boundary (11.1).
+4. Tests: a response larger than the cap is refused; a chunked body with no length is refused;
+   an HTTP (not HTTPS) URL is refused; the happy path is unchanged.
+5. **Manual check:** a full Garmin sync, an Intervals.icu sync, a coach brief and a FIT upload.
+
+### 11.3 Validate IDs before they go into URLs (0.40.0, low risk)
+
+`athlete_id` is typed into Preferences and interpolated into
+`{BASE_URL}/athlete/{athlete_id}/…`; `activity_id` comes from a response and goes into
+`/activity/{activity_id}/…` and Garmin's download path. A value containing `/`, `?` or `#`
+changes which endpoint the key is sent to. The host is fixed, so this is hardening, not an open
+hole.
+
+1. Build the path with `Url::path_segments_mut()` (or percent-encode the segment) in `ai::http`.
+2. Validate `athlete_id` when it is saved in `preferences/integrations.rs`, with an inline
+   error on the row. Intervals.icu IDs look like `i12345`; **check the formats the service
+   accepts before choosing the pattern**, and test it against the rider's own ID.
+3. Tests: IDs with `/`, `..`, `?`, `#` and whitespace are refused or encoded; the real formats
+   pass.
+
+### 11.4 Text from outside is untrusted in AI prompts (0.40.0, medium risk)
+
+Activity names, notes and similar free text from Garmin and Intervals.icu go into the prompts
+(`ai/brief/prompt.rs`, `ai/coach.rs`), and the reply drives what the app recommends. There are
+no tools or automatic actions, so the blast radius is small, but it is an input path nothing
+covers. Phase 8's "map it" step lists where planning **reads** AI output; this extends the same
+map to where outside text goes **in**.
+
+1. List every free-text field that reaches a prompt.
+2. Cap its length and strip control characters in one function, and put outside text inside
+   clearly delimited blocks that the instructions describe as data.
+3. Check that AI output that becomes a program or workout goes through the same bounds as
+   `data/import.rs` (power % up to `MAX_SEGMENT_POWER_PCT`, segment and workout durations)
+   before it is saved or sent to a trainer. If it already does, this step is a test; if not,
+   it is a fix in its own commit.
+4. `src/ai/testdata/*_prompt_no_profile.txt` are golden prompts: if the delimiters change the
+   text, update them in the same commit and say so.
+5. Tests for the sanitiser itself (control characters, very long text, text that looks like an
+   instruction). They cannot test the model, and the plan should not claim they do.
+
+### 11.5 Hostile database import: schema allow-list (0.36.0, medium risk)
+
+`data/transfer.rs` opens a file the rider did not write, runs `PRAGMA integrity_check` and checks
+for the four required tables, and `replace_with` then makes it the live database (after a
+snapshot, which protects the history but does not stop anything the file does once it is live).
+It does not look at triggers, views or virtual tables, and the live pool does not set
+`trusted_schema=OFF`. A crafted file can carry a trigger that fires on the app's own writes.
+
+1. In a fresh database built by the migrations, list `SELECT type, name FROM sqlite_master`. That
+   list is the allow-list. If the app itself creates triggers or views, name them explicitly.
+2. `inspect` refuses any `trigger`, `view` or virtual table not on the list, with a message the
+   rider can read.
+3. Set `PRAGMA trusted_schema = OFF` on the inspect connection and on the live pool
+   (`data/db/mod.rs`).
+4. `data/migrate.rs` is not touched (ground rule 8). Tests: a candidate with a trigger is refused;
+   a candidate with a view is refused; every export the app makes itself still imports.
+5. **Manual check:** export, then import into a copy (`CYCLE_DATA_HOME`), and look at the history.
+
+### 11.6 File permissions (0.36.0, low risk)
+
+`data/db/mod.rs` creates the database with the process umask, and no code sets permissions on
+the data directory, the WAL files, the snapshots from `data/backup.rs` or the exports. In the
+Flatpak these sit under `~/.var/app/…`, so the gain depends on how private the rider's home
+directory is, but the files hold wellness data and GPS routes.
+
+1. One helper in `data/paths.rs`, the place that already decides every location: create the
+   data directory as `0700`, and files the app creates inside it (database, `-wal`/`-shm`,
+   snapshots, saved routes) as `0600`. One-time `chmod` of what already exists, at startup.
+2. Leave files written to a folder the rider chose (exports through the file chooser) alone.
+3. Tests with a temporary directory (`paths::testing`): modes after create, after snapshot, after
+   a re-open.
+
+### 11.7 ANT udev rule: drop `MODE="0666"` (0.37.0, rider decides)
+
+`data/udev/99-ant-usb.rules` gives `TAG+="uaccess"` and `MODE="0666"`. The first already grants
+the logged-in user access; the second lets every local user and every process open the stick.
+Its comment says the second exists so access works from a toolbox container, which is the
+rider's own development setup (CLAUDE.md §2.1), so removing it can break `cargo run` against the
+real stick.
+
+Proposal: keep `99-ant-usb.rules` with `uaccess` only, and move the 0666 variant to a separate
+opt-in file, `data/udev/99-ant-usb-toolbox.rules`, with the install command in its comment.
+**Manual check:** replug the stick, ride with ANT+ from the Flatpak, then from the toolbox with
+the second file installed. This is the udev file only, not a `devices/` byte path.
+
+### 11.8 Keyring failure leaves a plaintext key (0.40.0, low risk)
+
+`migrate_secrets_to_keyring` (`data/db/mod.rs`) keeps a key in the settings table when the
+keyring write fails, and only logs a warning. This is the legacy path for keys saved before the
+keyring existed, so it should be rare. CLAUDE.md §5.2 says never to store credentials in plaintext.
+
+1. On failure, show one `adw::Banner` ("a key could not be moved to the keyring"), and retry on the
+   next start.
+2. **Propose only:** wrapping in-memory keys in `secrecy::SecretString` touches every `ai/*`
+   call that takes `api_key: &str`. That is a cross-cutting change with a new dependency; if the
+   rider wants it, it goes in 0.43.0 next to `PageContext`.
+
+### 11.9 Release profile, `--locked`, CI and `release.yml` (0.43.0, medium risk)
+
+1. **`[profile.release]`** (none exists): `lto`, `codegen-units = 1`, `strip`. Compare
+   `cargo build --timings` and the Flatpak size before and after, as in 10.2.
+2. **`overflow-checks = true` is a behaviour change.** In release builds, arithmetic overflow
+   currently wraps; with the check it panics. Run the whole suite and a long ride with the
+   setting on before deciding, and keep it in its own commit. The rider decides.
+3. **`--locked`** in `build-aux/cargo-build.sh`, so a lock file that disagrees with the manifest
+   fails the build instead of being rewritten.
+4. **CI:** run the `cargo-sources.json` against `Cargo.lock` comparison from `preflight.sh` on
+   every pull request (today only the release gate runs it), and pin every action in
+   `ci.yml`, `release.yml` and `mutants.yml` by commit SHA, with Dependabot for
+   `github-actions`.
+5. **`release.yml`:** pass `${{ inputs.version }}` through `env:` instead of into the script;
+   move `contents: write` from the workflow to the release job; use `http.extraheader` instead of
+   putting the token in the remote URL; keep the signing key out of steps that do not sign.
+6. **A failed release run costs the whole release.** Change `release.yml` on a branch, check it
+   with `actionlint`, and keep `preflight.sh` in step: it copies the version gate from
+   `release.yml:68-81` and greps the workflow for the six OSTree directories. Land the change in
+   a release the rider is comfortable using as the test.
+
+### 11.10 Contain `unsafe` (0.34.0 and 0.42.0, medium risk)
+
+All but one `unsafe` use is GL code in `ui/widgets/course_view.rs` (the count belongs in Phase 0's
+baseline: `grep -c unsafe`). The exception is `window.set_data("plan-card", card)` in
+`ui/pages/coaching/plan.rs`. `libloading` opens `libEGL.so.1` by soname there.
+
+1. With 10.6's proposed split of `course_view.rs` (0.34.0), put the GL state in one module and mark
+   only that module `#[allow(unsafe_code)]`.
+2. Add `#![warn(unsafe_code)]` to `main.rs` first, and raise it to `deny` once it is quiet. **The
+   Phase 7 subclass macros expand to unsafe code**; check that they do not trip the lint before
+   making it `deny`, or the pilot breaks the build.
+3. Replace the `set_data` call when 0.42.0 has `coaching/plan.rs` open (Phase 4): keep the card
+   in a field instead of an untyped object data slot.
+4. Stop and ask before touching anything that affects GPX elevation or ride physics (ground rule 8).
+
+### 11.11 `SECURITY.md`, SBOM and repository settings (0.43.0, no code risk)
+
+1. `SECURITY.md` with a contact and the supported versions, and GitHub private vulnerability
+   reporting turned on.
+2. An SBOM (`cargo-cyclonedx`) attached to each GitHub release, which is a `release.yml` change
+   and goes with 11.9.
+3. Rider's own GitHub settings, which this plan cannot check: branch protection on `main`, secret
+   scanning with push protection, signed tags, two-factor on the account, and an expiry date and
+   backup for the Flatpak signing key (`docs/publishing.md` already says to back it up).
+
+### 11.12 Checked and not proposed
+
+| Idea | Finding |
+|---|---|
+| Cap ERG targets relative to FTP | An absolute 1,000 W cap already applies on both paths (`manager.rs`, `ant.rs`) with property tests, and the ramp rate is a setting. A second, FTP-relative cap would change what a strong rider can ride. Not proposed. |
+| `cargo-fuzz` targets for FIT, GPX, ZWO and the BLE/ANT+ parsers | Cycle is a binary-only crate (`[[bin]]` in `Cargo.toml`, no library target), and a fuzz target cannot import from a binary. It would need a library crate, which is a restructure with no other reason behind it. The weekly 20k-case property job in `mutants.yml` already searches these parsers. Revisit only if a library target appears for another reason. |
+| Remove `danger_accept_invalid_certs(false)` as a security fix | It is the default; removing it changes nothing. It goes with 11.2 as a clean-up. |
+| Narrow `--device=all` now | Already 10.8 (0.37.0): a spike on the USB portal and `--device-if`. This phase adds nothing. The target state to record there is `--device=dri` plus USB scoped to the ANT stick. |
+| `tokio` and `sqlx` features | Already 10.2. |
 
 ---
 
