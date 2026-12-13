@@ -14,6 +14,93 @@ This file is read by Claude at the start of every session.
 - **Platform:** Linux (primary target: Fedora Silverblue / GNOME desktop)
 - **Purpose:** Indoor cycling training — BLE smart trainer control, structured workouts, session recording
 
+### Read these first
+
+- `docs/ROADMAP.md`: the release schedule to July 2027, including what is next. Keep it
+  current in the same commit as the work.
+- `docs/decisions/`: decisions the rider has already made, including the list of rejected
+  features. Read the note for an area before proposing a change there. Don't re-ask a
+  settled question.
+
+---
+
+## 0. Getting started: dependencies, tests, launching
+
+### Install dependencies
+
+The build needs a C compiler, `pkg-config`, Rust (stable), and the dev packages for
+GTK ≥ 4.12, libadwaita ≥ 1.5, libshumate ≥ 1.4, GLib (it provides
+`glib-compile-resources`, which `build.rs` calls) and D-Bus. libusb is vendored by `rusb`,
+and audio uses the pure-Rust `pulseaudio` crate, so neither needs system headers.
+
+**Fedora**, or a Fedora container. This is the package list CI installs in
+`.github/workflows/ci.yml`:
+
+```bash
+sudo dnf install -y gcc pkgconf-pkg-config git tar \
+    gtk4-devel libadwaita-devel libshumate-devel glib2-devel dbus-devel \
+    cargo rust clippy rustfmt
+```
+
+**On the rider's machine (Fedora Silverblue)**, the host has no compiler. Everything that
+compiles runs inside the `Cycle` toolbox. To set it up on a new machine:
+
+```bash
+toolbox create Cycle
+toolbox run -c Cycle sudo dnf install -y <the package list above>
+```
+
+**Ubuntu / Debian:** the libshumate in apt is too old (CI moved to a Fedora container for
+this reason). Use a Fedora container instead.
+
+### Run the tests and the CI gate
+
+```bash
+cargo fmt --all --check                  # works anywhere, no compiler needed
+cargo clippy --all-targets -- -D warnings
+cargo test --all
+```
+
+On the rider's machine, wrap the last two in `toolbox run -c Cycle sh -c '…'` (see §2.1).
+`cargo test` needs no display and no hardware (CI runs it headless). GTK tests that need a display
+are `#[ignore]`d, such as the screenshot harness
+(`cargo test -- --ignored --test-threads=1 screenshots`, writes `/tmp/cycle-shots/*.png`).
+
+### Launch the app
+
+```bash
+cargo run                     # debug build; data in $XDG_DATA_HOME/cycle-dev/, never the real data
+CYCLE_DATA_HOME=<dir> cargo run   # run against a COPY of a database (<dir> holds cycle.db)
+```
+
+- **The app is single-instance** (fixed app ID). If the installed Flatpak or an earlier
+  `cargo run` is still running, a new launch hands off to it and exits at once. Quit the
+  old instance first.
+- **In the toolbox**, set environment variables *inside* the container:
+  `toolbox run -c Cycle sh -c 'CYCLE_DATA_HOME=… cargo run'`. Set on the outer command,
+  they are silently dropped.
+- **The Flatpak build** (what the rider actually runs):
+
+  ```bash
+  flatpak-builder --user --install --force-clean --disable-rofiles-fuse \
+      --state-dir=.flatpak-builder _build io.github.rorynuijens.Cycle.yml
+  flatpak run io.github.rorynuijens.Cycle
+  ```
+
+  If `Cargo.lock` changed, regenerate `build-aux/cargo-sources.json` first (§5.5).
+
+### Cloud and remote sessions
+
+A cloud session has no GNOME desktop, no Bluetooth adapter, no ANT+ stick, no keyring and
+no rider. So:
+
+- Formatting, clippy and `cargo test` work, once the dependencies above are installed.
+- The app's window, trainer control, BLE/ANT+ pairing and keyring storage can't be
+  exercised there. Say so rather than claiming they were verified.
+- UI changes still need the rider's review in the running app before they are committed
+  (see `docs/decisions/working-agreements.md`). Push a branch and ask.
+- Never commit secrets or the rider's personal data. This repository is public.
+
 ---
 
 ## 1. GNOME HIG compliance (non-negotiable)

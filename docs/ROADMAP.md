@@ -1,0 +1,198 @@
+# Roadmap
+
+The release schedule for Tour du Salon, to July 2027. Until now it lived in Claude Code's
+local project memory. This file is now the copy that counts: when a date or a release's
+contents change, change it here in the same commit.
+
+Releases are weekly, on Fridays. Each date is a **latest-by** date: a release ships early
+when it is ready. No releases on 25 Dec or 1 Jan. Version numbers stay `0.x.0`; whether
+there will be a 1.0 has not been decided.
+
+The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled on
+2026-12-01.
+
+## Status (2026-12-13)
+
+- **Shipped:** 0.25.0 "your own rider", on 2026-12-01 (tag `v0.25.0`).
+- **Next:** 0.26.0. It was due by 11 Dec and has not shipped yet.
+- **Hardware:** the Van Rysel D500 trainer had not arrived as of 2026-11-30. The FTMS work
+  in 0.26.0 and later can only be proven once it is here. Until then the Elite Drivo
+  (ANT+ FE-C only) is the live trainer.
+
+## Schedule
+
+| Version | Latest by | Contents |
+|---|---|---|
+| 0.23.0 | 13 Nov 2026 | Audio and ambient beds; README fixes 0a–0c (**shipped**, plus 0.23.1) |
+| 0.24.0 | 27 Nov 2026 | Weather and time of day (**shipped**) |
+| 0.25.0 | 4 Dec 2026 | Your own rider (**shipped** 1 Dec) |
+| 0.26.0 | 11 Dec 2026 | FTMS Control Point responses and status (1a, 1b); Claude model move; GNOME 51 runtime |
+| 0.27.0 | 18 Dec 2026 | `sim_parameters()`; FE-C pages 0x32 and 0x37 |
+| 0.28.0 | 8 Jan 2027 | Virtual shifting: gears, keyboard and clicker, HUD, presets |
+| 0.29.0 | 15 Jan 2027 | Di2 D-Fly shifters |
+| 0.30.0 | 22 Jan 2027 | Spin-down (1c), power match (1d), FIT/TCX course import (3d) |
+| 0.31.0 | 29 Jan 2027 | W′ balance |
+| 0.32.0 | 5 Feb 2027 | Route generator |
+| — | 8–12 Feb 2027 | Re-sweep week, no release |
+| 0.33.0–0.43.0 | 19 Feb → 30 Apr 2027 | Repair run (11 releases) |
+| 0.44.0–0.46.0 | 7, 14, 21 May 2027 | Route segment records |
+| 0.47.0–0.50.0 | 28 May → 18 Jun 2027 | Translation (i18n) |
+| 0.51.0–0.52.0 | 25 Jun, 2 Jul 2027 | Progression levels |
+
+The item codes (1a, 1b, 1c, 1d, 3d, 0a–0c) come from an outside roadmap brief that is not
+in the repository. The brief's rules still apply: one item per branch or PR, README and
+metainfo updated with each item, and the `stylized-route` skill loaded for anything that
+touches the 3D route or ride physics.
+
+New features land before the re-sweep. That way the re-sweep and the repair run's string
+sweep cover their code and strings.
+
+## Release by release
+
+### 0.26.0: FTMS control, model move, GNOME 51 (due 11 Dec 2026)
+
+1. **FTMS Control Point responses and status (1a, 1b).** `devices/manager.rs` writes
+   Request Control and Start with `.ok()`. It never subscribes to Control Point (0x2AD9)
+   indications and doesn't handle Machine Status (0x2ADA). This can't be proven until the
+   D500 arrives.
+2. **Claude model move.** Sonnet 5.5 (`claude-sonnet-5-5`) for the daily brief, the
+   retrospective and program rebuild. Opus 5.5 (`claude-opus-5-5`) for the program builder
+   only. See [decisions/ai-and-coaching.md](decisions/ai-and-coaching.md) for the request
+   changes this needs.
+3. **GNOME 51 runtime.** In `io.github.rorynuijens.Cycle.yml`, change `runtime-version`
+   from `'50'` to `'51'`. Before committing, the rider checks the look (libadwaita restyle),
+   ANT+, BLE pairing, the keyring and the file chooser in the running app.
+
+### 0.27.0 – 0.32.0: trainer features
+
+Traps already found while reviewing the brief:
+
+- FE-C caps Crr at 0.0127, so it clamps above k≈3.2. The brief's 0.0255 applies to FTMS
+  only.
+- FTMS sends Cw 0.51, but the app's physics uses ½·1.22·0.32 ≈ 0.195. The two must match.
+  Even when they do, Cw clamps above k≈2.36.
+- FTMS opcode 0x11 has no weight field, so only FE-C page 0x37 can match the app's mass.
+- **Shifting on a flat road lags.** `route_player.rs` sends SIM only on a grade change of
+  at least 0.1 % or on the 5 s keepalive. At 0 % grade, a shift changes neither. Send on
+  any parameter change.
+- Apply the gear factor *after* the 1 %/s slew in `trainer_grade_percent`. Otherwise a
+  shift ramps in instead of biting.
+- The power identity `F_trainer·v = F(k·v)·k·v` holds only at 100 % difficulty, with no
+  max-grade limit, no 55 km/h limit and no bend braking. Test that case only.
+- The D-Fly protocol comes from an open-source app and hasn't been verified on hardware.
+  Use facts from it, not code: one of the projects has no licence.
+- `fitparser` panics on truncated FIT files. Guard FIT course import the way `fit.rs`
+  already guards activity import (`validate_fit_header`).
+- Routes have no surface data, whatever the brief says.
+- Power match (1d) assumes the rider's power pedals talk Bluetooth. That hasn't been
+  confirmed. If they turn out to be ANT+ only, 1d needs an ANT+ power channel, which
+  `ant.rs` doesn't have, and that collides with the all-Bluetooth setup.
+- Leave room in `sim_parameters()` for wind. It's wanted later as a game element, not as a
+  realism setting.
+
+### Re-sweep (8–12 Feb 2027)
+
+The findings from the 0.10.0-era audit are out of date. Run the three sweeps again against
+main and diff the results against the old snapshot:
+
+1. UI/HIG against CLAUDE.md §1.
+2. Dead code, duplication, comments and test gaps.
+3. Bugs and security against CLAUDE.md §2.2–2.4 and §5.
+
+Every claim in a sweep must quote a line. Phase 0 of `docs/REFACTOR_PLAN.md` (measure)
+runs in this week too.
+
+### Repair run (0.33.0 – 0.43.0, 19 Feb → 30 Apr 2027)
+
+Eleven releases with no new features. Each release owns a *territory* and reads every line
+in it. Refactor steps from `docs/REFACTOR_PLAN.md` ride along in the matching territory.
+
+| Version | Date | Territory | Refactor plan steps |
+|---|---|---|---|
+| 0.33.0 | 19 Feb | Ride cockpit | Phases 1 and 2 (players) |
+| 0.34.0 | 26 Feb | 3D world (everything 0.20–0.25 added) | `course_view`, `ride_hud` |
+| 0.35.0 | 5 Mar | Numbers you trust (`data/session`, `workout`, `import`, `training/`) | Phase 8 (no-AI tests) |
+| 0.36.0 | 12 Mar | Data layer (`data/db/*`) | db fixtures, Garmin tests |
+| 0.37.0 | 19 Mar | Devices, the light release kept as slack | `devices.rs`, ANT fixtures, spill-over |
+| 0.38.0 | 26 Mar | Files we're handed (import, fit, route, transfer) | FIT fixtures |
+| 0.39.0 | 2 Apr | Calendar | Phase 3 (calendar) |
+| 0.40.0 | 9 Apr | `ai/*` | ai fixtures, rename proposal |
+| 0.41.0 | 16 Apr | Library, preferences, onboarding | Garmin-first onboarding |
+| 0.42.0 | 23 Apr | Dashboard, fitness, coaching, summary | Blueprint pilot on SummaryPage |
+| 0.43.0 | 30 Apr | Cross-cutting, including the string sweep i18n needs | Wrap-up; decide on Blueprint rollout |
+
+Bugs already known to be open: `fs_exit_btn` is shown only when its header is hidden
+(`ui/window/chrome.rs`), and `main.rs` sets `cycle=debug` logging unconditionally.
+
+### Route segment records (0.44.0 – 0.46.0, 7 → 21 May 2027)
+
+Climbs and sprints on a GPX route get timed, with a podium card and a star burst. The first
+step (`sessions.route_id`) shipped early, in 0.19.0. The remaining three steps:
+
+- **0.44.0:** segments are materialised when a route is saved, and timed (new schema).
+- **0.45.0:** live delta in the cockpit, and the podium card.
+- **0.46.0:** the star burst and the sound.
+
+See [decisions/segments-and-progression.md](decisions/segments-and-progression.md).
+
+### Translation (0.47.0 – 0.50.0, 28 May → 18 Jun 2027)
+
+This makes the app translatable. It ships in English and proves the machinery with a
+pseudo-locale.
+
+| Version | Date | Milestone |
+|---|---|---|
+| 0.47.0 | 28 May 2027 | i18n release 1 of 4 |
+| 0.48.0 | 4 Jun 2027 | i18n release 2 of 4 |
+| 0.49.0 | 11 Jun 2027 | i18n release 3 of 4 |
+| 0.50.0 | 18 Jun 2027 | i18n release 4 of 4 |
+
+**Four releases is an estimate.** No per-release split has been written down. The detailed
+plan file it came from is gone, so plan the split when the work starts. What is fixed:
+
+- **It can't start before 0.43.0.** That release's string sweep rewrites capitalisation,
+  fixes backwards ellipses and merges three "no API key" banners. Extracting msgids before
+  it would mean extracting them twice.
+- **The test suite comes first**, in the first stage, and nothing merges without it. The
+  existing tests run in the `C` locale, where `gettext()` returns its input unchanged. They
+  pass whether a string was wrapped right, wrapped wrong or not wrapped at all.
+- **Scale:** about 1,000 msgids across about 60 files. 750–850 are in `src/ui/`, including
+  129 with placeholders, 47 dialog buttons and 26 accessibility labels. Another 150–200 are
+  in `training/`, `data/` and `devices/`, and 60–80 are workout descriptions and segment
+  labels. Start with `calendar/detail.rs` (plain labels). `coaching/plan.rs` holds every
+  plural hack and the worst sentence-splicing.
+- **Before the coach-prose stage**, check that the old prose scan in `ai/brief/parse.rs` is
+  really gone. A translated app depends on that fix.
+- This is translation's **sixth deferral**. Each one was the rider's call. If someone
+  proposes a seventh, say so plainly first.
+
+Scope and rules: [decisions/translation.md](decisions/translation.md).
+
+### Progression levels (0.51.0 – 0.52.0, 25 Jun → 2 Jul 2027)
+
+1. **0.51.0:** a five-option post-ride survey (Easy … All Out) with a "why" on struggles,
+   replacing plain RPE. Every library workout gets a difficulty level.
+2. **0.52.0:** per-zone levels that move on pass or fail (power compliance only), and the
+   program picks workouts by level, on top of the no-repeat rule.
+
+All local rules, no AI. FTP changes must reset or rescale levels.
+
+## Not scheduled
+
+These are wanted but have no slot:
+
+- **Wind as a game element on routes:** a sudden gust, "protect your power" or similar.
+  It's not a plain SIM parameter.
+- **Rider-chosen swaps** (easier, harder, shorter) on a planned day.
+- **Structured workout FIT copied to a Garmin Edge** over USB. Not verified on a device.
+- **AI enrichment of interval cues** on top of the local rules. Don't start it until the
+  rider has ridden with the local cues and asked for more.
+- **Strava upload.** Rides already reach Strava through Garmin.
+- **Small follow-ups:** move the ride detail dialog's inline map onto
+  `ui/widgets/route_map.rs`; a search box for routes; delete `db::backfill_icu_links`,
+  `dedupe::is_same_activity_legacy` and the `dedupe.legacy_backfill_done` setting once
+  they've run everywhere.
+
+**Deprioritised on purpose:** macOS and Windows ports, multiple AI providers,
+TrainingPeaks sync. Rejected ideas are listed in
+[decisions/rejected-features.md](decisions/rejected-features.md).
