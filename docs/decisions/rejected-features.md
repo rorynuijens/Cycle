@@ -71,6 +71,24 @@ different justification. Each entry gives the date and, where one was given, the
 - **Claiming a registered Garmin manufacturer ID** in exported FIT files. It misrepresents
   the recording device. Never do this without an explicit instruction.
 
+## Build and dependencies (outside review, checked 2026-12-03)
+
+Each of these was checked against the code. The evidence is in `docs/REFACTOR_PLAN.md`
+§10.10.
+
+- **Walking every file in `build.rs`** instead of watching directories. Cargo already scans
+  a watched directory.
+- **Removing MySQL/Postgres from sqlx.** They aren't compiled; they only appear in
+  `Cargo.lock`.
+- **Upgrading to `thiserror` 2 to unify versions.** `pulseaudio` still pulls in 1.x.
+  Revisit when it moves.
+- **Confining `chrono` to `fit.rs`, or moving to `jiff`/`time`.** It's used in 75 files and
+  `fitparser` needs it anyway.
+- **Moving the `.ogg` beds to `$datadir`.** They're `include_bytes!`, not in the gresource,
+  and are paged in only when used.
+- **A separate `RELEASE_CHECKLIST.md`.** CLAUDE.md §4.5 is short enough.
+- **Splitting `training/program.rs`.** It's mostly tests.
+
 ## Tooling
 
 - **Extra Claude agents** `code-reviewer`, `security-reviewer`, `release-manager` and

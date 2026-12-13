@@ -23,4 +23,4 @@ When the rider makes or reverses a decision, edit the note in the same commit as
 | [repair-run.md](repair-run.md) | Rules for the 0.33–0.43 repair run and the refactor |
 | [translation.md](translation.md) | i18n scope and the rules for keys |
 | [segments-and-progression.md](segments-and-progression.md) | Segment records and progression levels |
-| [platform-and-packaging.md](platform-and-packaging.md) | Name, app ID, Flatpak permissions, data import |
+| [platform-and-packaging.md](platform-and-packaging.md) | Name, app ID, licence, distribution, Flatpak permissions, data import |

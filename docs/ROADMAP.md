@@ -121,6 +121,21 @@ in it. Refactor steps from `docs/REFACTOR_PLAN.md` ride along in the matching te
 | 0.42.0 | 23 Apr | Dashboard, fitness, coaching, summary | Blueprint pilot on SummaryPage |
 | 0.43.0 | 30 Apr | Cross-cutting, including the string sweep i18n needs | Wrap-up; decide on Blueprint rollout |
 
+**Phase 10 of `docs/REFACTOR_PLAN.md`** (an outside review, checked against the code on
+2026-12-03) adds these to the same releases:
+
+| Version | Phase 10 item |
+|---|---|
+| 0.34.0 | Split `course_view.rs` (propose only; needs the rider's go-ahead) |
+| 0.36.0 | Migration coverage map (tests only; the rider sees the list first) |
+| 0.37.0 | `--device=all`: document it in `docs/publishing.md`, and spike the USB portal. Propose an `ant.rs` split. |
+| 0.40.0 | `proptest` for the AI and cloud parsers (`ai/brief/parse.rs`, `ai/garmin.rs`, `ai/intervals.rs`) |
+| 0.42.0 | Shrink the RPE thumbnails; split `coaching/plan.rs` (propose only) |
+| 0.43.0 | Trim `tokio` and `sqlx` features; slim `CLAUDE.md` (keep every section number); dependency notes |
+
+Item 10.1, the licence, is done (see
+[decisions/platform-and-packaging.md](decisions/platform-and-packaging.md)).
+
 Bugs already known to be open: `fs_exit_btn` is shown only when its header is hidden
 (`ui/window/chrome.rs`), and `main.rs` sets `cycle=debug` logging unconditionally.
 
