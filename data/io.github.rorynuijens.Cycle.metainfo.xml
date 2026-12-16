@@ -90,6 +90,31 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.26.0" date="2026-12-16">
+      <description>
+        <p>Better control of Bluetooth trainers, and newer AI models:</p>
+        <ul>
+          <li>The app now listens to what a Bluetooth trainer answers. It
+              takes control back when it is lost, and tells you when the
+              trainer refuses.</li>
+          <li>Power pedals, cadence sensors and heart rate straps now take
+              priority over the trainer's own readings, which can simply
+              repeat the target or jump around.</li>
+          <li>A sensor that is slow to connect no longer holds up the
+              trainer's resistance.</li>
+          <li>Connecting to a sensor found in an earlier scan no longer
+              fails.</li>
+          <li>The daily brief, reviews and program changes use Claude Sonnet
+              5.5, and new programs use Claude Opus 5.5. If the AI Coach
+              declines to answer, the app says so instead of blaming your
+              API key.</li>
+          <li>The 3D world's sound stays off while the 3D world is hidden.</li>
+          <li>The menu and close buttons stay visible when the window fills
+              half the screen, and the workout page fits smaller windows.</li>
+          <li>Runs on the GNOME 51 runtime.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.25.0" date="2026-12-01">
       <description>
         <p>Your own rider in the 3D world:</p>

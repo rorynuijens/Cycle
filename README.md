@@ -104,7 +104,7 @@ Run this whenever you like. It updates Tour du Salon along with everything else 
 Every [release](https://github.com/rorynuijens/Cycle/releases) also has a `.flatpak` file attached. Download it and run:
 
 ```bash
-flatpak install ./cycle-0.25.0.flatpak
+flatpak install ./cycle-0.26.0.flatpak
 ```
 
 This is handy for a machine that cannot reach the repository, but it is a one-off: `flatpak update` will not find new versions, so you have to repeat the download for each release. The repository in step 1 is the better option if it works for you.
@@ -132,7 +132,7 @@ Your training data lives outside the app and is not deleted by this. To remove t
 
 Tour du Salon communicates with BLE devices using standard GATT profiles:
 
-- **Smart trainers** — Fitness Machine Service (FTMS). ERG mode for structured workouts (the app sends a target power and the trainer adjusts resistance automatically) and SIM mode for route rides (the app sends the road gradient and the trainer sets resistance to match).
+- **Smart trainers** — Fitness Machine Service (FTMS). ERG mode for structured workouts (the app sends a target power and the trainer adjusts resistance automatically) and SIM mode for route rides (the app sends the road gradient and the trainer sets resistance to match). If the trainer refuses control or stops following, the app says so, and it takes control back when it is lost.
 - **Power meters** — Cycling Power Service (CPS). Read-only; power data is recorded but the meter cannot be commanded. With a smart trainer connected as well, the meter's power and cadence are used instead of the trainer's own.
 - **Heart rate monitors** — Heart Rate Service (HRS). Supports both 8-bit and 16-bit HR measurement formats.
 - **Cadence sensors** — Cycling Speed and Cadence Service (CSC), crank revolution data.
@@ -167,7 +167,7 @@ The library holds structured workouts across eight training categories: Recovery
 
 ### Training calendar
 
-A monthly calendar view shows scheduled workouts, completed sessions, and marked time-off periods. FIT files recorded on external devices can be imported directly from the calendar. Time off can be marked for individual dates or date ranges.
+A weekly or monthly calendar shows scheduled workouts, completed sessions, and marked time-off periods. FIT files recorded on external devices can be imported directly from the calendar. Time off can be marked for individual dates or date ranges.
 
 ### Session history
 
@@ -182,7 +182,7 @@ The fitness page computes and displays:
 - **TSB** (Training Stress Balance) — CTL minus ATL
 - Weekly TSS totals and power zone distribution across recent sessions
 
-These metrics are derived from both locally recorded sessions and activities synced from Intervals.icu.
+These metrics are derived from both locally recorded sessions and activities synced from Intervals.icu or Garmin Connect.
 
 ### Intervals.icu integration
 
@@ -201,13 +201,13 @@ Tour du Salon integrates with the Anthropic Claude API to provide:
 - **Retrospective analysis** — a written review of the past week or month of training, incorporating session data and wellness trends.
 - **Training program generation** — produces a multi-week training plan toward a stated goal, expressed as workout recommendations.
 
-The Anthropic API key is stored in the GNOME Secret Service keyring.
+The briefing, the review and changes to a running program use Claude Sonnet 5.5; new programs are designed by Claude Opus 5.5. The calls are billed to your own Anthropic API key, which is stored in the GNOME Secret Service keyring. They send the training and wellness data needed for the answer to Anthropic. Without a key, nothing is sent.
 
 ---
 
 ## Target audience
 
-Tour du Salon is intended for cyclists who train indoors on a smart trainer and want a self-contained GNOME application for session execution and training load management. It is most useful to athletes who already use Intervals.icu to track training history and wellness, prefer a native Linux desktop application over a browser-based or proprietary platform, and want AI-assisted training guidance without sending personal data to a third-party coaching service.
+Tour du Salon is intended for cyclists who train indoors on a smart trainer and want a self-contained GNOME application for session execution and training load management. It is most useful to athletes who already use Intervals.icu to track training history and wellness, prefer a native Linux desktop application over a browser-based or proprietary platform, and want AI-assisted training guidance on their own Anthropic API key rather than a coaching subscription.
 
 The application assumes familiarity with power-based training concepts: FTP, TSS, CTL, ATL, and power zones.
 
@@ -231,9 +231,11 @@ The application assumes familiarity with power-based training concepts: FTP, TSS
 
 - **One radio at a time.** The app connects over either Bluetooth or ANT+, chosen on the Devices page, never both at once.
 - ANT+ covers FE-C trainers, heart rate straps, speed and cadence sensors, and cadence sensors. ANT+ power meters are not supported; use their BLE mode instead. Running the ANT+ stick outside Flatpak may require a udev rule granting USB access.
+- Trainers cannot be calibrated (spin-down) from the app; use the manufacturer's app.
 
 ### Simulation
 
+- There is no virtual shifting yet. On a trainer with a single sprocket, such as a Zwift Cog, climbs are ridden in one gear; Preferences → Training → Trainer Difficulty makes them easier.
 - The SIM physics model is simplified: fixed air density, rolling resistance, and drag area, with no wind, drafting, or surface changes. Rider weight comes from the athlete profile.
 
 ### AI integration
@@ -249,6 +251,7 @@ The application assumes familiarity with power-based training concepts: FTP, TSS
 
 ### Platform
 
+- The window needs at least 936 pixels of width.
 - Linux only. There are no macOS or Windows builds.
 - Distributed as a Flatpak targeting the GNOME Platform runtime. Running outside a Flatpak environment requires manual dependency resolution.
 - The application has not been tested on non-GNOME desktop environments (KDE, Sway, etc.).
@@ -267,4 +270,4 @@ Bundled assets keep their own terms, all of which allow this: the ambient sounds
 public domain (`data/sounds/CREDITS.md`), the Fredoka font is under the SIL Open Font License 1.1
 (`data/fonts/`), and the GNOME icon kit icons are CC0 (`data/icons/symbolic/README.md`).
 
-<!-- readme-reviewed-for: 0.25.0 -->
+<!-- readme-reviewed-for: 0.26.0 -->
