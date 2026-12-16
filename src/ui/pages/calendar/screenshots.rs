@@ -1006,6 +1006,27 @@ fn assert_the_overlay_holds_still() {
     );
 }
 
+/// The cockpit must fit the narrowest room the window gives it.
+///
+/// Its numbers once needed 1004 px of window with the sidebar, so at half a
+/// screen the menu and close buttons were pushed off the right edge.
+fn assert_the_cockpit_fits_a_narrow_window() {
+    let page = player_page(1240);
+    let bin = page.fitted();
+    let (width, height) = (bin.width_request(), 700);
+    let window = adw::Window::builder().content(&bin).build();
+    window.set_default_size(width, height);
+    window.present();
+    // A breakpoint applies on a drawn frame, so this one has to let time pass.
+    let end = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    while std::time::Instant::now() < end {
+        glib::MainContext::default().iteration(false);
+    }
+    let needs = page.widget().measure(gtk::Orientation::Horizontal, -1).0;
+    window.close();
+    assert!(needs <= width, "the cockpit needs {needs} px of {width}");
+}
+
 // ── The shots ────────────────────────────────────────────────────────────────
 
 /// Render every shot, in one test on one thread.
@@ -1020,6 +1041,7 @@ fn assert_the_overlay_holds_still() {
 fn screenshots() {
     start();
     theme(false);
+    assert_the_cockpit_fits_a_narrow_window();
     // The ride cockpit. Rendered at three sizes: a big window, an ordinary one,
     // and a small one — the last is the check that a taller number block plus a
     // graph floor still fits without a scrollbar (the cockpit sizing rule).
