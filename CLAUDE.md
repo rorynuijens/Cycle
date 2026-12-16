@@ -156,7 +156,8 @@ let split = adw::NavigationSplitView::builder()
     .min_sidebar_width(200.0)
     .max_sidebar_width(280.0)
     .build();
-// split.collapsed(true) automatically on narrow windows — do not suppress this
+// Only fullscreen collapses it. The window's minimum width (window/mod.rs) keeps every
+// page fitting beside the sidebar; raise it if a page comes to need more.
 
 // Sidebar list: always use css_classes(["navigation-sidebar"])
 let list = gtk::ListBox::builder()
@@ -687,7 +688,7 @@ Apply this checklist when reviewing any PR or generated code.
 - [ ] Are spacing values multiples of 6 px?
 - [ ] Are Adwaita semantic typography classes used (no hardcoded font sizes)?
 - [ ] Are colours coming from Adwaita classes or zone RGB values (not hardcoded hex)?
-- [ ] Does the layout work at both 900 px and 1400 px window widths?
+- [ ] Does the layout work at both 936 px (the minimum) and 1400 px window widths?
 - [ ] Has the feature been tested in both light and dark themes?
 
 ### 4.3 Rust quality
