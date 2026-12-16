@@ -241,6 +241,7 @@ fn parse_specific_trainer(payload: &[u8]) -> Option<LiveReadings> {
     Some(LiveReadings {
         power_watts: power,
         cadence_rpm: cadence,
+        from_trainer: true,
         source: ReadingSource::Ant,
         ..Default::default()
     })
@@ -268,6 +269,7 @@ fn parse_general_fe(payload: &[u8]) -> Option<LiveReadings> {
     Some(LiveReadings {
         speed_kmh,
         heart_rate_bpm,
+        from_trainer: true,
         source: ReadingSource::Ant,
         ..Default::default()
     })
