@@ -176,6 +176,8 @@ pub enum BriefError {
     DataUnavailable,
     /// The request went out and did not come back with an answer.
     Request,
+    /// The coach read the request and declined to answer it.
+    Declined,
 }
 
 /// Write today's brief, and cache it.
@@ -216,7 +218,11 @@ pub async fn generate(
         .await
         .map_err(|e| {
             tracing::error!("The morning brief request failed: {e}");
-            BriefError::Request
+            if e.is::<crate::ai::coach::Declined>() {
+                BriefError::Declined
+            } else {
+                BriefError::Request
+            }
         })?;
 
     let brief = parse::parse_brief(

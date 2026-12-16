@@ -276,4 +276,14 @@ mod tests {
         let prompt = build_retrospective_prompt(&ctx(RetroPeriod::Weekly, Vec::new()));
         assert!(prompt.contains("No training sessions recorded this week"));
     }
+
+    #[tokio::test]
+    #[ignore = "makes a billed call to the Claude API with the rider's key"]
+    async fn live_retrospective() {
+        let ctx = ctx(RetroPeriod::Weekly, vec![session("Ride"), session("Run")]);
+        let key = crate::ai::coach::tests::live_key();
+        let prompt = build_retrospective_prompt(&ctx);
+        let reply = crate::ai::coach::get_suggestion(&key, &prompt, 2048).await;
+        println!("{}", reply.unwrap());
+    }
 }

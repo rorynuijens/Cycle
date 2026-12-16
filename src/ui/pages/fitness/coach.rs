@@ -499,7 +499,7 @@ impl CoachCard {
                     .await
                     .map_err(|e| {
                         tracing::error!("AI retrospective failed: {e}");
-                        AiFailure::Request
+                        AiFailure::from(&e)
                     });
                 let _ = tx.send(result).await;
             });

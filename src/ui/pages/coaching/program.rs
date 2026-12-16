@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::ai::coach::{
-    build_program_prompt, get_suggestion, parse_program_response, ProgramContext, ProgramEntry,
+    build_program_prompt, design_program, parse_program_response, ProgramContext, ProgramEntry,
 };
 use crate::ai::context::{
     diversify, drop_time_off_days, entry_date, format_program, workouts_as_options,
@@ -291,12 +291,12 @@ impl ProgramSection {
                     profile: Some(training_profile),
                 };
 
-                let result = get_suggestion(&api_key, &build_program_prompt(&ctx), 2800)
+                let result = design_program(&api_key, &build_program_prompt(&ctx))
                     .await
                     .map(|text| (text, icu_workouts))
                     .map_err(|e| {
                         tracing::error!("AI coaching request failed: {e}");
-                        AiFailure::Request
+                        AiFailure::from(&e)
                     });
                 let _ = tx.send(result).await;
             });

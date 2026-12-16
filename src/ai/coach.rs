@@ -485,31 +485,89 @@ pub fn parse_program_response(text: &str) -> Vec<ProgramEntry> {
 
 // ── HTTP client ───────────────────────────────────────────────────────────────
 
+/// Which Claude model answers, and how it is asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Coach {
+    /// The brief, the retrospective and the replan.
+    Everyday,
+    /// The program builder: one long plan that has to hang together.
+    Planner,
+}
+
+/// The planner's token budget. It covers the thinking as well as the plan, and
+/// thinking can't be turned off on this model. Only what is used is billed, and
+/// a plan cut short is billed in full and useless.
+const PLANNER_MAX_TOKENS: u32 = 16_000;
+
+/// The API's fallback feature, still a beta: `fallbacks` is refused without it.
+const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
+
+impl Coach {
+    fn model(self) -> &'static str {
+        match self {
+            Self::Everyday => "claude-sonnet-5-5",
+            Self::Planner => "claude-opus-5-5",
+        }
+    }
+
+    fn thinking(self) -> Thinking {
+        match self {
+            // No thinking before the answer. Left out, the model thinks and
+            // spends `max_tokens` on it, and a reply budgeted for the answer
+            // alone comes back cut short or empty. Only this model accepts it.
+            Self::Everyday => Thinking {
+                kind: "between_tools",
+            },
+            // Always on here: turning it off is an error.
+            Self::Planner => Thinking { kind: "adaptive" },
+        }
+    }
+
+    /// Sent even where it is the default, which differs by model.
+    fn effort(self) -> &'static str {
+        match self {
+            Self::Everyday => "high",
+            Self::Planner => "medium",
+        }
+    }
+
+    /// The planner thinks first, so it needs longer.
+    fn timeout(self) -> std::time::Duration {
+        std::time::Duration::from_secs(match self {
+            Self::Everyday => 90,
+            Self::Planner => 300,
+        })
+    }
+}
+
+/// The coach read the request and declined to answer it. Nothing is wrong with
+/// the rider's key, so this must not be reported as if there were.
+#[derive(Debug, thiserror::Error)]
+#[error("the model declined to answer (category: {})", .category.as_deref().unwrap_or("none"))]
+pub struct Declined {
+    category: Option<String>,
+}
+
 #[derive(Serialize)]
 struct ClaudeRequest<'a> {
     model: &'a str,
     max_tokens: u32,
-    /// Sent explicitly rather than left out. Sonnet 5 runs adaptive thinking
-    /// when this field is absent — where Sonnet 4.6 ran without it — and
-    /// `max_tokens` caps thinking and answer *together*. A coach reply budgeted
-    /// at 1024 tokens could then be spent reasoning, and the rider would get a
-    /// truncated answer, or none at all.
     thinking: Thinking,
+    output_config: OutputConfig,
+    /// Let another model answer when a safety check wrongly declines a request.
+    fallbacks: &'a str,
     messages: Vec<ClaudeMessage<'a>>,
 }
 
-/// The request's thinking setting. Only the disabled form is constructed here;
-/// turning thinking on means raising every caller's `max_tokens` to match.
 #[derive(Serialize)]
 struct Thinking {
     #[serde(rename = "type")]
     kind: &'static str,
 }
 
-impl Thinking {
-    fn disabled() -> Self {
-        Self { kind: "disabled" }
-    }
+#[derive(Serialize)]
+struct OutputConfig {
+    effort: &'static str,
 }
 
 #[derive(Serialize)]
@@ -520,7 +578,14 @@ struct ClaudeMessage<'a> {
 
 #[derive(Deserialize)]
 struct ClaudeResponse {
+    #[serde(default)]
+    model: String,
+    #[serde(default)]
     content: Vec<ContentBlock>,
+    stop_reason: Option<String>,
+    stop_details: Option<StopDetails>,
+    #[serde(default)]
+    usage: Usage,
 }
 
 #[derive(Deserialize)]
@@ -530,33 +595,88 @@ struct ContentBlock {
     text: Option<String>,
 }
 
-/// Sonnet 5 — the like-for-like successor to the Sonnet 4.6 this app was built
-/// against, keeping the Sonnet price tier the rider pays for on their own key.
-const CLAUDE_MODEL: &str = "claude-sonnet-5";
+#[derive(Deserialize)]
+struct StopDetails {
+    category: Option<String>,
+}
 
-/// POST to the Claude API and return the text response.
-pub async fn get_suggestion(api_key: &str, prompt: &str, max_tokens: u32) -> Result<String> {
-    let client = reqwest::Client::builder()
-        .danger_accept_invalid_certs(false)
-        .timeout(std::time::Duration::from_secs(60))
-        .build()
-        .context("failed to build HTTP client")?;
+#[derive(Deserialize, Default)]
+struct Usage {
+    #[serde(default)]
+    input_tokens: u64,
+    #[serde(default)]
+    output_tokens: u64,
+}
 
-    let body = ClaudeRequest {
-        model: CLAUDE_MODEL,
+fn request(coach: Coach, prompt: &str, max_tokens: u32) -> ClaudeRequest<'_> {
+    ClaudeRequest {
+        model: coach.model(),
         max_tokens,
-        thinking: Thinking::disabled(),
+        thinking: coach.thinking(),
+        output_config: OutputConfig {
+            effort: coach.effort(),
+        },
+        fallbacks: "default",
         messages: vec![ClaudeMessage {
             role: "user",
             content: prompt,
         }],
-    };
+    }
+}
+
+/// The answer in a response, or [`Declined`] when the model gave none.
+fn answer(response: ClaudeResponse) -> Result<String> {
+    // Before the content: a refusal is a success as far as HTTP goes, and may
+    // carry part of an answer.
+    if response.stop_reason.as_deref() == Some("refusal") {
+        return Err(Declined {
+            category: response.stop_details.and_then(|d| d.category),
+        }
+        .into());
+    }
+    if response.stop_reason.as_deref() == Some("max_tokens") {
+        tracing::warn!("The coach ran out of tokens, so its answer is cut short");
+    }
+    // By type, not position: thinking comes first when there is any.
+    let text: String = response
+        .content
+        .into_iter()
+        .filter(|b| b.block_type == "text")
+        .filter_map(|b| b.text)
+        .collect();
+    anyhow::ensure!(!text.trim().is_empty(), "no text content in API response");
+    Ok(text)
+}
+
+/// Ask the everyday coach, returning the text of its answer.
+///
+/// Fails with [`Declined`] when the model refuses, and otherwise when the
+/// request could not be made or answered.
+pub async fn get_suggestion(api_key: &str, prompt: &str, max_tokens: u32) -> Result<String> {
+    ask(Coach::Everyday, api_key, prompt, max_tokens).await
+}
+
+/// Ask the planner to design a program, returning the text of its answer.
+///
+/// Fails as [`get_suggestion`] does. It may take a few minutes.
+pub async fn design_program(api_key: &str, prompt: &str) -> Result<String> {
+    ask(Coach::Planner, api_key, prompt, PLANNER_MAX_TOKENS).await
+}
+
+/// POST to the Claude API and return the text response.
+async fn ask(coach: Coach, api_key: &str, prompt: &str, max_tokens: u32) -> Result<String> {
+    let client = reqwest::Client::builder()
+        .danger_accept_invalid_certs(false)
+        .timeout(coach.timeout())
+        .build()
+        .context("failed to build HTTP client")?;
 
     let response = client
         .post("https://api.anthropic.com/v1/messages")
         .header("x-api-key", api_key)
         .header("anthropic-version", "2023-06-01")
-        .json(&body)
+        .header("anthropic-beta", FALLBACK_BETA)
+        .json(&request(coach, prompt, max_tokens))
         .send()
         .await
         .context("API request failed")?;
@@ -571,57 +691,149 @@ pub async fn get_suggestion(api_key: &str, prompt: &str, max_tokens: u32) -> Res
         .json()
         .await
         .context("failed to parse API response")?;
-
-    parsed
-        .content
-        .into_iter()
-        .find(|b| b.block_type == "text")
-        .and_then(|b| b.text)
-        .context("no text content in API response")
+    // What the rider paid for, and which model answered.
+    tracing::info!(
+        "Coach answered: {} ({} tokens in, {} out)",
+        parsed.model,
+        parsed.usage.input_tokens,
+        parsed.usage.output_tokens
+    );
+    answer(parsed)
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     // ── Request shape ────────────────────────────────────────────────────────
 
-    fn request_json() -> serde_json::Value {
-        serde_json::to_value(ClaudeRequest {
-            model: CLAUDE_MODEL,
-            max_tokens: 1024,
-            thinking: Thinking::disabled(),
-            messages: vec![ClaudeMessage {
-                role: "user",
-                content: "hello",
-            }],
-        })
-        .expect("request serialises")
+    fn request_json(coach: Coach) -> serde_json::Value {
+        serde_json::to_value(request(coach, "hello", 1024)).expect("request serialises")
     }
 
     #[test]
-    fn should_send_thinking_disabled_so_the_token_budget_is_all_answer() {
-        // Left out, Sonnet 5 thinks by default and spends the same max_tokens
-        // doing it — which is how a coach reply comes back truncated or empty.
-        assert_eq!(request_json()["thinking"]["type"], "disabled");
-    }
-
-    #[test]
-    fn should_request_a_current_model() {
-        // Guards the swap away from Sonnet 4.6; `-4-` catches a slip back to
-        // any 4.x id without pinning this test to one specific model name.
-        assert!(
-            !CLAUDE_MODEL.contains("-4-"),
-            "CLAUDE_MODEL is still on a 4.x model: {CLAUDE_MODEL}"
+    fn should_ask_the_everyday_coach_not_to_think() {
+        // Both `disabled` and leaving it out are wrong here: the first is an
+        // error, the second spends the answer's budget on thinking.
+        let json = request_json(Coach::Everyday);
+        assert_eq!(json["model"], "claude-sonnet-5-5");
+        assert_eq!(
+            json["thinking"],
+            serde_json::json!({ "type": "between_tools" })
         );
+        assert_eq!(json["output_config"]["effort"], "high");
     }
 
     #[test]
-    fn should_send_the_prompt_as_a_single_user_message() {
-        let json = request_json();
-        assert_eq!(json["messages"].as_array().map(Vec::len), Some(1));
-        assert_eq!(json["messages"][0]["role"], "user");
-        assert_eq!(json["messages"][0]["content"], "hello");
+    fn should_let_the_planner_think() {
+        let json = request_json(Coach::Planner);
+        assert_eq!(json["model"], "claude-opus-5-5");
+        assert_eq!(json["thinking"], serde_json::json!({ "type": "adaptive" }));
+        assert_eq!(json["output_config"]["effort"], "medium");
+    }
+
+    #[test]
+    fn should_ask_for_a_fallback_and_send_the_prompt_as_one_user_message() {
+        for coach in [Coach::Everyday, Coach::Planner] {
+            let json = request_json(coach);
+            assert_eq!(json["fallbacks"], "default");
+            assert_eq!(
+                json["messages"],
+                serde_json::json!([{ "role": "user", "content": "hello" }])
+            );
+        }
+    }
+
+    // ── Response ─────────────────────────────────────────────────────────────
+
+    fn answer_to(json: serde_json::Value) -> Result<String> {
+        answer(serde_json::from_value(json).expect("response parses"))
+    }
+
+    #[test]
+    fn should_read_the_text_after_the_thinking() {
+        let text = answer_to(serde_json::json!({
+            "model": "claude-opus-5-5",
+            "stop_reason": "end_turn",
+            "content": [
+                { "type": "thinking", "thinking": "", "signature": "x" },
+                { "type": "text", "text": "Ride " },
+                { "type": "text", "text": "easy." }
+            ],
+            "usage": { "input_tokens": 1, "output_tokens": 2 }
+        }));
+        assert_eq!(text.unwrap(), "Ride easy.");
+    }
+
+    #[test]
+    fn should_report_a_refusal_as_declined_even_with_part_of_an_answer() {
+        for details in [
+            serde_json::json!({ "type": "refusal", "category": "bio" }),
+            serde_json::json!(null),
+        ] {
+            let error = answer_to(serde_json::json!({
+                "stop_reason": "refusal",
+                "stop_details": details,
+                "content": [{ "type": "text", "text": "Ride" }]
+            }))
+            .unwrap_err();
+            assert!(error.is::<Declined>(), "{error}");
+        }
+    }
+
+    #[test]
+    fn should_fail_without_blaming_the_model_when_there_is_no_text() {
+        let error = answer_to(serde_json::json!({
+            "stop_reason": "max_tokens",
+            "content": [{ "type": "thinking", "thinking": "" }]
+        }))
+        .unwrap_err();
+        assert!(!error.is::<Declined>());
+    }
+
+    // ── Live ─────────────────────────────────────────────────────────────────
+
+    /// The rider's key, for the live tests.
+    pub(crate) fn live_key() -> String {
+        use crate::data::keystore;
+        let _ = tracing_subscriber::fmt()
+            .with_env_filter("cycle=info")
+            .try_init();
+        keystore::get_secret(keystore::KEY_ANTHROPIC)
+            .expect("keyring")
+            .expect("an Anthropic key")
+    }
+
+    fn live_library() -> Vec<WorkoutOption> {
+        ["Endurance 60", "Endurance 90", "Recovery Spin", "Tempo 20"]
+            .into_iter()
+            .chain(["Sweet Spot 2x20", "Threshold 4x8", "VO2 5x4", "Over-Unders"])
+            .map(workout)
+            .collect()
+    }
+
+    #[tokio::test]
+    #[ignore = "makes a billed call to the Claude API with the rider's key"]
+    async fn live_program_builder() {
+        let mut ctx = program_ctx(Some(8));
+        ctx.workout_options = live_library();
+        let reply = design_program(&live_key(), &build_program_prompt(&ctx))
+            .await
+            .unwrap();
+        println!("{reply}");
+        assert!(parse_program_response(&reply).len() >= 12);
+    }
+
+    #[tokio::test]
+    #[ignore = "makes a billed call to the Claude API with the rider's key"]
+    async fn live_program_rebuild() {
+        let mut ctx = revision_ctx();
+        ctx.workout_options = live_library();
+        let reply = get_suggestion(&live_key(), &build_program_revision_prompt(&ctx), 2800)
+            .await
+            .unwrap();
+        println!("{reply}");
+        assert!(parse_program_response(&reply).len() >= 8);
     }
 
     fn goal(desc: &str) -> AthleteGoal {

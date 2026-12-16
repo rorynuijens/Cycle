@@ -3,15 +3,14 @@
 ## Models (decided 2026-12-01, ships in 0.26.0)
 
 - **Sonnet 5.5 (`claude-sonnet-5-5`)** for the daily brief, the retrospective and program
-  rebuild. **Opus 5.5 (`claude-opus-5-5`)** for the program builder only. Today
-  `CLAUDE_MODEL` in `src/ai/coach.rs` is `claude-sonnet-5`.
-- Both new models return HTTP 400 for `thinking: {type: "disabled"}`:
-  - **Sonnet 5.5:** send `{type: "between_tools"}`. The app sends no tools, so it behaves
-    as it does today.
-  - **Opus 5.5:** thinking can't be turned off. Set `output_config.effort` explicitly and
-    raise the builder's `max_tokens` (2800 today), because thinking shares that budget.
-- Handle `stop_reason: "refusal"` with a clear message, not "check your API key". Enable
-  the server-side fallbacks.
+  rebuild. **Opus 5.5 (`claude-opus-5-5`)** for the program builder only. `Coach` in
+  `src/ai/coach.rs` holds each model's settings.
+- **Sonnet 5.5 answers without thinking first** (`between_tools`; `disabled` is an error), so
+  each caller's `max_tokens` is all answer.
+- **Opus 5.5 always thinks.** It runs at `medium` effort with a 16,000 token budget, which
+  covers the thinking as well as the plan.
+- **A refusal has its own message,** never "check your API key". Server-side fallbacks are on
+  (a beta feature), so another Claude model may answer when a safety check wrongly declines.
 - Load the `claude-api` skill before changing anything model-related.
 - Verify each feature with one live billed call. It runs on the rider's own key, so say so
   before spending.

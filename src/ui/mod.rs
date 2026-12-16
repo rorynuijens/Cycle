@@ -122,6 +122,8 @@ pub enum AiFailure {
     DataUnavailable,
     /// The request was sent but did not come back with an answer.
     Request,
+    /// The coach read the request and declined to answer it.
+    Declined,
 }
 
 impl AiFailure {
@@ -138,6 +140,21 @@ impl AiFailure {
                 "The AI Coach couldn't complete this request. \
                  Please check your API key and try again."
             }
+            Self::Declined => {
+                "The AI Coach declined to answer this request. \
+                 Your API key is fine. Trying again may help."
+            }
+        }
+    }
+}
+
+/// Why a request to the coach failed.
+impl From<&anyhow::Error> for AiFailure {
+    fn from(error: &anyhow::Error) -> Self {
+        if error.is::<crate::ai::coach::Declined>() {
+            Self::Declined
+        } else {
+            Self::Request
         }
     }
 }
@@ -147,6 +164,7 @@ impl From<crate::ai::brief::BriefError> for AiFailure {
         match error {
             crate::ai::brief::BriefError::DataUnavailable => Self::DataUnavailable,
             crate::ai::brief::BriefError::Request => Self::Request,
+            crate::ai::brief::BriefError::Declined => Self::Declined,
         }
     }
 }

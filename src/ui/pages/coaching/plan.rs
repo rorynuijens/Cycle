@@ -1287,7 +1287,11 @@ impl PlanCard {
                         Ok((count, _)) => format!("Remaining weeks replanned — {count} sessions"),
                         Err(e) => {
                             tracing::error!("rebuilding the program: {e}");
-                            "Could not replan your program — nothing was changed".to_string()
+                            if e.is::<crate::ai::coach::Declined>() {
+                                "The AI Coach declined to replan — nothing was changed".to_string()
+                            } else {
+                                "Could not replan your program — nothing was changed".to_string()
+                            }
                         }
                     };
                     on_toast(adw::Toast::builder().title(msg).timeout(6).build());
