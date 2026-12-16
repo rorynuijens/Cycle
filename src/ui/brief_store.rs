@@ -59,6 +59,7 @@ impl BriefState {
             BriefStatus::Loading => "Asking your coach…",
             BriefStatus::OutOfDate => "Out of date — your training has changed since",
             BriefStatus::NoApiKey => "No AI provider key configured",
+            BriefStatus::Failed(AiFailure::Declined) => "Your coach declined to answer",
             BriefStatus::Failed(_) => "Could not reach your coach",
             BriefStatus::Idle if self.brief.is_some() => "From this morning's brief",
             BriefStatus::Idle => "No brief yet",
@@ -399,6 +400,10 @@ mod tests {
         assert_eq!(
             state(BriefStatus::Failed(AiFailure::Request), true).provenance(),
             "Could not reach your coach"
+        );
+        assert_eq!(
+            state(BriefStatus::Failed(AiFailure::Declined), true).provenance(),
+            "Your coach declined to answer"
         );
     }
 

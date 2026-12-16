@@ -1173,4 +1173,12 @@ mod tests {
         assert_eq!(TodayPlan::ProgramRestDay.planned(), None);
         assert_eq!(TodayPlan::Open.planned(), None);
     }
+
+    #[tokio::test]
+    #[ignore = "makes a billed call to the Claude API with the rider's key"]
+    async fn live_brief() {
+        let key = crate::ai::coach::tests::live_key();
+        let reply = crate::ai::coach::get_suggestion(&key, &build_brief_prompt(&ctx()), 2400).await;
+        println!("{}", reply.unwrap());
+    }
 }
