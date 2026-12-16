@@ -37,6 +37,14 @@ use crate::ui::widgets::workout_graph::WorkoutGraph;
 use crate::ui::widgets::zone_meter::ZoneMeter;
 use crate::ui::WINDOWED_CLAMP;
 
+/// The room the cockpit needs with its full-size power number, measured.
+const FULL_WIDTH_SP: i32 = 804;
+const FULL_HEIGHT_SP: i32 = 708;
+/// The least it is given: what the smaller number needs across, and enough
+/// height to scroll in.
+const COMPACT_WIDTH_PX: i32 = 660;
+const COMPACT_HEIGHT_PX: i32 = 300;
+
 /// Minimum height for the workout profile strip, in pixels.
 ///
 /// The floor from the cockpit sizing rule: enough that the shape of the session
@@ -820,8 +828,56 @@ impl PlayerPage {
         root.add_controller(controller);
     }
 
+    /// The bare page, for the offscreen screenshots. The window shows it
+    /// [`PlayerPage::fitted`].
+    #[cfg(test)]
     pub fn widget(&self) -> &gtk::Box {
         &self.root
+    }
+
+    /// The page, fitted to the room it gets: in a narrow or short window the
+    /// power number is smaller, and a window too short even for that scrolls
+    /// rather than losing the controls off its bottom edge.
+    ///
+    /// The page measures itself rather than the window, so it needs no part in
+    /// the window's own breakpoints, of which only one applies at a time.
+    pub fn fitted(&self) -> adw::BreakpointBin {
+        let scroll = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .child(&self.root)
+            .build();
+        let bin = adw::BreakpointBin::builder()
+            .width_request(COMPACT_WIDTH_PX)
+            .height_request(COMPACT_HEIGHT_PX)
+            .child(&scroll)
+            .build();
+        // In sp, because what needs the room is type, which follows the
+        // rider's text size.
+        let length = |kind, limit: i32| {
+            adw::BreakpointCondition::new_length(kind, limit as f64, adw::LengthUnit::Sp)
+        };
+        let breakpoint = adw::Breakpoint::new(adw::BreakpointCondition::new_or(
+            length(
+                adw::BreakpointConditionLengthType::MaxWidth,
+                FULL_WIDTH_SP - 1,
+            ),
+            length(
+                adw::BreakpointConditionLengthType::MaxHeight,
+                FULL_HEIGHT_SP - 1,
+            ),
+        ));
+        breakpoint.connect_apply(glib::clone!(
+            #[weak(rename_to = root)]
+            self.root,
+            move |_| root.add_css_class("cockpit-compact")
+        ));
+        breakpoint.connect_unapply(glib::clone!(
+            #[weak(rename_to = root)]
+            self.root,
+            move |_| root.remove_css_class("cockpit-compact")
+        ));
+        bin.add_breakpoint(breakpoint);
+        bin
     }
 
     /// Merge incoming readings into the stored state.

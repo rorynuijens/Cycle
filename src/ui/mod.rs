@@ -44,6 +44,9 @@ const APP_CSS: &str = "
     font-size: 620%;
     font-weight: 800;
 }
+.cockpit-compact .cockpit-hero {
+    font-size: 480%;
+}
 .cockpit-major {
     font-size: 300%;
     font-weight: 700;

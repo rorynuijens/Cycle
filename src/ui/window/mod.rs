@@ -59,11 +59,13 @@ impl CycleGtkWindow {
             .application(app)
             .title("Tour du Salon")
             .default_width(1100)
-            .default_height(700)
+            .default_height(760)
             .icon_name("io.github.rorynuijens.Cycle")
             .build();
-        // Allow compositor to resize for window snap (Super+Left/Right)
-        window.set_size_request(640, 480);
+        // The least that fits beside the sidebar on every page. Asked for less
+        // than it needs, the window lets itself be made so small that the menu
+        // and close buttons fall off its right edge.
+        window.set_size_request(936, 480);
 
         let toast_overlay = adw::ToastOverlay::new();
 
@@ -138,7 +140,13 @@ impl CycleGtkWindow {
         // pages disagree with each other the moment the rider edits the profile.
         let athlete_rc = Rc::new(RefCell::new(athlete));
 
-        let stack = adw::ViewStack::new();
+        // Each page asks for its own size. A homogeneous stack gives every page
+        // the size of the largest, so the workout cockpit's numbers kept the
+        // whole window wide even with the calendar showing.
+        let stack = adw::ViewStack::builder()
+            .hhomogeneous(false)
+            .vhomogeneous(false)
+            .build();
 
         // ── Nav icons — bundled in the app gresource, so they always resolve
         // (see data/icons/symbolic/README.md) ─────────────────────────────────
@@ -626,7 +634,7 @@ impl CycleGtkWindow {
         stack.add_named(calendar_page.widget(), Some("calendar"));
         stack.add_named(library_page.widget(), Some("library"));
         stack.add_named(devices_rc.borrow().widget(), Some("devices"));
-        stack.add_named(player_rc.borrow().widget(), Some("player"));
+        stack.add_named(&player_rc.borrow().fitted(), Some("player"));
         stack.add_named(route_player_rc.widget(), Some("route_player"));
         stack.add_named(summary_page.widget(), Some("summary"));
         stack.add_named(fitness_page.widget(), Some("fitness"));
