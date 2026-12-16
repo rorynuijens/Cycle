@@ -1,6 +1,8 @@
 use anyhow::Result;
 use async_channel::{Receiver, Sender};
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
 use tokio::task::JoinHandle;
 
 use btleplug::api::{
@@ -14,11 +16,14 @@ use crate::data::session::{LiveReadings, ReadingSource};
 use crate::devices::ant::{AntCommand, AntDevice};
 use crate::devices::ftms::{
     parse_csc_measurement, parse_cycling_power_measurement, parse_hr_measurement,
-    parse_indoor_bike_data, request_control_command, set_simulation_command,
-    set_target_power_command, start_resume_command, CrankCadence, CONTROL_POINT_UUID,
-    CSC_MEASUREMENT_UUID, CSC_SERVICE_UUID, CYCLING_POWER_MEASUREMENT_UUID,
+    parse_indoor_bike_data, set_simulation_command, set_target_power_command, CrankCadence,
+    CONTROL_POINT_UUID, CSC_MEASUREMENT_UUID, CSC_SERVICE_UUID, CYCLING_POWER_MEASUREMENT_UUID,
     CYCLING_POWER_SERVICE_UUID, FTMS_SERVICE_UUID, HR_MEASUREMENT_UUID, HR_SERVICE_UUID,
     INDOOR_BIKE_DATA_UUID, MAX_ERG_TARGET_W, MAX_PLAUSIBLE_POWER_W,
+};
+use crate::devices::ftms_control::{
+    parse_control_response, parse_machine_status, take_control, ControlAction, ControlMessage,
+    ControlMonitor, Handshake, MachineStatus, MACHINE_STATUS_UUID, REPLY_TIMEOUT,
 };
 use crate::devices::peripheral::Transport;
 
@@ -213,14 +218,36 @@ impl Readers {
 }
 
 /// Read an FTMS trainer: Indoor Bike Data, plus the Cycling Power and Heart
-/// Rate characteristics some trainers also expose on the same connection.
-fn spawn_trainer_reader(p: Peripheral, event_tx: Sender<DeviceEvent>) -> JoinHandle<()> {
+/// Rate characteristics some trainers also expose on the same connection. What
+/// the trainer says about being controlled goes to `control_tx`.
+///
+/// The stream is open by the time this returns, so a command written afterwards
+/// cannot be answered before anyone is listening.
+async fn spawn_trainer_reader(
+    p: Peripheral,
+    event_tx: Sender<DeviceEvent>,
+    control_tx: tokio::sync::mpsc::Sender<ControlMessage>,
+) -> JoinHandle<()> {
+    let stream = p.notifications().await;
     tokio::spawn(async move {
         let mut crank = CrankCadence::default();
-        match p.notifications().await {
+        match stream {
             Ok(mut stream) => {
                 while let Some(n) = stream.next().await {
                     let uuid = n.uuid.to_string();
+                    let control = match uuid.as_str() {
+                        CONTROL_POINT_UUID => parse_control_response(&n.value),
+                        MACHINE_STATUS_UUID => parse_machine_status(&n.value),
+                        _ => None,
+                    };
+                    if let Some(message) = control {
+                        // Never wait here: readings matter more than a status
+                        // message the manager is too busy to take.
+                        if control_tx.try_send(message).is_err() {
+                            tracing::warn!("Trainer message dropped: {message:?}");
+                        }
+                        continue;
+                    }
                     if uuid == INDOOR_BIKE_DATA_UUID {
                         if let Some(data) = parse_indoor_bike_data(&n.value) {
                             let readings = LiveReadings {
@@ -230,6 +257,7 @@ fn spawn_trainer_reader(p: Peripheral, event_tx: Sender<DeviceEvent>) -> JoinHan
                                 speed_kmh: data.speed_kmh,
                                 resistance_target_watts: None,
                                 source: ReadingSource::Ble,
+                                from_trainer: true,
                             };
                             if event_tx
                                 .send(DeviceEvent::Readings(readings))
@@ -252,6 +280,7 @@ fn spawn_trainer_reader(p: Peripheral, event_tx: Sender<DeviceEvent>) -> JoinHan
                                     cpp.power_watts.clamp(0, MAX_PLAUSIBLE_POWER_W as i32) as u32,
                                 ),
                                 cadence_rpm: cadence,
+                                from_trainer: true,
                                 ..Default::default()
                             };
                             if event_tx
@@ -266,6 +295,7 @@ fn spawn_trainer_reader(p: Peripheral, event_tx: Sender<DeviceEvent>) -> JoinHan
                         if let Some(hr) = parse_hr_measurement(&n.value) {
                             let readings = LiveReadings {
                                 heart_rate_bpm: Some(hr),
+                                from_trainer: true,
                                 ..Default::default()
                             };
                             if event_tx
@@ -304,6 +334,13 @@ fn spawn_power_meter_reader(p: Peripheral, event_tx: Sender<DeviceEvent>) -> Joi
                         }
                         _ => None,
                     };
+                    // Seen from Assioma pedals for a second at a time, mid-effort.
+                    if cpp.power_watts <= 0 && cadence.is_some_and(|rpm| rpm > 0) {
+                        tracing::debug!(
+                            "Power meter says no power, cranks turning: {:02x?}",
+                            n.value
+                        );
+                    }
                     let readings = LiveReadings {
                         power_watts: Some(
                             cpp.power_watts.clamp(0, MAX_PLAUSIBLE_POWER_W as i32) as u32
@@ -502,6 +539,9 @@ impl DeviceManager {
         // ERG mode: only send SetTargetPower to the trainer when enabled.
         // Default true; overridden by SetErgMode commands from the UI.
         let mut erg_enabled = true;
+        // What the trainer says about being controlled, from its reader.
+        let (control_tx, mut control_rx) = tokio::sync::mpsc::channel::<ControlMessage>(64);
+        let mut control = ControlMonitor::default();
         // One notification reader per connected address — see [`Readers`].
         let mut readers = Readers::default();
 
@@ -519,6 +559,13 @@ impl DeviceManager {
         // UI says otherwise, which it does before it asks for anything else.
         let mut radio = Transport::AntPlus;
         let mut disconnect_now: Vec<String> = Vec::new();
+        // Connections being made, by address, and where each reports. They take
+        // turns: BlueZ refuses to make two at once.
+        let (link_tx, mut link_rx) = tokio::sync::mpsc::channel::<Link>(16);
+        let link_turn = Arc::new(tokio::sync::Mutex::new(()));
+        let mut linking: HashMap<String, JoinHandle<()>> = HashMap::new();
+        // A scan was asked for while a connection was being made.
+        let mut scan_waiting = false;
 
         loop {
             tokio::select! {
@@ -527,6 +574,7 @@ impl DeviceManager {
                         tracing::info!("Device manager stopping");
                         let _ = ant_tx.send(crate::devices::ant::AntCommand::Shutdown);
                         readers.shutdown();
+                        linking.values().for_each(JoinHandle::abort);
                         break;
                     };
 
@@ -541,30 +589,22 @@ impl DeviceManager {
                                 tracing::warn!("StartScan: no BLE adapter available");
                                 continue;
                             };
-                            // The CentralEvent forwarder is already running — see
-                            // where it is spawned above.
-                            match adapter.start_scan(ScanFilter::default()).await {
-                                Ok(_) => {
-                                    tracing::info!("BLE scan started");
-                                    // A sensor this computer is already connected to
-                                    // has stopped advertising, so the scan alone never
-                                    // finds it — a link left behind by a failed
-                                    // connect, or by another app.
-                                    for p in adapter.peripherals().await.unwrap_or_default() {
-                                        if p.is_connected().await.unwrap_or(false) {
-                                            report_if_cycling(p, &mut discovered, &self.event_tx)
-                                                .await;
-                                        }
-                                    }
-                                }
-                                Err(e) => {
-                                    tracing::error!("start_scan failed: {e}");
-                                    let _ = self.event_tx.send(DeviceEvent::Error(e.to_string())).await;
-                                }
+                            // A scan slows a connection down or breaks it, so it
+                            // waits until none is being made.
+                            if linking.is_empty() {
+                                start_scan(adapter, &mut discovered, &self.event_tx).await;
+                            } else {
+                                scan_waiting = true;
                             }
                         }
 
                         DeviceCommand::StopScan => {
+                            scan_waiting = false;
+                            // While connecting there is no scan of the rider's, only
+                            // one that looks for the device being connected.
+                            if !linking.is_empty() {
+                                continue;
+                            }
                             if let Some(ref adapter) = adapter {
                                 adapter.stop_scan().await.ok();
                                 tracing::info!("BLE scan stopped");
@@ -600,189 +640,28 @@ impl DeviceManager {
                             // whatever was reading this address has to stop first or both
                             // will report every packet.
                             readers.remove(&address);
-                            // BlueZ removes Connect() from the D-Bus interface while a
-                            // scan is active — stop scanning before attempting to connect.
-                            if let Some(ref adapter) = adapter {
-                                adapter.stop_scan().await.ok();
+                            if linking.contains_key(&address) {
+                                tracing::debug!("Connect: {address} is already being connected");
+                                continue;
                             }
-
-                            let peripheral = match discovered.get(&address) {
-                                Some(p) => p.clone(),
-                                None => {
-                                    tracing::warn!("Connect: unknown address {address}");
-                                    let _ = self.event_tx.send(DeviceEvent::ConnectFailed { address }).await;
-                                    continue;
-                                }
+                            let Some(peripheral) = discovered.get(&address).cloned() else {
+                                tracing::warn!("Connect: unknown address {address}");
+                                let _ = self.event_tx.send(DeviceEvent::ConnectFailed { address }).await;
+                                continue;
                             };
-
-                            tracing::info!("Connecting to {address}");
-                            let mut attempt = 1;
-                            let mut result = peripheral.connect().await;
-                            while let Err(e) = &result {
-                                let link_up = peripheral.is_connected().await.unwrap_or(false);
-                                if !retry_connect(attempt, link_up) {
-                                    break;
-                                }
-                                tracing::info!("connect() attempt {attempt}: {e} — link is up, waiting again");
-                                attempt += 1;
-                                result = peripheral.connect().await;
-                            }
-                            if let Err(e) = result {
-                                tracing::error!("connect() failed: {e}");
-                                // A link BlueZ kept stops the sensor advertising,
-                                // so no later scan would find it.
-                                peripheral.disconnect().await.ok();
-                                let _ = self.event_tx.send(DeviceEvent::ConnectFailed { address }).await;
-                                continue;
-                            }
-                            if let Err(e) = peripheral.discover_services().await {
-                                tracing::error!("discover_services() failed: {e}");
-                                // Connected but unusable: let go, or BlueZ keeps the
-                                // link and the next attempt finds it half-open.
-                                peripheral.disconnect().await.ok();
-                                let _ = self.event_tx.send(DeviceEvent::ConnectFailed { address }).await;
-                                continue;
-                            }
-
-                            let chars = peripheral.characteristics();
-                            // Diagnostic: list every characteristic the device exposes so we
-                            // can see why a trainer may not bind to the FTMS branch.
-                            for c in &chars {
-                                tracing::debug!(
-                                    "  char {} (service {})",
-                                    c.uuid, c.service_uuid
-                                );
-                            }
-                            let data_char = chars.iter()
-                                .find(|c| c.uuid.to_string() == INDOOR_BIKE_DATA_UUID)
-                                .cloned();
-                            let found_ctrl = chars.iter()
-                                .find(|c| c.uuid.to_string() == CONTROL_POINT_UUID)
-                                .cloned();
-                            let hr_char = chars.iter()
-                                .find(|c| c.uuid.to_string() == HR_MEASUREMENT_UUID)
-                                .cloned();
-                            let power_char = chars.iter()
-                                .find(|c| c.uuid.to_string() == CYCLING_POWER_MEASUREMENT_UUID)
-                                .cloned();
-                            let csc_char = chars.iter()
-                                .find(|c| c.uuid.to_string() == CSC_MEASUREMENT_UUID)
-                                .cloned();
-
-                            let mut connected_as = DeviceType::Unknown;
-
-                            // A device is treated as a controllable trainer when it exposes the
-                            // FTMS Control Point or Indoor Bike Data. Some trainers report their
-                            // live data via the Cycling Power Service while staying controllable
-                            // through the FTMS Control Point, so control-point detection — not the
-                            // data characteristic — decides whether ERG is available.
-                            if found_ctrl.is_some() || data_char.is_some() {
-                                // ── FTMS trainer (may also carry HR / cycling-power data) ──
-                                if let Some(ref ch) = found_ctrl {
-                                    // FTMS control sequence: take control, then move the
-                                    // machine into the Started state so it honours ERG
-                                    // (Set Target Power) commands — see ftms.rs.
-                                    peripheral
-                                        .write(ch, &request_control_command(), WriteType::WithResponse)
-                                        .await
-                                        .ok();
-                                    peripheral
-                                        .write(ch, &start_resume_command(), WriteType::WithResponse)
-                                        .await
-                                        .ok();
-                                } else {
-                                    tracing::warn!(
-                                        "Trainer {address} exposes no Control Point — ERG mode will not work"
-                                    );
-                                    let _ = self.event_tx.send(DeviceEvent::Warning(
-                                        "Trainer connected without ERG control — resistance can't be set automatically".to_string(),
-                                    )).await;
-                                }
-                                // Subscribe to whatever data the trainer offers. Prefer Indoor
-                                // Bike Data; fall back to the Cycling Power Service for trainers
-                                // that only report there.
-                                if let Some(ref ch) = data_char {
-                                    if let Err(e) = peripheral.subscribe(ch).await {
-                                        tracing::error!("subscribe(indoor_bike_data) failed: {e}");
-                                    }
-                                } else if let Some(ref ch) = power_char {
-                                    if let Err(e) = peripheral.subscribe(ch).await {
-                                        tracing::error!("subscribe(cycling_power) failed: {e}");
-                                    }
-                                }
-                                // Also subscribe to HR if the trainer exposes it directly.
-                                if let Some(ref ch) = hr_char {
-                                    peripheral.subscribe(ch).await.ok();
-                                }
-
-                                let p = peripheral.clone();
-                                let event_tx = self.event_tx.clone();
-                                let reader = spawn_trainer_reader(p, event_tx);
-                                readers.insert(&address, reader);
-
-                                ctrl_char = found_ctrl;
-                                trainer = Some(peripheral);
-                                trainer_address = Some(address.clone());
-                                connected_as = DeviceType::FtmsTrainer;
-                                tracing::info!("FTMS trainer connected: {address}");
-
-                            } else if let Some(power_ch) = power_char {
-                                // ── Cycling Power Service (standalone power meter) ────────
-                                if let Err(e) = peripheral.subscribe(&power_ch).await {
-                                    tracing::error!("subscribe(cycling_power) failed: {e}");
-                                } else {
-                                    let p = peripheral.clone();
-                                    let event_tx = self.event_tx.clone();
-                                    let reader = spawn_power_meter_reader(p, event_tx);
-                                    readers.insert(&address, reader);
-                                    power_meter = Some(peripheral);
-                                    power_meter_address = Some(address.clone());
-                                    connected_as = DeviceType::CyclingPowerMeter;
-                                    tracing::info!("Cycling power meter connected: {address}");
-                                }
-
-                            } else if let Some(hr_ch) = hr_char {
-                                // ── Dedicated heart rate monitor (no FTMS) ──────────────
-                                if let Err(e) = peripheral.subscribe(&hr_ch).await {
-                                    tracing::error!("subscribe(hr_measurement) failed: {e}");
-                                } else {
-                                    let p = peripheral.clone();
-                                    let event_tx = self.event_tx.clone();
-                                    let stream_address = address.clone();
-                                    let reader = spawn_hr_reader(p, event_tx, stream_address);
-                                    readers.insert(&address, reader);
-                                    hr_monitor = Some(peripheral);
-                                    hr_monitor_address = Some(address.clone());
-                                    connected_as = DeviceType::HeartRateMonitor;
-                                    tracing::info!("HR monitor connected: {address}");
-                                }
-
-                            } else if let Some(csc_ch) = csc_char {
-                                // ── Dedicated cadence/speed sensor (CSC, no power) ──────
-                                if let Err(e) = peripheral.subscribe(&csc_ch).await {
-                                    tracing::error!("subscribe(csc_measurement) failed: {e}");
-                                } else {
-                                    let p = peripheral.clone();
-                                    let event_tx = self.event_tx.clone();
-                                    let reader = spawn_cadence_reader(p, event_tx);
-                                    readers.insert(&address, reader);
-                                    cadence_sensor = Some(peripheral);
-                                    cadence_sensor_address = Some(address.clone());
-                                    connected_as = DeviceType::CadenceSensor;
-                                    tracing::info!("Cadence sensor connected: {address}");
-                                }
-
-                            } else {
-                                tracing::warn!(
-                                    "Connect: {address} has no FTMS, power, HR, or CSC characteristics — ignoring"
-                                );
-                            }
-
-                            let _ = self.event_tx.send(DeviceEvent::ConnectionChanged {
-                                address,
-                                connected: true,
-                                device_type: Some(connected_as),
-                            }).await;
+                            // In the background: a slow sensor takes 20 s to fail, and
+                            // waiting for it here left the trainer without a new target
+                            // for as long.
+                            let task = {
+                                let (address, adapter) = (address.clone(), adapter.clone());
+                                let (turn, link_tx) = (Arc::clone(&link_turn), link_tx.clone());
+                                tokio::spawn(async move {
+                                    let _turn = turn.lock().await;
+                                    let up = open_link(adapter.as_ref(), &peripheral).await;
+                                    let _ = link_tx.send(Link { address, peripheral, up }).await;
+                                })
+                            };
+                            linking.insert(address, task);
                         }
 
                         DeviceCommand::Disconnect { address } => disconnect_now.push(address),
@@ -802,6 +681,8 @@ impl DeviceManager {
                                 if let Some(ref adapter) = adapter {
                                     adapter.stop_scan().await.ok();
                                 }
+                                scan_waiting = false;
+                                disconnect_now.extend(linking.keys().cloned());
                                 disconnect_now.extend(
                                     [
                                         &trainer_address,
@@ -893,6 +774,15 @@ impl DeviceManager {
                             }
                             continue;
                         }
+                        if let Some(task) = linking.remove(&address) {
+                            task.abort();
+                            if let Some(ref adapter) = adapter {
+                                adapter.stop_scan().await.ok();
+                            }
+                            if let Some(p) = discovered.get(&address) {
+                                p.disconnect().await.ok();
+                            }
+                        }
                         if trainer_address.as_deref() == Some(address.as_str()) {
                             if let Some(ref p) = trainer {
                                 p.disconnect().await.ok();
@@ -935,6 +825,200 @@ impl DeviceManager {
                     }
                 }
 
+                // A connection made in the background is up, or is not to be had.
+                Some(Link { address, peripheral, up }) = link_rx.recv() => {
+                    if linking.remove(&address).is_none() {
+                        // Called off in the meantime: do not leave the link behind.
+                        peripheral.disconnect().await.ok();
+                    } else if !up {
+                        let _ = self.event_tx.send(DeviceEvent::ConnectFailed { address }).await;
+                    } else {
+                        let chars = peripheral.characteristics();
+                        // Diagnostic: list every characteristic the device exposes so we
+                        // can see why a trainer may not bind to the FTMS branch.
+                        for c in &chars {
+                            tracing::debug!(
+                                "  char {} (service {})",
+                                c.uuid, c.service_uuid
+                            );
+                        }
+                        let data_char = chars.iter()
+                            .find(|c| c.uuid.to_string() == INDOOR_BIKE_DATA_UUID)
+                            .cloned();
+                        let found_ctrl = chars.iter()
+                            .find(|c| c.uuid.to_string() == CONTROL_POINT_UUID)
+                            .cloned();
+                        let hr_char = chars.iter()
+                            .find(|c| c.uuid.to_string() == HR_MEASUREMENT_UUID)
+                            .cloned();
+                        let power_char = chars.iter()
+                            .find(|c| c.uuid.to_string() == CYCLING_POWER_MEASUREMENT_UUID)
+                            .cloned();
+                        let csc_char = chars.iter()
+                            .find(|c| c.uuid.to_string() == CSC_MEASUREMENT_UUID)
+                            .cloned();
+
+                        let mut connected_as = DeviceType::Unknown;
+
+                        // A device is treated as a controllable trainer when it exposes the
+                        // FTMS Control Point or Indoor Bike Data. Some trainers report their
+                        // live data via the Cycling Power Service while staying controllable
+                        // through the FTMS Control Point, so control-point detection — not the
+                        // data characteristic — decides whether ERG is available.
+                        if found_ctrl.is_some() || data_char.is_some() {
+                            // ── FTMS trainer (may also carry HR / cycling-power data) ──
+                            // The reader comes first, so that it hears the answers
+                            // to the commands below.
+                            let reader = spawn_trainer_reader(
+                                peripheral.clone(),
+                                self.event_tx.clone(),
+                                control_tx.clone(),
+                            )
+                            .await;
+                            readers.insert(&address, reader);
+                            control = ControlMonitor::default();
+
+                            if let Some(ref ch) = found_ctrl {
+                                // Listen before asking: a trainer may refuse every
+                                // command from an app that isn't.
+                                if let Err(e) = peripheral.subscribe(ch).await {
+                                    tracing::warn!("subscribe(control_point) failed: {e}");
+                                }
+                                if let Some(status) = chars
+                                    .iter()
+                                    .find(|c| c.uuid.to_string() == MACHINE_STATUS_UUID)
+                                {
+                                    if let Err(e) = peripheral.subscribe(status).await {
+                                        tracing::warn!("subscribe(machine_status) failed: {e}");
+                                    }
+                                }
+                                let outcome =
+                                    take_trainer_control(&peripheral, ch, &mut control_rx).await;
+                                if let Some(text) = control.on_handshake(outcome, std::time::Instant::now()) {
+                                    let _ = self
+                                        .event_tx
+                                        .send(DeviceEvent::Warning(text.to_string()))
+                                        .await;
+                                }
+                            } else {
+                                tracing::warn!(
+                                    "Trainer {address} exposes no Control Point — ERG mode will not work"
+                                );
+                                let _ = self.event_tx.send(DeviceEvent::Warning(
+                                    "Trainer connected without ERG control — resistance can't be set automatically".to_string(),
+                                )).await;
+                            }
+                            // Subscribe to whatever data the trainer offers. Prefer Indoor
+                            // Bike Data; fall back to the Cycling Power Service for trainers
+                            // that only report there.
+                            if let Some(ref ch) = data_char {
+                                if let Err(e) = peripheral.subscribe(ch).await {
+                                    tracing::error!("subscribe(indoor_bike_data) failed: {e}");
+                                }
+                            } else if let Some(ref ch) = power_char {
+                                if let Err(e) = peripheral.subscribe(ch).await {
+                                    tracing::error!("subscribe(cycling_power) failed: {e}");
+                                }
+                            }
+                            // Also subscribe to HR if the trainer exposes it directly.
+                            if let Some(ref ch) = hr_char {
+                                peripheral.subscribe(ch).await.ok();
+                            }
+
+                            ctrl_char = found_ctrl;
+                            trainer = Some(peripheral);
+                            trainer_address = Some(address.clone());
+                            connected_as = DeviceType::FtmsTrainer;
+                            tracing::info!("FTMS trainer connected: {address}");
+
+                        } else if let Some(power_ch) = power_char {
+                            // ── Cycling Power Service (standalone power meter) ────────
+                            if let Err(e) = peripheral.subscribe(&power_ch).await {
+                                tracing::error!("subscribe(cycling_power) failed: {e}");
+                            } else {
+                                let p = peripheral.clone();
+                                let event_tx = self.event_tx.clone();
+                                let reader = spawn_power_meter_reader(p, event_tx);
+                                readers.insert(&address, reader);
+                                power_meter = Some(peripheral);
+                                power_meter_address = Some(address.clone());
+                                connected_as = DeviceType::CyclingPowerMeter;
+                                tracing::info!("Cycling power meter connected: {address}");
+                            }
+
+                        } else if let Some(hr_ch) = hr_char {
+                            // ── Dedicated heart rate monitor (no FTMS) ──────────────
+                            if let Err(e) = peripheral.subscribe(&hr_ch).await {
+                                tracing::error!("subscribe(hr_measurement) failed: {e}");
+                            } else {
+                                let p = peripheral.clone();
+                                let event_tx = self.event_tx.clone();
+                                let stream_address = address.clone();
+                                let reader = spawn_hr_reader(p, event_tx, stream_address);
+                                readers.insert(&address, reader);
+                                hr_monitor = Some(peripheral);
+                                hr_monitor_address = Some(address.clone());
+                                connected_as = DeviceType::HeartRateMonitor;
+                                tracing::info!("HR monitor connected: {address}");
+                            }
+
+                        } else if let Some(csc_ch) = csc_char {
+                            // ── Dedicated cadence/speed sensor (CSC, no power) ──────
+                            if let Err(e) = peripheral.subscribe(&csc_ch).await {
+                                tracing::error!("subscribe(csc_measurement) failed: {e}");
+                            } else {
+                                let p = peripheral.clone();
+                                let event_tx = self.event_tx.clone();
+                                let reader = spawn_cadence_reader(p, event_tx);
+                                readers.insert(&address, reader);
+                                cadence_sensor = Some(peripheral);
+                                cadence_sensor_address = Some(address.clone());
+                                connected_as = DeviceType::CadenceSensor;
+                                tracing::info!("Cadence sensor connected: {address}");
+                            }
+
+                        } else {
+                            tracing::warn!(
+                                "Connect: {address} has no FTMS, power, HR, or CSC characteristics — ignoring"
+                            );
+                        }
+
+                        let _ = self.event_tx.send(DeviceEvent::ConnectionChanged {
+                            address,
+                            connected: true,
+                            device_type: Some(connected_as),
+                        }).await;
+                    }
+                    if linking.is_empty() && std::mem::take(&mut scan_waiting) {
+                        if let Some(ref adapter) = adapter {
+                            start_scan(adapter, &mut discovered, &self.event_tx).await;
+                        }
+                    }
+                }
+
+                // The trainer answered a command, or changed something itself.
+                Some(message) = control_rx.recv() => {
+                    // The D500 repeats its gradient several times a second.
+                    if !matches!(message, ControlMessage::Status(MachineStatus::Other(_))) {
+                        tracing::debug!("Trainer: {message:?}");
+                    }
+                    let (Some(p), Some(ch)) = (&trainer, &ctrl_char) else { continue; };
+                    let warning = match control.on_message(message, std::time::Instant::now()) {
+                        ControlAction::None => None,
+                        ControlAction::Warn(text) => Some(text),
+                        // With automatic resistance off the rider does not want it back.
+                        ControlAction::Retake if !erg_enabled => None,
+                        ControlAction::Retake => {
+                            tracing::warn!("Trainer control lost ({message:?}) — asking again");
+                            let outcome = take_trainer_control(p, ch, &mut control_rx).await;
+                            control.on_handshake(outcome, std::time::Instant::now())
+                        }
+                    };
+                    if let Some(text) = warning {
+                        let _ = self.event_tx.send(DeviceEvent::Warning(text.to_string())).await;
+                    }
+                }
+
                 // Forward CentralEvents from the spawned scan task.
                 Some(ble_event) = ble_rx.recv() => {
                     match ble_event {
@@ -959,6 +1043,126 @@ impl DeviceManager {
 
         Ok(())
     }
+}
+
+/// Ask the trainer for control over its Control Point — see [`take_control`].
+async fn take_trainer_control(
+    trainer: &Peripheral,
+    control_point: &Characteristic,
+    replies: &mut tokio::sync::mpsc::Receiver<ControlMessage>,
+) -> Handshake {
+    take_control(
+        |cmd| async move {
+            trainer
+                .write(control_point, &cmd, WriteType::WithResponse)
+                .await
+        },
+        replies,
+        REPLY_TIMEOUT,
+    )
+    .await
+}
+
+/// A connection attempt made in the background, and whether it came up with its
+/// services listed.
+struct Link {
+    address: String,
+    peripheral: Peripheral,
+    up: bool,
+}
+
+/// Connect `peripheral` and list its services, returning whether both worked.
+/// On failure the link is let go: BlueZ would otherwise keep it half-open, and
+/// a connected sensor stops advertising, so no later scan would find it.
+async fn open_link(adapter: Option<&Adapter>, peripheral: &Peripheral) -> bool {
+    let address = peripheral.id();
+    if let Some(adapter) = adapter {
+        // Connecting during a scan is slow and unreliable.
+        adapter.stop_scan().await.ok();
+        if !find_again(adapter, peripheral).await {
+            tracing::warn!("Connect: {address} was not heard again");
+            return false;
+        }
+    }
+
+    tracing::info!("Connecting to {address}");
+    let mut attempt = 1;
+    let mut result = peripheral.connect().await;
+    while let Err(e) = &result {
+        let link_up = peripheral.is_connected().await.unwrap_or(false);
+        if !retry_connect(attempt, link_up) {
+            break;
+        }
+        tracing::info!("connect() attempt {attempt}: {e} — link is up, waiting again");
+        attempt += 1;
+        result = peripheral.connect().await;
+    }
+    if let Err(e) = result {
+        tracing::error!("connect() failed: {e}");
+        peripheral.disconnect().await.ok();
+        return false;
+    }
+    if let Err(e) = peripheral.discover_services().await {
+        tracing::error!("discover_services() failed: {e}");
+        peripheral.disconnect().await.ok();
+        return false;
+    }
+    true
+}
+
+/// Start scanning, and report the cycling devices already connected.
+async fn start_scan(
+    adapter: &Adapter,
+    discovered: &mut HashMap<String, Peripheral>,
+    event_tx: &Sender<DeviceEvent>,
+) {
+    // The CentralEvent forwarder is already running — see `DeviceManager::run`.
+    if let Err(e) = adapter.start_scan(ScanFilter::default()).await {
+        tracing::error!("start_scan failed: {e}");
+        let _ = event_tx.send(DeviceEvent::Error(e.to_string())).await;
+        return;
+    }
+    tracing::info!("BLE scan started");
+    // A sensor this computer is already connected to has stopped advertising, so
+    // the scan alone never finds it — a link left behind by a failed connect, or
+    // by another app.
+    for p in adapter.peripherals().await.unwrap_or_default() {
+        if p.is_connected().await.unwrap_or(false) {
+            report_if_cycling(p, discovered, event_tx).await;
+        }
+    }
+}
+
+/// How long a device that BlueZ has forgotten is listened for.
+const FIND_AGAIN: Duration = Duration::from_secs(10);
+
+/// Make sure BlueZ knows `peripheral`, scanning for it if it does not. Returns
+/// whether it does, with no scan running.
+///
+/// BlueZ forgets an unpaired device soon after the scan that found it ends,
+/// while the Devices page goes on listing it. Connecting then fails with
+/// `Method "Connect" … doesn't exist`, however close the device is.
+async fn find_again(adapter: &Adapter, peripheral: &Peripheral) -> bool {
+    // Any property will do: a forgotten device has none to read.
+    if peripheral.is_connected().await.is_ok() {
+        return true;
+    }
+    tracing::info!(
+        "{} was forgotten since the last scan — looking again",
+        peripheral.id()
+    );
+    if let Err(e) = adapter.start_scan(ScanFilter::default()).await {
+        tracing::warn!("start_scan failed: {e}");
+    }
+    let found = tokio::time::timeout(FIND_AGAIN, async {
+        while peripheral.is_connected().await.is_err() {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    })
+    .await
+    .is_ok();
+    adapter.stop_scan().await.ok();
+    found
 }
 
 /// How many times `connect()` is called before a device is given up on.
@@ -1171,6 +1375,51 @@ mod tests {
         assert_eq!(erg_target(MAX_ERG_TARGET_W), MAX_ERG_TARGET_W);
         assert_eq!(erg_target(MAX_ERG_TARGET_W + 1), MAX_ERG_TARGET_W);
         assert_eq!(erg_target(u16::MAX), MAX_ERG_TARGET_W);
+    }
+
+    #[tokio::test]
+    #[ignore = "needs Bluetooth and a device: CYCLE_TEST_BLE=AA:BB:… with no scan in the last minute"]
+    async fn should_find_and_connect_a_device_bluez_has_forgotten() {
+        let wanted = std::env::var("CYCLE_TEST_BLE").unwrap();
+        let manager = Manager::new().await.unwrap();
+        let adapter = manager.adapters().await.unwrap().remove(0);
+        let find = || async {
+            let known = adapter.peripherals().await.unwrap();
+            known
+                .into_iter()
+                .find(|p| p.address().to_string() == wanted)
+        };
+        adapter.start_scan(ScanFilter::default()).await.unwrap();
+        let mut heard = None;
+        for _ in 0..80 {
+            heard = find().await;
+            if heard.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        let heard = heard.expect("the device should be in range and awake");
+        adapter.stop_scan().await.unwrap();
+        for _ in 0..90 {
+            if heard.is_connected().await.is_err() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        assert!(
+            heard.connect().await.is_err(),
+            "BlueZ should have forgotten it"
+        );
+
+        assert!(find_again(&adapter, &heard).await);
+        heard.connect().await.unwrap();
+        heard.discover_services().await.unwrap();
+        let has_power = heard
+            .characteristics()
+            .iter()
+            .any(|c| c.uuid.to_string() == CYCLING_POWER_MEASUREMENT_UUID);
+        heard.disconnect().await.unwrap();
+        assert!(has_power);
     }
 
     // ── notification readers ─────────────────────────────────────────────────

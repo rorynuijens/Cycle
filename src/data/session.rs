@@ -455,6 +455,10 @@ pub struct LiveReadings {
     /// Which radio carried this reading. Defaults to BLE, so only ANT+ sources
     /// need to say so.
     pub source: ReadingSource,
+    /// The trainer reported this, rather than a sensor of its own. A sensor is
+    /// the better witness: in ERG the Van Rysel D500 reports the target as the
+    /// rider's power, and its cadence reads double for seconds at a time.
+    pub from_trainer: bool,
 }
 
 /// Which radio a reading arrived over.
@@ -500,6 +504,7 @@ struct Sample<T> {
     value: T,
     at: Instant,
     source: ReadingSource,
+    from_trainer: bool,
 }
 
 impl<T: Copy> Sample<T> {
@@ -510,21 +515,27 @@ impl<T: Copy> Sample<T> {
 
 /// Should an incoming reading replace what is already held for a field?
 ///
-/// ANT+ always wins. A BLE reading is only taken when no ANT+ reading for that
+/// A sensor of its own outranks the trainer, on whatever radio either is, for as
+/// long as it is live: pedals over the trainer's power, a crank sensor over its
+/// cadence, a strap over the heart rate it relays.
+///
+/// Between two alike, ANT+ always wins. A BLE reading is only taken when no ANT+ reading for that
 /// field is still live, so a dual-band sensor is read over ANT+ while BLE quietly
 /// takes over if ANT+ stops — and a sensor that only speaks BLE, such as the
 /// cadence this trainer does not broadcast over ANT+, keeps working as before.
 fn should_replace<T: Copy>(
     held: &Option<Sample<T>>,
     incoming: ReadingSource,
+    from_trainer: bool,
     now: Instant,
 ) -> bool {
-    match held {
-        Some(held) if held.source == ReadingSource::Ant && incoming != ReadingSource::Ant => {
-            !held.is_fresh(now)
-        }
-        _ => true,
+    let Some(held) = held.filter(|held| held.is_fresh(now)) else {
+        return true;
+    };
+    if held.from_trainer != from_trainer {
+        return held.from_trainer;
     }
+    held.source != ReadingSource::Ant || incoming == ReadingSource::Ant
 }
 
 impl ReadingsTracker {
@@ -532,48 +543,54 @@ impl ReadingsTracker {
     /// the ANT+-first preference in [`should_replace`].
     pub fn merge(&mut self, incoming: LiveReadings, now: Instant) {
         let source = incoming.source;
+        let from_trainer = incoming.from_trainer;
         if let Some(v) = incoming.power_watts {
-            if should_replace(&self.power, source, now) {
+            if should_replace(&self.power, source, from_trainer, now) {
                 self.power = Some(Sample {
                     value: v,
                     at: now,
                     source,
+                    from_trainer,
                 });
             }
         }
         if let Some(v) = incoming.heart_rate_bpm {
-            if should_replace(&self.heart_rate, source, now) {
+            if should_replace(&self.heart_rate, source, from_trainer, now) {
                 self.heart_rate = Some(Sample {
                     value: v,
                     at: now,
                     source,
+                    from_trainer,
                 });
             }
         }
         if let Some(v) = incoming.cadence_rpm {
-            if should_replace(&self.cadence, source, now) {
+            if should_replace(&self.cadence, source, from_trainer, now) {
                 self.cadence = Some(Sample {
                     value: v,
                     at: now,
                     source,
+                    from_trainer,
                 });
             }
         }
         if let Some(v) = incoming.speed_kmh {
-            if should_replace(&self.speed, source, now) {
+            if should_replace(&self.speed, source, from_trainer, now) {
                 self.speed = Some(Sample {
                     value: v,
                     at: now,
                     source,
+                    from_trainer,
                 });
             }
         }
         if let Some(v) = incoming.resistance_target_watts {
-            if should_replace(&self.resistance_target, source, now) {
+            if should_replace(&self.resistance_target, source, from_trainer, now) {
                 self.resistance_target = Some(Sample {
                     value: v,
                     at: now,
                     source,
+                    from_trainer,
                 });
             }
         }
@@ -594,6 +611,7 @@ impl ReadingsTracker {
             // The merged view is a blend of whatever is live; the per-field source
             // has already done its work in `merge`.
             source: ReadingSource::default(),
+            from_trainer: false,
         }
     }
 
@@ -732,6 +750,71 @@ mod tests {
             now,
         );
         assert_eq!(t.current(now).cadence_rpm, Some(88));
+    }
+
+    fn cadence_from(rpm: u32, source: ReadingSource, from_trainer: bool) -> LiveReadings {
+        LiveReadings {
+            cadence_rpm: Some(rpm),
+            source,
+            from_trainer,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn should_prefer_a_crank_sensor_over_the_trainers_estimate() {
+        // As recorded on the D500: 90 rpm ridden, 186 reported.
+        let now = Instant::now();
+        for trainer_radio in [ReadingSource::Ble, ReadingSource::Ant] {
+            let mut t = ReadingsTracker::default();
+            t.merge(cadence_from(186, trainer_radio, true), now);
+            assert_eq!(t.current(now).cadence_rpm, Some(186));
+            t.merge(cadence_from(90, ReadingSource::Ble, false), now);
+            assert_eq!(t.current(now).cadence_rpm, Some(90));
+            t.merge(cadence_from(184, trainer_radio, true), now);
+            assert_eq!(t.current(now).cadence_rpm, Some(90));
+        }
+    }
+
+    #[test]
+    fn should_prefer_power_pedals_over_the_trainer() {
+        // As recorded on the D500: it reports the 170 W target as the power.
+        let power_from = |watts, from_trainer| LiveReadings {
+            power_watts: Some(watts),
+            from_trainer,
+            ..Default::default()
+        };
+        let start = Instant::now();
+        let mut t = ReadingsTracker::default();
+        t.merge(power_from(170, true), start);
+        assert_eq!(t.current(start).power_watts, Some(170));
+        t.merge(power_from(158, false), start);
+        t.merge(power_from(170, true), start);
+        assert_eq!(t.current(start).power_watts, Some(158));
+        // Pedals at rest say 0, which is a reading, not silence.
+        t.merge(power_from(0, false), start);
+        t.merge(power_from(170, true), start);
+        assert_eq!(t.current(start).power_watts, Some(0));
+        // Pedals gone: the trainer's power is better than none.
+        let after = start + SENSOR_TIMEOUT;
+        t.merge(power_from(171, true), after);
+        assert_eq!(t.current(after).power_watts, Some(171));
+    }
+
+    #[test]
+    fn should_use_the_trainers_estimate_once_the_crank_sensor_goes_quiet() {
+        let start = Instant::now();
+        let mut t = ReadingsTracker::default();
+        t.merge(cadence_from(90, ReadingSource::Ble, false), start);
+        let before = start + SENSOR_TIMEOUT - Duration::from_millis(1);
+        t.merge(cadence_from(95, ReadingSource::Ble, true), before);
+        assert_eq!(t.current(before).cadence_rpm, Some(90));
+        let after = start + SENSOR_TIMEOUT;
+        t.merge(cadence_from(95, ReadingSource::Ble, true), after);
+        assert_eq!(t.current(after).cadence_rpm, Some(95));
+        // And the next estimate replaces the last one.
+        t.merge(cadence_from(97, ReadingSource::Ble, true), after);
+        assert_eq!(t.current(after).cadence_rpm, Some(97));
     }
 
     #[test]
