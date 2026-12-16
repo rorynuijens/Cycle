@@ -26,6 +26,16 @@ pub fn data_dir() -> PathBuf {
     )
 }
 
+/// The rider's own sounds, which play in place of the bundled ones: beds as
+/// `<bed>.ogg`, call takes as `calls/<call>_<n>.ogg`.
+///
+/// They live here, and never in the repository, because they are generated
+/// with ElevenLabs, whose terms forbid handing the files on — see
+/// `docs/decisions/audio.md`.
+pub fn sounds_dir() -> PathBuf {
+    data_dir().join("sounds")
+}
+
 /// The directory name a build of this kind owns.
 fn dir_name(debug: bool) -> &'static str {
     if debug {

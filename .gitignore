@@ -8,3 +8,7 @@
 # Deep-research notes and reports: local working material, not part of the app
 /research_notes/
 /reports/
+
+# The rider's own ElevenLabs sounds must never be committed (docs/decisions/audio.md).
+sounds/
+!/data/sounds/

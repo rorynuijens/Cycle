@@ -22,12 +22,64 @@ pub enum Bed {
     Wind,
     /// Wind in the pines.
     Alpine,
+    // The beds below are local only: no bundled recording. Each is heard
+    // from the rider's own sounds (`audio::beds`), and as its
+    // [`Bed::fallback`] when they have none.
+    /// A breeze through long meadow grass.
+    Meadow,
+    /// Wind in the leaves of the canopy.
+    Canopy,
+    /// Wind through ripe wheat.
+    Crops,
+    /// Hot desert wind, sand hissing.
+    DryWind,
+    /// Wind on the cliffs, the surf far off.
+    SeaWind,
+    /// Wind in the reeds.
+    Reeds,
+    /// Crickets on a summer night.
+    Crickets,
+    /// Frogs calling in the marsh at night.
+    FrogChorus,
 }
 
-pub const BED_COUNT: usize = 3;
+pub const BED_COUNT: usize = 11;
 
 impl Bed {
-    pub const ALL: [Bed; BED_COUNT] = [Bed::Cicadas, Bed::Wind, Bed::Alpine];
+    pub const ALL: [Bed; BED_COUNT] = [
+        Bed::Cicadas,
+        Bed::Wind,
+        Bed::Alpine,
+        Bed::Meadow,
+        Bed::Canopy,
+        Bed::Crops,
+        Bed::DryWind,
+        Bed::SeaWind,
+        Bed::Reeds,
+        Bed::Crickets,
+        Bed::FrogChorus,
+    ];
+
+    /// Whether the app ships a recording of this bed.
+    pub fn bundled(self) -> bool {
+        matches!(self, Bed::Cicadas | Bed::Wind | Bed::Alpine)
+    }
+
+    /// The bundled bed that plays in this one's place when the rider has no
+    /// sound of their own for it: itself, if it is bundled.
+    pub fn fallback(self) -> Bed {
+        match self {
+            Bed::Cicadas | Bed::Wind | Bed::Alpine => self,
+            Bed::Meadow
+            | Bed::Canopy
+            | Bed::Crops
+            | Bed::DryWind
+            | Bed::SeaWind
+            | Bed::Reeds
+            | Bed::Crickets
+            | Bed::FrogChorus => Bed::Wind,
+        }
+    }
 }
 
 /// One kind of call, recorded as a few takes so it does not repeat itself.
@@ -47,9 +99,40 @@ pub enum Call {
     Crane,
     Goose,
     Loon,
+    // The calls below are local only: no bundled recording. Each is heard
+    // only when the rider has their own takes (`audio::beds`), silent
+    // otherwise.
+    Cow,
+    Skylark,
+    Cuckoo,
+    Woodpecker,
+    WoodPigeon,
+    Jay,
+    Rooster,
+    Swallow,
+    Hen,
+    Sheep,
+    Lapwing,
+    Oystercatcher,
+    Hoopoe,
+    Swift,
+    /// A dog barking far off, across the valley.
+    DogFar,
+    DesertLark,
+    Curlew,
+    Chough,
+    Marmot,
+    Bittern,
+    ReedWarbler,
+    // Night.
+    TawnyOwl,
+    ScopsOwl,
+    LittleOwl,
+    EagleOwl,
+    Nightjar,
 }
 
-pub const CALL_COUNT: usize = 13;
+pub const CALL_COUNT: usize = 39;
 
 impl Call {
     #[cfg(test)]
@@ -67,16 +150,103 @@ impl Call {
         Call::Crane,
         Call::Goose,
         Call::Loon,
+        Call::Cow,
+        Call::Skylark,
+        Call::Cuckoo,
+        Call::Woodpecker,
+        Call::WoodPigeon,
+        Call::Jay,
+        Call::Rooster,
+        Call::Swallow,
+        Call::Hen,
+        Call::Sheep,
+        Call::Lapwing,
+        Call::Oystercatcher,
+        Call::Hoopoe,
+        Call::Swift,
+        Call::DogFar,
+        Call::DesertLark,
+        Call::Curlew,
+        Call::Chough,
+        Call::Marmot,
+        Call::Bittern,
+        Call::ReedWarbler,
+        Call::TawnyOwl,
+        Call::ScopsOwl,
+        Call::LittleOwl,
+        Call::EagleOwl,
+        Call::Nightjar,
     ];
+
+    /// Whether the app ships a recording of this call. One that does not is
+    /// heard only from the rider's own sounds.
+    #[cfg(test)]
+    pub fn bundled(self) -> bool {
+        matches!(
+            self,
+            Call::Goat
+                | Call::Gull
+                | Call::Eagle
+                | Call::Hawk
+                | Call::Elk
+                | Call::Raven
+                | Call::Songbird
+                | Call::Blackbird
+                | Call::Rail
+                | Call::Frog
+                | Call::Crane
+                | Call::Goose
+                | Call::Loon
+        )
+    }
 }
 
-/// How a biome sounds: its bed, and the calls heard over it.
+/// How a biome sounds: its bed, and the calls heard over it — and, if it
+/// sounds different after dark, how it sounds at night.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Ambience {
     pub bed: Bed,
     #[serde(default)]
     pub calls: Vec<CallRule>,
+    /// The night's bed and calls, in place of the day's; none, and the
+    /// night sounds like the day.
+    #[serde(default)]
+    pub night: Option<Layer>,
+}
+
+/// A biome's sound at one time of day: a bed and the calls over it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Layer {
+    pub bed: Bed,
+    #[serde(default)]
+    pub calls: Vec<CallRule>,
+}
+
+impl Ambience {
+    /// The bed heard by day, or at night when `night`.
+    pub fn bed_at(&self, night: bool) -> Bed {
+        match (&self.night, night) {
+            (Some(n), true) => n.bed,
+            _ => self.bed,
+        }
+    }
+
+    /// The calls heard by day, or at night when `night`.
+    pub fn calls_at(&self, night: bool) -> &[CallRule] {
+        match (&self.night, night) {
+            (Some(n), true) => &n.calls,
+            _ => &self.calls,
+        }
+    }
+
+    /// Every call rule, day and night.
+    pub fn all_calls(&self) -> impl Iterator<Item = &CallRule> {
+        self.calls
+            .iter()
+            .chain(self.night.iter().flat_map(|n| n.calls.iter()))
+    }
 }
 
 /// One call a biome makes, now and then.
@@ -124,8 +294,31 @@ pub const HEARD_FROM: f32 = 0.08;
 /// small to hear are dropped and the rest scaled back to the whole; a bed's
 /// gain is the square root of its share, so that two beds crossing over keep
 /// the loudness of one (their powers add up to one).
-pub fn gains(weights: &Weights) -> Gains {
-    gains_by(weights, |b| b.def().ambience.bed)
+///
+/// `night` picks each biome's night bed where it has one.
+pub fn gains(weights: &Weights, night: bool) -> Gains {
+    gains_by(weights, |b| b.def().ambience.bed_at(night))
+}
+
+/// `gains` with each bed that cannot play — local only, and the rider has
+/// no sound for it — folded into its [`Bed::fallback`], keeping the power:
+/// two biomes that both fall back to the wind play one wind, not two copies
+/// that could add up in step. `local[bed]` says whether the rider has one.
+pub fn playable(gains: &Gains, local: &[bool; BED_COUNT]) -> Gains {
+    let mut power = [0.0f32; BED_COUNT];
+    for bed in Bed::ALL {
+        let g = gains[bed as usize];
+        if !g.is_finite() || g <= 0.0 {
+            continue;
+        }
+        let plays = if bed.bundled() || local[bed as usize] {
+            bed
+        } else {
+            bed.fallback()
+        };
+        power[plays as usize] += g * g;
+    }
+    power.map(f32::sqrt)
 }
 
 /// The shares of the land that are heard: each biome's weight, those under
@@ -196,6 +389,9 @@ pub struct Caller {
     /// first heard, so a call does not wait out a gap begun elsewhere.
     waits: Vec<Vec<Option<f32>>>,
     rng: u64,
+    /// Whether the last tick was at night: day and night have their own
+    /// calls, so a change starts every gap afresh.
+    night: bool,
 }
 
 impl Caller {
@@ -207,6 +403,7 @@ impl Caller {
                 .map(|b| vec![None; b.def().ambience.calls.len()])
                 .collect(),
             rng: seed | 1,
+            night: false,
         }
     }
 
@@ -217,9 +414,15 @@ impl Caller {
     }
 
     /// `dt` seconds have gone by with the land holding `weights` of each
-    /// biome: the calls due now.
-    pub fn tick(&mut self, dt: f32, weights: &Weights) -> Vec<Cry> {
-        self.tick_with(dt, weights, |b| &b.def().ambience.calls)
+    /// biome, by day or at `night`: the calls due now.
+    pub fn tick(&mut self, dt: f32, weights: &Weights, night: bool) -> Vec<Cry> {
+        if night != self.night {
+            self.night = night;
+            for w in &mut self.waits {
+                w.fill(None);
+            }
+        }
+        self.tick_with(dt, weights, |b| b.def().ambience.calls_at(night))
     }
 
     /// [`Caller::tick`], with each biome's calls as `calls_of` says.
@@ -293,7 +496,7 @@ mod tests {
     #[test]
     fn should_play_only_its_own_bed_in_a_biome_alone() {
         for b in Biome::ALL {
-            let g = gains(&only(b));
+            let g = gains(&only(b), false);
             let bed = b.def().ambience.bed as usize;
             assert_eq!(g[bed], 1.0, "{b:?}");
             assert_eq!(g.iter().filter(|&&x| x > 0.0).count(), 1, "{b:?}");
@@ -309,7 +512,7 @@ mod tests {
             let mut w = [0.0; COUNT];
             w[a as usize] = 1.0 - t;
             w[b as usize] = t;
-            let p = power(&gains(&w));
+            let p = power(&gains(&w, false));
             assert!((p - 1.0).abs() < 1e-5, "at {t}: power {p}");
         }
     }
@@ -319,7 +522,7 @@ mod tests {
         let mut w = [0.0; COUNT];
         w[Biome::Mediterranean as usize] = 0.5;
         w[Biome::Mountain as usize] = 0.5;
-        let g = gains(&w);
+        let g = gains(&w, false);
         let half = 0.5f32.sqrt();
         assert!((g[Bed::Cicadas as usize] - half).abs() < 1e-6);
         assert!((g[Bed::Alpine as usize] - half).abs() < 1e-6);
@@ -330,7 +533,7 @@ mod tests {
         let mut w = [0.0; COUNT];
         w[Biome::Mediterranean as usize] = 0.93;
         w[Biome::Mountain as usize] = 0.07;
-        let g = gains(&w);
+        let g = gains(&w, false);
         assert_eq!(g[Bed::Alpine as usize], 0.0);
         assert_eq!(g[Bed::Cicadas as usize], 1.0);
     }
@@ -340,7 +543,7 @@ mod tests {
         let mut w = [0.0; COUNT];
         w[Biome::Mediterranean as usize] = 1.0 - HEARD_FROM;
         w[Biome::Mountain as usize] = HEARD_FROM;
-        assert!(gains(&w)[Bed::Alpine as usize] > 0.0);
+        assert!(gains(&w, false)[Bed::Alpine as usize] > 0.0);
     }
 
     #[test]
@@ -362,10 +565,10 @@ mod tests {
 
     #[test]
     fn should_be_silent_where_there_is_no_land() {
-        assert_eq!(gains(&[0.0; COUNT]), [0.0; BED_COUNT]);
+        assert_eq!(gains(&[0.0; COUNT], false), [0.0; BED_COUNT]);
         let mut nan = [0.0; COUNT];
         nan[0] = f32::NAN;
-        assert_eq!(gains(&nan), [0.0; BED_COUNT]);
+        assert_eq!(gains(&nan, false), [0.0; BED_COUNT]);
     }
 
     #[test]
@@ -373,16 +576,104 @@ mod tests {
         // The rider heard a train in the countryside's beds and thunder in
         // the surf. A countryside ride blends temperate with forest wherever
         // the land is wooded, so both have to change for it to go away.
+        // Their own beds now (meadow, canopy, sea wind) are the rider's own
+        // sounds; without them, what plays is the wind, never the old beds.
         let calls =
             |b: Biome| -> Vec<Call> { b.def().ambience.calls.iter().map(|r| r.call).collect() };
         for b in [Biome::Temperate, Biome::Forest, Biome::Coast] {
-            assert_eq!(b.def().ambience.bed, Bed::Wind, "{b:?}");
+            let bed = b.def().ambience.bed;
+            assert_eq!(bed.fallback(), Bed::Wind, "{b:?}");
+            assert!(!bed.bundled() || bed == Bed::Wind, "{b:?}");
         }
         for b in [Biome::Temperate, Biome::Forest] {
             assert!(calls(b).contains(&Call::Songbird), "{b:?}");
             assert!(calls(b).contains(&Call::Blackbird), "{b:?}");
         }
-        assert_eq!(calls(Biome::Coast), vec![Call::Gull]);
+        assert!(calls(Biome::Coast).contains(&Call::Gull));
+    }
+
+    #[test]
+    fn should_play_the_night_bed_after_dark_where_a_biome_has_one() {
+        let a = Ambience {
+            bed: Bed::Meadow,
+            calls: goat_every(10.0, 20.0),
+            night: Some(Layer {
+                bed: Bed::Crickets,
+                calls: Vec::new(),
+            }),
+        };
+        assert_eq!(a.bed_at(false), Bed::Meadow);
+        assert_eq!(a.bed_at(true), Bed::Crickets);
+        assert_eq!(a.calls_at(false).len(), 1);
+        assert!(a.calls_at(true).is_empty());
+        // Without a night of its own, the night sounds like the day.
+        let day_only = Ambience { night: None, ..a };
+        assert_eq!(day_only.bed_at(true), Bed::Meadow);
+        assert_eq!(day_only.calls_at(true).len(), 1);
+    }
+
+    #[test]
+    fn should_give_every_biome_a_night_unlike_its_day() {
+        for b in Biome::ALL {
+            let a = &b.def().ambience;
+            let night = a
+                .night
+                .as_ref()
+                .unwrap_or_else(|| panic!("{b:?} has no night"));
+            // Birds of the day do not sing at night.
+            for r in &night.calls {
+                assert!(
+                    !matches!(r.call, Call::Songbird | Call::Blackbird | Call::Skylark),
+                    "{b:?} has a {:?} at night",
+                    r.call
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn should_fold_a_bed_with_no_sound_into_its_fallback_at_the_same_power() {
+        let mut g = [0.0; BED_COUNT];
+        g[Bed::Meadow as usize] = 0.6;
+        g[Bed::Canopy as usize] = 0.8;
+        let none = [false; BED_COUNT];
+        let p = playable(&g, &none);
+        // Both fall back to the wind: one wind, at the power of the two.
+        assert!((p[Bed::Wind as usize] - 1.0).abs() < 1e-6);
+        assert_eq!(p[Bed::Meadow as usize], 0.0);
+        assert_eq!(p[Bed::Canopy as usize], 0.0);
+        // With the rider's own meadow, the meadow plays as itself.
+        let mut local = none;
+        local[Bed::Meadow as usize] = true;
+        let p = playable(&g, &local);
+        assert!((p[Bed::Meadow as usize] - 0.6).abs() < 1e-6);
+        assert!((p[Bed::Wind as usize] - 0.8).abs() < 1e-6);
+        // A bundled bed plays as itself, local or not.
+        let mut g = [0.0; BED_COUNT];
+        g[Bed::Cicadas as usize] = 1.0;
+        assert_eq!(playable(&g, &none), g);
+    }
+
+    #[test]
+    fn should_fall_back_only_to_a_bundled_bed() {
+        for bed in Bed::ALL {
+            assert!(bed.fallback().bundled(), "{bed:?}");
+            assert_eq!(bed.fallback() == bed, bed.bundled(), "{bed:?}");
+        }
+    }
+
+    #[test]
+    fn should_start_every_gap_afresh_when_night_falls() {
+        let w = only(Biome::Temperate);
+        let mut caller = Caller::new(3);
+        // A long day: every day call has a gap running.
+        for _ in 0..200 {
+            caller.tick(1.0, &w, false);
+        }
+        caller.tick(0.25, &w, true);
+        assert!(caller.night);
+        let rules = Biome::Temperate.def().ambience.calls_at(true).len();
+        assert_eq!(caller.waits[Biome::Temperate as usize].len(), rules);
     }
 
     #[test]
@@ -390,7 +681,10 @@ mod tests {
         // A bed no biome plays would ship a recording nobody hears.
         for bed in Bed::ALL {
             assert!(
-                Biome::ALL.iter().any(|b| b.def().ambience.bed == bed),
+                Biome::ALL.iter().any(|b| {
+                    let a = &b.def().ambience;
+                    a.bed == bed || a.night.as_ref().is_some_and(|n| n.bed == bed)
+                }),
                 "{bed:?} is played by no biome"
             );
         }
@@ -402,7 +696,7 @@ mod tests {
             assert!(
                 Biome::ALL
                     .iter()
-                    .any(|b| b.def().ambience.calls.iter().any(|r| r.call == call)),
+                    .any(|b| b.def().ambience.all_calls().any(|r| r.call == call)),
                 "{call:?} is made by no biome"
             );
         }

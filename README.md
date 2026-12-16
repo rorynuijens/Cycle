@@ -159,7 +159,7 @@ The cyclist in the 3D world can look like you: pick the jersey and a band across
 
 Each route can also be ridden in the morning, by day, in the evening or at night, under a clear sky, overcast or in rain; workouts take one choice for all of them, in Preferences → Training → 3D World. A clear night has a moon and stars, and the bike carries a red rear lamp and a white front lamp that lights the road ahead. Weather and time of day change only the light: rain never slows you down and the resistance stays the same.
 
-Each kind of scenery has its own ambient sound: wind, cicadas or wind in the trees, with birds and animals calling over it. It is on by default and can be turned down or off in Preferences → Training → Sound. The recordings are public domain or CC0, and are credited in the About dialog.
+Each kind of scenery has its own ambient sound: wind, cicadas or wind in the trees, with birds and animals calling over it. It is on by default and can be turned down or off in Preferences → Training → Sound. The recordings are public domain or CC0, and are credited in the About dialog. You can use your own sounds instead: put 48 kHz Ogg Vorbis files in the `sounds` folder inside the app's data folder, named like those in `data/sounds/`. Any that is missing or won't play falls back to the bundled one.
 
 ### Workout library
 

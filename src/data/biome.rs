@@ -305,7 +305,7 @@ fn parse(text: &str) -> Result<[BiomeDef; COUNT], String> {
         if !in_range || !animals_sane {
             return Err(format!("{biome:?}: a number is out of range"));
         }
-        if let Some(bad) = def.ambience.calls.iter().find(|r| !r.is_sane()) {
+        if let Some(bad) = def.ambience.all_calls().find(|r| !r.is_sane()) {
             return Err(format!("{biome:?}: the {:?} call makes no sense", bad.call));
         }
         if let Some(bad) = def.props.iter().find(|r| !r.is_sane()) {
