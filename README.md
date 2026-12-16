@@ -133,7 +133,7 @@ Your training data lives outside the app and is not deleted by this. To remove t
 Tour du Salon communicates with BLE devices using standard GATT profiles:
 
 - **Smart trainers** — Fitness Machine Service (FTMS). ERG mode for structured workouts (the app sends a target power and the trainer adjusts resistance automatically) and SIM mode for route rides (the app sends the road gradient and the trainer sets resistance to match).
-- **Power meters** — Cycling Power Service (CPS). Read-only; power data is recorded but the meter cannot be commanded.
+- **Power meters** — Cycling Power Service (CPS). Read-only; power data is recorded but the meter cannot be commanded. With a smart trainer connected as well, the meter's power and cadence are used instead of the trainer's own.
 - **Heart rate monitors** — Heart Rate Service (HRS). Supports both 8-bit and 16-bit HR measurement formats.
 - **Cadence sensors** — Cycling Speed and Cadence Service (CSC), crank revolution data.
 

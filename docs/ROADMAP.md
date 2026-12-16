@@ -11,13 +11,13 @@ there will be a 1.0 has not been decided.
 The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled on
 2026-12-01.
 
-## Status (2026-12-13)
+## Status (2026-12-16)
 
 - **Shipped:** 0.25.0 "your own rider", on 2026-12-01 (tag `v0.25.0`).
-- **Next:** 0.26.0. It was due by 11 Dec and has not shipped yet.
-- **Hardware:** the Van Rysel D500 trainer had not arrived as of 2026-11-30. The FTMS work
-  in 0.26.0 and later can only be proven once it is here. Until then the Elite Drivo
-  (ANT+ FE-C only) is the live trainer.
+- **Next:** 0.26.0. It was due by 11 Dec and has not shipped yet. Its FTMS item is built and
+  ridden on the D500; the model move and the GNOME 51 runtime are left.
+- **Hardware:** the Van Rysel D500 arrived on 2026-12-16 and is the live trainer, over
+  Bluetooth. See [decisions/hardware.md](decisions/hardware.md).
 
 ## Schedule
 
@@ -27,9 +27,8 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
 | 0.24.0 | 27 Nov 2026 | Weather and time of day (**shipped**) |
 | 0.25.0 | 4 Dec 2026 | Your own rider (**shipped** 1 Dec) |
 | 0.26.0 | 11 Dec 2026 | FTMS Control Point responses and status (1a, 1b); Claude model move; GNOME 51 runtime |
-| 0.27.0 | 18 Dec 2026 | `sim_parameters()`; FE-C pages 0x32 and 0x37 |
-| 0.28.0 | 8 Jan 2027 | Virtual shifting: gears, keyboard and clicker, HUD, presets |
-| 0.29.0 | 15 Jan 2027 | Di2 D-Fly shifters |
+| 0.27.0 | 8 Jan 2027 | Virtual shifting with the Di2 hood buttons: `sim_parameters()`, gears, D-Fly, keyboard and clicker, HUD, presets |
+| 0.28.0, 0.29.0 | — | Folded into 0.27.0 (rider, 2026-12-16); later versions keep their numbers and dates |
 | 0.30.0 | 22 Jan 2027 | Spin-down (1c), power match (1d), FIT/TCX course import (3d) |
 | 0.31.0 | 29 Jan 2027 | W′ balance |
 | 0.32.0 | 5 Feb 2027 | Route generator |
@@ -51,10 +50,12 @@ sweep cover their code and strings.
 
 ### 0.26.0: FTMS control, model move, GNOME 51 (due 11 Dec 2026)
 
-1. **FTMS Control Point responses and status (1a, 1b).** `devices/manager.rs` writes
-   Request Control and Start with `.ok()`. It never subscribes to Control Point (0x2AD9)
-   indications and doesn't handle Machine Status (0x2ADA). This can't be proven until the
-   D500 arrives.
+1. **FTMS Control Point responses and status (1a, 1b): built.** The app listens for the
+   trainer's answers, takes control back when it is lost, and says so when it is refused
+   (`devices/ftms_control.rs`). Riding the D500 added three fixes: a sensor outranks the
+   trainer's own power and cadence, connecting no longer holds up the trainer, and the 3D
+   world is silent while hidden.
+   Still open: the pedals report 0 W for single seconds mid-effort. The raw packet is logged.
 2. **Claude model move.** Sonnet 5.5 (`claude-sonnet-5-5`) for the daily brief, the
    retrospective and program rebuild. Opus 5.5 (`claude-opus-5-5`) for the program builder
    only. See [decisions/ai-and-coaching.md](decisions/ai-and-coaching.md) for the request
@@ -64,6 +65,10 @@ sweep cover their code and strings.
    ANT+, BLE pairing, the keyring and the file chooser in the running app.
 
 ### 0.27.0 – 0.32.0: trainer features
+
+Virtual shifting and the Di2 buttons moved to the front on 2026-12-16: the D500 has a single
+Zwift Cog, so a route can't be ridden properly without them. The FE-C pages 0x32 and 0x37
+that 0.27.0 used to hold are dropped with the Drivo, the only ANT+ trainer.
 
 Traps already found while reviewing the brief:
 
@@ -84,9 +89,8 @@ Traps already found while reviewing the brief:
 - `fitparser` panics on truncated FIT files. Guard FIT course import the way `fit.rs`
   already guards activity import (`validate_fit_header`).
 - Routes have no surface data, whatever the brief says.
-- Power match (1d) assumes the rider's power pedals talk Bluetooth. That hasn't been
-  confirmed. If they turn out to be ANT+ only, 1d needs an ANT+ power channel, which
-  `ant.rs` doesn't have, and that collides with the all-Bluetooth setup.
+- Power match (1d) can use Bluetooth: the rider's Assioma pedals speak it. Recording their
+  power is done in 0.26.0; steering the trainer by it is what is left.
 - Leave room in `sim_parameters()` for wind. It's wanted later as a game element, not as a
   realism setting.
 

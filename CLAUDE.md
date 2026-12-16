@@ -431,7 +431,7 @@ src/
 │   ├── keystore.rs  # API keys in the keyring (see §5.2)
 │   ├── palette.rs, biomes.json, course3d.rs, world.rs, …   # the 3D world
 │   └── db/          # SQLite: one file per area (sessions, calendar, wellness, …)
-├── devices/         # Hardware: ftms.rs (BLE FTMS), ant.rs (ANT+), manager.rs — no GTK
+├── devices/         # Hardware: ftms.rs + ftms_control.rs (BLE FTMS), ant.rs (ANT+), manager.rs — no GTK
 ├── training/        # Business logic: engine.rs, program.rs, load.rs, … — no GTK
 ├── ai/              # Network clients: coach.rs (Anthropic), garmin/, intervals.rs, brief/ — no GTK
 ├── audio/           # Ambient sound beds and their mixer — no GTK
