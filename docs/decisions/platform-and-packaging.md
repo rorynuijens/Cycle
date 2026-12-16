@@ -55,7 +55,7 @@ The app is published as a Flatpak from this repository's own remote (GitHub Page
 
 ## Runtime
 
-The GNOME 51 runtime is planned for 0.26.0 (see [../ROADMAP.md](../ROADMAP.md)).
+The app moves to the GNOME 51 runtime in 0.26.0 (see [../ROADMAP.md](../ROADMAP.md)).
 
 ## Data import
 

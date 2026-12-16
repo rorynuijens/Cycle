@@ -14,8 +14,8 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
 ## Status (2026-12-16)
 
 - **Shipped:** 0.25.0 "your own rider", on 2026-12-01 (tag `v0.25.0`).
-- **Next:** 0.26.0. It was due by 11 Dec and has not shipped yet. Its FTMS item is built and
-  ridden on the D500; the model move and the GNOME 51 runtime are left.
+- **Next:** 0.26.0. It was due by 11 Dec and has not shipped yet. All three items are
+  built; the release itself is left.
 - **Hardware:** the Van Rysel D500 arrived on 2026-12-16 and is the live trainer, over
   Bluetooth. See [decisions/hardware.md](decisions/hardware.md).
 
@@ -56,13 +56,11 @@ sweep cover their code and strings.
    trainer's own power and cadence, connecting no longer holds up the trainer, and the 3D
    world is silent while hidden.
    Still open: the pedals report 0 W for single seconds mid-effort. The raw packet is logged.
-2. **Claude model move.** Sonnet 5.5 (`claude-sonnet-5-5`) for the daily brief, the
-   retrospective and program rebuild. Opus 5.5 (`claude-opus-5-5`) for the program builder
-   only. See [decisions/ai-and-coaching.md](decisions/ai-and-coaching.md) for the request
-   changes this needs.
-3. **GNOME 51 runtime.** In `io.github.rorynuijens.Cycle.yml`, change `runtime-version`
-   from `'50'` to `'51'`. Before committing, the rider checks the look (libadwaita restyle),
-   ANT+, BLE pairing, the keyring and the file chooser in the running app.
+2. **Claude model move: built.** Sonnet 5.5 everywhere, Opus 5.5 for the program builder.
+   See [decisions/ai-and-coaching.md](decisions/ai-and-coaching.md).
+3. **GNOME 51 runtime: built.** The rider checked it in the running app. That turned up an
+   older fault: the workout page's numbers kept the window 1004 px wide, so at half a screen
+   the menu and close buttons were cut off. Fixed in the same change.
 
 ### 0.27.0 – 0.32.0: trainer features
 
