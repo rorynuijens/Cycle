@@ -992,6 +992,33 @@ struct Inner {
     riding: Cell<bool>,
 }
 
+/// Runs `tick` every frame while `widget` is on the screen, so a hidden view
+/// costs nothing and stays quiet.
+///
+/// A plain tick callback does not stop by itself: GTK runs it for as long as
+/// the widget is realized, which a hidden page of a `gtk::Stack` still is. The
+/// ride sound was silenced on hiding the 3D world, and started by the next frame.
+fn tick_while_shown<W: IsA<gtk::Widget>>(widget: &W, tick: impl Fn(&W) + 'static) {
+    let tick = Rc::new(tick);
+    let running: Rc<RefCell<Option<gtk::TickCallbackId>>> = Rc::default();
+    let started = Rc::clone(&running);
+    widget.connect_map(move |widget| {
+        let tick = Rc::clone(&tick);
+        let id = widget.add_tick_callback(move |widget, _clock| {
+            tick(widget);
+            glib::ControlFlow::Continue
+        });
+        if let Some(old) = started.replace(Some(id)) {
+            old.remove();
+        }
+    });
+    widget.connect_unmap(move |_| {
+        if let Some(id) = running.take() {
+            id.remove();
+        }
+    });
+}
+
 impl Drop for Inner {
     fn drop(&mut self) {
         if let Some(player) = audio::get() {
@@ -1163,7 +1190,7 @@ impl CourseView {
             }
         });
         // Off the screen — another page, the window hidden — the land
-        // falls quiet; the tick below brings it back.
+        // falls quiet; the tick below brings it back when it is shown.
         let weak = Rc::downgrade(&inner);
         area.connect_unmap(move |_| {
             if let Some(inner) = weak.upgrade() {
@@ -1183,13 +1210,12 @@ impl CourseView {
             }
             glib::Propagation::Stop
         });
-        // Runs only while the area is mapped, so a hidden view costs nothing.
         // Animals and clouds move, so a shown scene is drawn every frame; the
         // frame clock stops when the window is hidden or minimised.
         let weak = Rc::downgrade(&inner);
-        area.add_tick_callback(move |area, _clock| {
+        tick_while_shown(&area, move |area| {
             let Some(inner) = weak.upgrade() else {
-                return glib::ControlFlow::Break;
+                return;
             };
             let now = glib::monotonic_time();
             let d = inner.progress.get().distance_at(now);
@@ -1201,7 +1227,6 @@ impl CourseView {
             if moved || inner.needs_upload.get() || inner.scene.borrow().is_some() {
                 area.queue_render();
             }
-            glib::ControlFlow::Continue
         });
 
         Self { inner }
@@ -3552,5 +3577,44 @@ mod offscreen {
             texture.save_to_png(out).expect("saved");
             eprintln!("wrote {out}");
         }
+    }
+}
+
+#[cfg(test)]
+mod shown {
+    use super::*;
+
+    /// Runs the main loop for long enough to draw several frames.
+    fn draw_frames() {
+        let end = std::time::Instant::now() + std::time::Duration::from_millis(500);
+        while std::time::Instant::now() < end {
+            glib::MainContext::default().iteration(false);
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a display"]
+    fn should_tick_only_while_the_view_is_shown() {
+        adw::init().unwrap();
+        let stack = gtk::Stack::new();
+        let area = gtk::GLArea::new();
+        stack.add_named(&area, Some("3d"));
+        stack.add_named(&gtk::Label::new(None), Some("graph"));
+        let ticks = Rc::new(Cell::new(0u32));
+        let counted = Rc::clone(&ticks);
+        tick_while_shown(&area, move |_| counted.set(counted.get() + 1));
+        let window = adw::Window::builder().content(&stack).build();
+        window.present();
+        draw_frames();
+        assert!(ticks.get() > 0, "a shown view must tick");
+
+        stack.set_visible_child_name("graph");
+        let hidden_at = ticks.get();
+        draw_frames();
+        assert_eq!(ticks.get(), hidden_at, "a hidden view must not tick");
+
+        stack.set_visible_child_name("3d");
+        draw_frames();
+        assert!(ticks.get() > hidden_at, "a view shown again must tick");
     }
 }
