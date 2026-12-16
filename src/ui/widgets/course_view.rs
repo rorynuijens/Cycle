@@ -25,7 +25,7 @@ use std::sync::OnceLock;
 
 use crate::audio;
 use crate::data::ambience;
-use crate::data::atmosphere::Atmosphere;
+use crate::data::atmosphere::{Atmosphere, TimeOfDay};
 use crate::data::biome;
 use crate::data::course3d::{self, CameraPose, CourseScene, Mat4, Mesh, RiderPose, Sky};
 use crate::data::cue_signs;
@@ -1437,14 +1437,15 @@ impl Inner {
         if last == 0 {
             tracing::debug!("3D ride sound: heard from {distance_m:.0} m");
         }
-        player.play(self.sound, &ambience::gains(&land));
+        let night = self.look.get().conditions.time == TimeOfDay::Night;
+        player.play(self.sound, &ambience::gains(&land, night));
         // Calls wait out their gaps only while the ride is heard.
         let dt = if last == 0 {
             0.0
         } else {
             (now_us - last) as f32 / 1e6
         };
-        let cries = self.caller.borrow_mut().tick(dt, &land);
+        let cries = self.caller.borrow_mut().tick(dt, &land, night);
         for cry in &cries {
             player.cry(self.sound, cry);
         }

@@ -13,7 +13,7 @@ use pulseaudio::{protocol, AsPlaybackSource, Client};
 
 use super::beds;
 use super::mix::{Mixer, CHANNELS, RATE};
-use crate::data::ambience::{Cry, Gains, BED_COUNT, CALL_COUNT};
+use crate::data::ambience::{self, Cry, Gains, BED_COUNT, CALL_COUNT};
 
 /// How much sound the server keeps queued: short, so a fade asked for is
 /// heard at once, long enough that a busy moment does not break it up.
@@ -71,7 +71,6 @@ pub struct Ambience {
 /// A call's takes, decoded: mono frames each.
 type Takes = Arc<[Arc<[i16]>]>;
 
-#[derive(Default)]
 struct Control {
     owner: Option<Owner>,
     volume: f32,
@@ -86,6 +85,25 @@ struct Control {
     takes: [Option<Takes>; CALL_COUNT],
     /// The calls being decoded right now.
     takes_loading: [bool; CALL_COUNT],
+    /// Which beds the rider has a sound of their own for: read once, off
+    /// the main thread, at [`init`]. Until then, none.
+    local_beds: [bool; BED_COUNT],
+}
+
+// By hand: `Default` stops at arrays of 32, and there are more calls.
+impl Default for Control {
+    fn default() -> Self {
+        Self {
+            owner: None,
+            volume: 0.0,
+            running: false,
+            loading: [false; BED_COUNT],
+            broken: [false; BED_COUNT],
+            takes: std::array::from_fn(|_| None),
+            takes_loading: [false; CALL_COUNT],
+            local_beds: [false; BED_COUNT],
+        }
+    }
 }
 
 static AMBIENCE: OnceLock<Ambience> = OnceLock::new();
@@ -99,6 +117,11 @@ pub fn init(rt: tokio::runtime::Handle, volume: f32) {
         rt,
     });
     player.set_volume(volume);
+    player.rt.spawn(async move {
+        if let Ok(local) = tokio::task::spawn_blocking(beds::local_beds).await {
+            lock(&player.control).local_beds = local;
+        }
+    });
 }
 
 /// The player, once [`init`] has run.
@@ -134,14 +157,14 @@ impl Ambience {
     /// `owner` is showing a ride whose land sounds as `gains` says. Called
     /// a few times a second while it is on screen.
     pub fn play(&'static self, owner: Owner, gains: &Gains) {
-        let volume = {
+        let (volume, local) = {
             let mut c = lock(&self.control);
             c.owner = Some(owner);
-            c.volume
+            (c.volume, c.local_beds)
         };
         {
             let mut m = lock(&self.mixer);
-            m.set_targets(gains);
+            m.set_targets(&ambience::playable(gains, &local));
             m.set_master(volume);
         }
         if volume > 0.0 {
@@ -188,20 +211,9 @@ impl Ambience {
     fn load_takes(&'static self, owner: Owner, first: Cry) {
         let call = first.call;
         self.rt.spawn(async move {
-            let decoded = tokio::task::spawn_blocking(move || {
-                beds::takes(call)
-                    .iter()
-                    .filter_map(|bytes| match beds::decode_take(bytes) {
-                        Ok(pcm) => Some(pcm),
-                        Err(e) => {
-                            tracing::warn!("A {call:?} call would not decode: {e}");
-                            None
-                        }
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .await
-            .unwrap_or_default();
+            let decoded = tokio::task::spawn_blocking(move || beds::call_pcms(call))
+                .await
+                .unwrap_or_default();
             let takes: Takes = decoded.into();
             let still_heard = {
                 let mut c = lock(&self.control);
@@ -236,7 +248,7 @@ impl Ambience {
             }
             c.loading[i] = true;
             self.rt.spawn(async move {
-                let decoded = tokio::task::spawn_blocking(move || beds::decode(beds::ogg(bed)))
+                let decoded = tokio::task::spawn_blocking(move || beds::bed_pcm(bed))
                     .await
                     .map_err(|e| e.to_string())
                     .and_then(|r| r.map_err(|e| e.to_string()));

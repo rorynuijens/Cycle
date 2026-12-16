@@ -794,6 +794,9 @@ let query = format!("SELECT * FROM workouts WHERE name = '{}'", name); // never
   - debug build: `$XDG_DATA_HOME/cycle-dev/`, so testing never touches real data
   - `CYCLE_DATA_HOME=<dir>` overrides all of these; `<dir>` is the folder that holds
     `cycle.db`. Use it to test against a copy of the rider's database, never the live one.
+  - The rider's own sounds sit in `data::paths::sounds_dir()` (`<data dir>/sounds/`). They are
+    generated with ElevenLabs, whose terms forbid redistributing them: never commit them, never
+    copy them into `data/sounds/` (`docs/decisions/audio.md`).
 - Never store credentials, API tokens, or personal health data in plaintext in SQLite
   - API keys (Anthropic, Intervals.icu, Garmin Connect) live in the GNOME Keyring through
     `data::keystore` (the `keyring` crate), under service `io.github.rorynuijens.Cycle`

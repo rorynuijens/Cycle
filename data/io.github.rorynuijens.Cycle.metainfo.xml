@@ -90,6 +90,21 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.26.1" date="2026-12-16">
+      <description>
+        <p>Your own sounds in the 3D world:</p>
+        <ul>
+          <li>Put your own recordings in the app's sounds folder and they
+              play in place of the bundled ones. A file that is missing or
+              will not play falls back to the bundled sound.</li>
+          <li>Each kind of scenery can sound different at night, with its
+              own background and animals.</li>
+          <li>There is room for many more animals, from skylarks to owls.
+              Those without a bundled recording are heard only once you add
+              your own.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.26.0" date="2026-12-16">
       <description>
         <p>Better control of Bluetooth trainers, and newer AI models:</p>

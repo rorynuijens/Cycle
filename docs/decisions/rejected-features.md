@@ -45,10 +45,10 @@ different justification. Each entry gives the date and, where one was given, the
 
 ## Sound
 
-- **Bike sounds** (tyre hum, freewheel) and **the farmland cow moo** (2026-11-07,
-  "not needed").
+- **Bike sounds** (tyre hum, freewheel) (2026-11-07, "not needed"). The farmland cow moo
+  was rejected with them, then asked for again on 2026-12-13, now that ElevenLabs can make
+  one (`audio.md`).
 - **The brook / stream layer.**
-- **Doppler** on passing sounds.
 - **Event sounds** (finish, ghost) for the 3D run. Not picked.
 - **Synthesised ambience** in place of recordings (2026-11-30). "The synth wind does not
   sound better."
