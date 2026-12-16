@@ -13,9 +13,9 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
 
 ## Status (2026-12-16)
 
-- **Shipped:** 0.25.0 "your own rider", on 2026-12-01 (tag `v0.25.0`).
-- **Next:** 0.26.0. It was due by 11 Dec and has not shipped yet. All four items are
-  built; the release itself is left.
+- **Shipped:** 0.26.0 and 0.26.1, both on 2026-12-16. 0.26.1 holds the rider's own sounds,
+  which just missed 0.26.0.
+- **Next:** 0.27.0, virtual shifting, by 8 Jan.
 - **Hardware:** the Van Rysel D500 arrived on 2026-12-16 and is the live trainer, over
   Bluetooth. See [decisions/hardware.md](decisions/hardware.md).
 
@@ -26,7 +26,7 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
 | 0.23.0 | 13 Nov 2026 | Audio and ambient beds; README fixes 0a–0c (**shipped**, plus 0.23.1) |
 | 0.24.0 | 27 Nov 2026 | Weather and time of day (**shipped**) |
 | 0.25.0 | 4 Dec 2026 | Your own rider (**shipped** 1 Dec) |
-| 0.26.0 | 11 Dec 2026 | FTMS Control Point responses and status (1a, 1b); Claude model move; GNOME 51 runtime; the rider's own sounds and night sounds |
+| 0.26.0 | 11 Dec 2026 | FTMS Control Point responses and status (1a, 1b); Claude model move; GNOME 51 runtime (**shipped** 16 Dec, plus 0.26.1: the rider's own sounds and night sounds) |
 | 0.27.0 | 8 Jan 2027 | Virtual shifting with the Di2 hood buttons: `sim_parameters()`, gears, D-Fly, keyboard and clicker, HUD, presets |
 | 0.28.0 | 15 Jan 2027 | Sounds of passing animals, with distance, pan and Doppler; wind that follows riding speed |
 | 0.29.0 | — | Folded into 0.27.0 (rider, 2026-12-16); later versions keep their numbers and dates |
@@ -49,7 +49,7 @@ sweep cover their code and strings.
 
 ## Release by release
 
-### 0.26.0: FTMS control, model move, GNOME 51 (due 11 Dec 2026)
+### 0.26.0 and 0.26.1: FTMS control, model move, GNOME 51, sounds (shipped 16 Dec 2026)
 
 1. **FTMS Control Point responses and status (1a, 1b): built.** The app listens for the
    trainer's answers, takes control back when it is lost, and says so when it is refused
@@ -62,7 +62,7 @@ sweep cover their code and strings.
 3. **GNOME 51 runtime: built.** The rider checked it in the running app. That turned up an
    older fault: the workout page's numbers kept the window 1004 px wide, so at half a screen
    the menu and close buttons were cut off. Fixed in the same change.
-4. **The rider's own sounds: built.** Sounds in the app's data folder play in place of the
+4. **The rider's own sounds: shipped in 0.26.1.** Sounds in the app's data folder play in place of the
    bundled ones, and each biome has its own night sounds. The rider's set is made with
    ElevenLabs and never ships. See [decisions/audio.md](decisions/audio.md).
    Still open: hear it in the installed Flatpak, with the rider's sounds and without them.
