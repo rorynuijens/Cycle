@@ -14,9 +14,10 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
 ## Status (2026-12-17)
 
 - **Shipped:** 0.26.0 and 0.26.1, both on 2026-12-16. 0.26.1 holds the rider's own sounds,
-  which just missed 0.26.0.
-- **Next:** 0.27.0, virtual shifting with the Di2 hood buttons, prepared on 2026-12-17 and
-  ridden by the rider. Gear presets moved to 0.27.1, by 8 Jan (rider, 2026-12-17).
+  which just missed 0.26.0. 0.27.0, virtual shifting with the Di2 hood buttons, on
+  2026-12-17.
+- **Next:** 0.27.1, by 8 Jan: gear presets, and the trainer as the source of all data (PR
+  #14, awaiting the rider's ride on 2026-12-18).
 - **Hardware:** the Van Rysel D500 arrived on 2026-12-16 and is the live trainer, over
   Bluetooth. See [decisions/hardware.md](decisions/hardware.md).
 
@@ -125,10 +126,18 @@ Traps already found while reviewing the brief:
    and cassette presets in Preferences → Training, and the reference gear that matches the
    real Cog. With two hood buttons there is no front shift, so a two-ring preset needs a
    decision on how to reach the second ring.
-7. **The trainer is the source of all data** (rider, 2026-12-17): it outranks the pedals
+
+#### 0.27.1: build status
+
+1. **Gear presets: not started.** See item 6 above.
+2. **The trainer is the source of all data** (rider, 2026-12-17): it outranks the pedals
    and cadence sensors, reversing the 0.26.0 fix. The D500's cadence, which runs to double
    for seconds at a time, is worked out from its speed (`devices::ftms::TrainerCadence`).
-   Built, awaiting a ride on the D500, in ERG and on a route.
+   Built on `fix/trainer-source-of-data`, PR #14, with the review's fixes: the FTP
+   check-in ignores intervals whose power echoes the ERG target and holds rather than
+   raising FTP while any are in its window; a relayed 0 bpm is no heart rate; the cadence
+   steadier waits for 45 readings and follows a chainring change. Awaiting a ride on the
+   D500 (2026-12-18), in ERG and on a route, with its power smoothing now turned off.
 
 #### 0.28.0: passing animals and speed wind (15 Jan 2027)
 
