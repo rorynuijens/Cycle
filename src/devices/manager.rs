@@ -18,7 +18,7 @@ use crate::devices::dfly::{DflyButtons, Shift, DFLY_BUTTONS_UUID, SHIMANO_SERVIC
 use crate::devices::ftms::{
     parse_csc_measurement, parse_cycling_power_measurement, parse_hr_measurement,
     parse_indoor_bike_data, set_simulation_command, set_target_power_command, CrankCadence,
-    SimParameters, CONTROL_POINT_UUID, CSC_MEASUREMENT_UUID, CSC_SERVICE_UUID,
+    SimParameters, TrainerCadence, CONTROL_POINT_UUID, CSC_MEASUREMENT_UUID, CSC_SERVICE_UUID,
     CYCLING_POWER_MEASUREMENT_UUID, CYCLING_POWER_SERVICE_UUID, FTMS_SERVICE_UUID,
     HR_MEASUREMENT_UUID, HR_SERVICE_UUID, INDOOR_BIKE_DATA_UUID, MAX_ERG_TARGET_W,
     MAX_PLAUSIBLE_POWER_W,
@@ -241,6 +241,7 @@ async fn spawn_trainer_reader(
     let stream = p.notifications().await;
     tokio::spawn(async move {
         let mut crank = CrankCadence::default();
+        let mut cadence = TrainerCadence::default();
         match stream {
             Ok(mut stream) => {
                 while let Some(n) = stream.next().await {
@@ -263,7 +264,11 @@ async fn spawn_trainer_reader(
                             let readings = LiveReadings {
                                 power_watts: data.power_watts,
                                 heart_rate_bpm: data.heart_rate_bpm,
-                                cadence_rpm: data.cadence_rpm,
+                                cadence_rpm: cadence.update(
+                                    data.cadence_rpm,
+                                    data.speed_kmh,
+                                    std::time::Instant::now(),
+                                ),
                                 speed_kmh: data.speed_kmh,
                                 resistance_target_watts: None,
                                 source: ReadingSource::Ble,

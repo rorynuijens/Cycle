@@ -29,10 +29,10 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
 | 0.25.0 | 4 Dec 2026 | Your own rider (**shipped** 1 Dec) |
 | 0.26.0 | 11 Dec 2026 | FTMS Control Point responses and status (1a, 1b); Claude model move; GNOME 51 runtime (**shipped** 16 Dec, plus 0.26.1: the rider's own sounds and night sounds) |
 | 0.27.0 | 8 Jan 2027 | Virtual shifting with the Di2 hood buttons: `sim_parameters()`, gears, D-Fly, keyboard and clicker, HUD (prepared 17 Dec) |
-| 0.27.1 | 8 Jan 2027 | Gear presets: chainring, cassette and reference gear in Preferences → Training (moved from 0.27.0, rider 2026-12-17) |
+| 0.27.1 | 8 Jan 2027 | Gear presets: chainring, cassette and reference gear in Preferences → Training (moved from 0.27.0, rider 2026-12-17); the trainer as the source of all data, with a steadied D500 cadence |
 | 0.28.0 | 15 Jan 2027 | Sounds of passing animals, with distance, pan and Doppler; wind that follows riding speed |
 | 0.29.0 | — | Folded into 0.27.0 (rider, 2026-12-16); later versions keep their numbers and dates |
-| 0.30.0 | 22 Jan 2027 | Spin-down (1c), power match (1d), FIT/TCX course import (3d) |
+| 0.30.0 | 22 Jan 2027 | Spin-down (1c), FIT/TCX course import (3d); power match (1d) dropped (rider, 2026-12-17) |
 | 0.31.0 | 29 Jan 2027 | W′ balance |
 | 0.32.0 | 5 Feb 2027 | Route generator |
 | — | 8–12 Feb 2027 | Re-sweep week, no release |
@@ -94,8 +94,9 @@ Traps already found while reviewing the brief:
 - `fitparser` panics on truncated FIT files. Guard FIT course import the way `fit.rs`
   already guards activity import (`validate_fit_header`).
 - Routes have no surface data, whatever the brief says.
-- Power match (1d) can use Bluetooth: the rider's Assioma pedals speak it. Recording their
-  power is done in 0.26.0; steering the trainer by it is what is left.
+- Power match (1d) is dropped (rider, 2026-12-17): the trainer is the source of all data,
+  so there is no pedal power to steer it by. See
+  [decisions/rejected-features.md](decisions/rejected-features.md).
 - Leave room in `sim_parameters()` for wind. It's wanted later as a game element, not as a
   realism setting.
 
@@ -124,6 +125,10 @@ Traps already found while reviewing the brief:
    and cassette presets in Preferences → Training, and the reference gear that matches the
    real Cog. With two hood buttons there is no front shift, so a two-ring preset needs a
    decision on how to reach the second ring.
+7. **The trainer is the source of all data** (rider, 2026-12-17): it outranks the pedals
+   and cadence sensors, reversing the 0.26.0 fix. The D500's cadence, which runs to double
+   for seconds at a time, is worked out from its speed (`devices::ftms::TrainerCadence`).
+   Built, awaiting a ride on the D500, in ERG and on a route.
 
 #### 0.28.0: passing animals and speed wind (15 Jan 2027)
 

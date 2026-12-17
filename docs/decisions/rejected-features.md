@@ -17,6 +17,9 @@ different justification. Each entry gives the date and, where one was given, the
   and it would change the virtual speed.
 - **Changing CdA or Crr for virtual speed** (2026-08-09). The rider says the speed isn't
   optimistic. Leave CdA 0.32 and Crr 0.004 in `data/route.rs` alone.
+- **Power match (1d): steering ERG by the pedals' power** (2026-12-17). The trainer is the
+  source of all data (see [hardware.md](hardware.md)), so the pedals have no part in a ride
+  beside it.
 - **Ramp test changes:** rebuilding it to a 5 min / +6 %/min protocol, an absolute-watts
   protocol, auto-detecting the end, or a `WorkoutCategory::RampTest` variant. See
   [ride-data-integrity.md](ride-data-integrity.md).

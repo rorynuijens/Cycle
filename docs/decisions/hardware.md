@@ -3,11 +3,19 @@
 - **The Van Rysel D500 replaces the Elite Drivo.** It arrived on 2026-12-16. It reports an
   ERG range of 0–1500 W, gradients of 0–15 % and spin-down support. It has a single Zwift
   Cog, so routes need virtual shifting.
-- **The D500's own readings are not to be trusted in ERG.** It reports the target as the
-  rider's power (87 % of seconds to the watt), and its cadence reads double for seconds at a
-  time. So any separate sensor outranks the trainer, for power, cadence and heart rate.
-- **Power and cadence come from the Favero Assioma pedals,** over Bluetooth. Pair the left
-  one (`ASSIOMA…L`): the right one offers no power.
+- **The trainer is the source of all data** (rider, 2026-12-17). It outranks the pedals
+  and any cadence sensor; a sensor fills only what the trainer does not send (heart rate
+  from the strap, cadence beside the Drivo) or takes over when the trainer goes quiet.
+  This reverses the 16 Dec rule that a separate sensor outranks the trainer: with the
+  pedals connected the power readout jumped a lot, and the rider reads the D500's power,
+  which equals the ERG target most seconds, as the trainer's smoothing rather than a lie.
+- **The D500's cadence is steadied, not trusted raw.** Its own cadence runs to about
+  double for up to twenty seconds at a time (90 ridden, 186 reported). With a single cog
+  the flywheel turns at a fixed ratio to the cranks (3.2–3.3 rpm per km/h on sessions 27
+  and 28), so `devices::ftms::TrainerCadence` learns that ratio from the trainer's own
+  readings, as a two-minute median, and passes on ratio × speed.
+- **The Assioma pedals** connect over Bluetooth (pair the left one, `ASSIOMA…L`; the right
+  one offers no power), but beside the D500 they now only stand in if it goes quiet.
 - **The Drivo is ANT+ FE-C only.** It has no BLE FTMS and no cadence on any transport.
   Cadence comes from a separate Decathlon dual-band sensor (ANT+ type 122, or BLE CSC).
 - **All-Bluetooth setup on the D500.** The HR strap and the cadence sensor both work over
@@ -25,6 +33,7 @@
   shift too: Page Down, the clicker's "next", is harder.
 - **The derailleur must be paired** in GNOME Settings → Bluetooth. Unpaired, it drops the link
   a second after connecting. The app says so when that happens; it does not pair it itself.
-- **Power match (1d) stays in the plan,** over Bluetooth.
+- **Power match (1d) is dropped** (2026-12-17), since the trainer is the source of all
+  data. See [rejected-features.md](rejected-features.md).
 - **Never send a raw, unclamped ERG target** (CLAUDE.md §5.1). Clamping is already central
   in `manager.rs`, so new callers inherit it.

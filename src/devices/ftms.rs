@@ -354,6 +354,68 @@ impl CrankCadence {
     }
 }
 
+/// How far back [`TrainerCadence`] looks to learn the trainer's drivetrain ratio.
+pub const RATIO_WINDOW: Duration = Duration::from_secs(120);
+/// How much of that window must be filled before the learnt ratio is trusted.
+pub const RATIO_WARMUP: Duration = Duration::from_secs(15);
+/// Below this speed the ratio is too coarse to learn from or to apply.
+const RATIO_MIN_SPEED_KMH: f32 = 5.0;
+
+/// A steady cadence for a trainer that has no crank sensor, worked out from its speed.
+///
+/// The Van Rysel D500 guesses cadence from the pedal strokes it feels through the flywheel,
+/// and for stretches of up to twenty seconds the guess runs to about double: 90 rpm ridden,
+/// 186 reported (sessions 27 and 28, December 2026). Its speed is smooth, though, and with a
+/// single cog the flywheel turns at a fixed ratio to the cranks: on those rides, cadence ÷
+/// speed sat at 3.2–3.3 rpm per km/h three quarters of the time. So the trainer's own
+/// readings teach the ratio, as a median over [`RATIO_WINDOW`] that a run of doubled guesses
+/// cannot drag along, and the cadence passed on is that ratio times the speed.
+///
+/// The ratio is learnt, not configured, so a change of chainring is followed within a minute.
+/// A reported 0 passes straight through: the cranks have stopped while the flywheel coasts.
+#[derive(Debug, Default)]
+pub struct TrainerCadence {
+    ratios: std::collections::VecDeque<(Instant, f32)>,
+}
+
+impl TrainerCadence {
+    /// The cadence to pass on for one Indoor Bike Data packet, given what the trainer
+    /// `reported` and the `speed_kmh` it gave alongside, arriving at `now`. `None` when the
+    /// trainer said nothing about cadence: a reading is never invented.
+    pub fn update(
+        &mut self,
+        reported: Option<u32>,
+        speed_kmh: Option<f32>,
+        now: Instant,
+    ) -> Option<u32> {
+        let reported = reported?;
+        while self
+            .ratios
+            .front()
+            .is_some_and(|(at, _)| now.saturating_duration_since(*at) > RATIO_WINDOW)
+        {
+            self.ratios.pop_front();
+        }
+        let speed = match speed_kmh {
+            Some(s) if reported > 0 && s >= RATIO_MIN_SPEED_KMH => s,
+            _ => return Some(reported),
+        };
+        self.ratios.push_back((now, reported as f32 / speed));
+        let learnt_for = self
+            .ratios
+            .front()
+            .map(|(at, _)| now.saturating_duration_since(*at))
+            .unwrap_or_default();
+        if learnt_for < RATIO_WARMUP {
+            return Some(reported);
+        }
+        let mut sorted: Vec<f32> = self.ratios.iter().map(|(_, r)| *r).collect();
+        sorted.sort_by(f32::total_cmp);
+        let median = sorted[sorted.len() / 2];
+        Some(((median * speed).round() as u32).min(MAX_PLAUSIBLE_CADENCE_RPM))
+    }
+}
+
 /// OpCode 0x05 — Set Target Power (ERG mode), little-endian i16.
 pub fn set_target_power_command(watts: u16) -> Vec<u8> {
     let bytes = watts.to_le_bytes();
@@ -435,6 +497,114 @@ pub fn start_resume_command() -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Feed `TrainerCadence` one packet a second, as the D500 sends them, from `start`.
+    fn feed(tc: &mut TrainerCadence, start: Instant, from_s: u64, rows: &[(u32, f32)]) -> Vec<u32> {
+        rows.iter()
+            .enumerate()
+            .map(|(i, &(cad, speed))| {
+                let at = start + Duration::from_secs(from_s + i as u64);
+                tc.update(Some(cad), Some(speed), at).unwrap()
+            })
+            .collect()
+    }
+
+    /// Thirty seconds of steady riding at 90 rpm and 27.5 km/h: 3.27 rpm per km/h.
+    fn warm(tc: &mut TrainerCadence, start: Instant) {
+        feed(tc, start, 0, &[(90, 27.5); 30]);
+    }
+
+    #[test]
+    fn should_follow_the_speed_through_the_d500s_doubled_cadence() {
+        // Session 27, seconds 313–331: ridden at about 92 rpm, the trainer said this.
+        let start = Instant::now();
+        let mut tc = TrainerCadence::default();
+        warm(&mut tc, start);
+        let doubled = [
+            (125, 28.9),
+            (145, 28.96),
+            (145, 28.73),
+            (113, 28.45),
+            (136, 28.63),
+            (165, 29.1),
+            (168, 28.96),
+            (189, 28.79),
+            (139, 28.77),
+            (184, 28.37),
+            (160, 28.67),
+        ];
+        let out = feed(&mut tc, start, 30, &doubled);
+        for (rpm, &(_, speed)) in out.iter().zip(&doubled) {
+            let expected = (90.0 / 27.5 * speed).round() as u32;
+            assert_eq!(*rpm, expected, "at {speed} km/h");
+        }
+        assert!(out.iter().all(|&rpm| (92..=96).contains(&rpm)), "{out:?}");
+    }
+
+    #[test]
+    fn should_pass_the_reported_cadence_until_the_ratio_is_learnt() {
+        let start = Instant::now();
+        let mut tc = TrainerCadence::default();
+        // The first 15 s are the trainer's own word, spikes included.
+        let out = feed(&mut tc, start, 0, &[(90, 27.5), (186, 27.5), (90, 27.5)]);
+        assert_eq!(out, vec![90, 186, 90]);
+        feed(&mut tc, start, 3, &[(90, 27.5); 11]);
+        // Second 14 is still inside the warm-up, second 15 is not.
+        assert_eq!(feed(&mut tc, start, 14, &[(186, 27.5)]), vec![186]);
+        assert_eq!(feed(&mut tc, start, 15, &[(186, 27.5)]), vec![90]);
+    }
+
+    #[test]
+    fn should_pass_zero_through_while_the_flywheel_coasts() {
+        let start = Instant::now();
+        let mut tc = TrainerCadence::default();
+        warm(&mut tc, start);
+        assert_eq!(feed(&mut tc, start, 30, &[(0, 23.0)]), vec![0]);
+        // And the coasting second teaches the ratio nothing.
+        assert_eq!(feed(&mut tc, start, 31, &[(90, 27.5)]), vec![90]);
+    }
+
+    #[test]
+    fn should_report_nothing_when_the_trainer_reports_no_cadence() {
+        let start = Instant::now();
+        let mut tc = TrainerCadence::default();
+        warm(&mut tc, start);
+        assert_eq!(
+            tc.update(None, Some(27.5), start + Duration::from_secs(30)),
+            None
+        );
+    }
+
+    #[test]
+    fn should_pass_the_reported_cadence_without_a_usable_speed() {
+        let start = Instant::now();
+        let mut tc = TrainerCadence::default();
+        warm(&mut tc, start);
+        let at = start + Duration::from_secs(30);
+        assert_eq!(tc.update(Some(40), None, at), Some(40));
+        assert_eq!(tc.update(Some(40), Some(4.9), at), Some(40));
+    }
+
+    #[test]
+    fn should_learn_a_new_chainring_within_the_window() {
+        // On the small ring the same 90 rpm turns the flywheel slower.
+        let start = Instant::now();
+        let mut tc = TrainerCadence::default();
+        warm(&mut tc, start);
+        feed(&mut tc, start, 30, &[(90, 18.7); 90]);
+        // Thirty seconds of the old ratio have aged out by second 150.
+        assert_eq!(feed(&mut tc, start, 150, &[(90, 18.7)]), vec![90]);
+    }
+
+    #[test]
+    fn should_forget_ratios_older_than_the_window() {
+        let start = Instant::now();
+        let mut tc = TrainerCadence::default();
+        warm(&mut tc, start);
+        // A long stop: the old ratio is gone, so the warm-up starts again.
+        let back = 30 + RATIO_WINDOW.as_secs() + 1;
+        assert_eq!(feed(&mut tc, start, back, &[(186, 27.5)]), vec![186]);
+    }
 
     #[test]
     fn should_parse_uint8_hr_measurement() {
