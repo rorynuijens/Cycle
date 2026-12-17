@@ -66,6 +66,14 @@ const SHORTFALL_POWER_PCT: u32 = 90;
 /// Seconds of sustained shortfall that fail a segment with no cadence data.
 const SHORTFALL_SECONDS: usize = 30;
 
+/// A hard segment whose power equals its target, to the watt, in at least this
+/// percentage of its seconds was not measured: the trainer was echoing the target.
+/// The Van Rysel D500 did this in ERG, in 87 % of seconds, with its power smoothing
+/// on (turned off 2026-12-17, which may end it); a trainer or meter
+/// that measures lands on the exact watt far less often, since power wobbles by a few
+/// watts every second even when the rider holds the target.
+const ECHO_PCT: usize = 50;
+
 /// A ride that stopped short of this fraction of its plan was abandoned.
 const ABANDONED_FRACTION: f32 = 0.9;
 
@@ -134,6 +142,10 @@ pub struct HardSegment {
     /// Heart-rate drift (second half / first half), for long steady segments.
     pub drift: Option<f32>,
     pub failure: Option<Failure>,
+    /// The recorded power is the trainer echoing the target ([`ECHO_PCT`]), so it can
+    /// say neither that the segment was held nor that it came apart. Only a ride
+    /// stopped inside it can still fail it.
+    pub echoed: bool,
 }
 
 impl HardSegment {
@@ -181,6 +193,8 @@ impl SessionEvidence {
 pub struct WindowSummary {
     /// Hard-evidence sessions in the most recent window.
     pub n_hard: usize,
+    /// Hard segments that can say whether they were held: every one but those
+    /// whose power the trainer echoed, unless the ride was stopped inside it.
     pub total_segments: usize,
     pub failed_segments: usize,
     /// Failed share of hard segments, 0.0 when there are none.
@@ -194,6 +208,10 @@ pub struct WindowSummary {
     pub drift_trend: Option<f32>,
     /// Whether any hard-evidence session in the window recorded cadence.
     pub cadence_present: bool,
+    /// Hard segments whose power was the trainer echoing the target. Left out of
+    /// the failure share and of compliance; while any is in the window, no rise is
+    /// suggested, since a rider fading inside one would go unseen.
+    pub echoed_segments: usize,
 }
 
 /// Which way a suggestion moves the number.
@@ -262,8 +280,11 @@ pub fn session_evidence(
         // A ride cut short during a hard effort is a failure of that effort,
         // whatever the numbers up to the moment it stopped were saying.
         let stopped_here = abandoned && end == points.len();
+        let echoed = echoes_target(run);
         let failure = if stopped_here {
             Some(Failure::StoppedEarly)
+        } else if echoed {
+            None
         } else {
             segment_failure(run, median_cadence)
         };
@@ -281,6 +302,7 @@ pub fn session_evidence(
             },
             drift: segment_drift(run),
             failure,
+            echoed,
         });
     }
 
@@ -389,6 +411,25 @@ pub(crate) fn hard_evidence_seconds(workout: &crate::data::workout::Workout, ftp
         .sum()
 }
 
+/// Whether a hard segment's power is the trainer repeating its target rather than
+/// a measurement of the rider. See [`ECHO_PCT`].
+///
+/// Seconds without a power reading are left out of both counts, as a dropout is
+/// in [`segment_failure`].
+fn echoes_target(run: &[DataPoint]) -> bool {
+    let mut measured = 0usize;
+    let mut on_the_watt = 0usize;
+    for p in run {
+        if let (Some(power), Some(target)) = (p.power_watts, p.target_watts) {
+            measured += 1;
+            if power == target {
+                on_the_watt += 1;
+            }
+        }
+    }
+    measured > 0 && on_the_watt * 100 >= measured * ECHO_PCT
+}
+
 /// Judge one hard segment, preferring the cadence signal where there is one.
 ///
 /// A second with no power reading breaks both runs rather than extending them:
@@ -475,13 +516,21 @@ pub fn summarise(evidence: &[SessionEvidence], today: NaiveDate) -> WindowSummar
         .filter(|e| (WINDOW_DAYS..2 * WINDOW_DAYS).contains(&age(e)) && e.is_hard_evidence())
         .collect();
 
-    let segments: Vec<&HardSegment> = current.iter().flat_map(|e| e.segments.iter()).collect();
+    let all: Vec<&HardSegment> = current.iter().flat_map(|e| e.segments.iter()).collect();
+    let echoed_segments = all.iter().filter(|s| s.echoed).count();
+    // An echoed segment only says something when the ride stopped inside it.
+    let segments: Vec<&HardSegment> = all
+        .iter()
+        .copied()
+        .filter(|s| !s.echoed || s.failed())
+        .collect();
     let failed = segments.iter().filter(|s| s.failed()).count();
-    let total_secs: u32 = segments.iter().map(|s| s.duration_secs).sum();
+    let measured: Vec<&HardSegment> = segments.iter().copied().filter(|s| !s.echoed).collect();
+    let total_secs: u32 = measured.iter().map(|s| s.duration_secs).sum();
     let avg_compliance = if total_secs == 0 {
         0.0
     } else {
-        segments
+        measured
             .iter()
             .map(|s| s.compliance * s.duration_secs as f32)
             .sum::<f32>()
@@ -518,6 +567,7 @@ pub fn summarise(evidence: &[SessionEvidence], today: NaiveDate) -> WindowSummar
         avg_rpe_hard,
         drift_trend,
         cadence_present: current.iter().any(|e| e.cadence_present),
+        echoed_segments,
     }
 }
 
@@ -568,6 +618,13 @@ pub fn suggest(
         && rpe.is_some_and(|r| r <= UP_RPE);
     let cross_check = rpe.is_some_and(|r| r <= CROSS_CHECK_RPE)
         && icu_eftp.is_some_and(|e| e as f32 >= CROSS_CHECK_MARGIN * current_ftp as f32);
+
+    // Past this point the rules can only hold or raise, and a raise must not rest on
+    // power the trainer echoed: a rider fading inside one of those intervals would go
+    // unseen. Even a plain hold says so, rather than that the evidence agrees.
+    if summary.echoed_segments > 0 {
+        return Some(hold(current_ftp, echo_evidence(summary)));
+    }
 
     if clean || cross_check {
         // Half the failure evidence is missing without cadence, and it is the
@@ -813,7 +870,10 @@ fn drift_line(summary: &WindowSummary) -> Option<String> {
 }
 
 fn base_evidence(summary: &WindowSummary) -> Vec<String> {
-    let mut lines = vec![completion_line(summary)];
+    let mut lines = Vec::new();
+    if summary.total_segments > 0 {
+        lines.push(completion_line(summary));
+    }
     lines.extend(rpe_line(summary));
     lines.extend(drift_line(summary));
     lines
@@ -846,6 +906,21 @@ fn no_cadence_evidence(summary: &WindowSummary) -> Vec<String> {
          holding until a cadence sensor is reporting"
             .into(),
     );
+    lines
+}
+
+fn echo_evidence(summary: &WindowSummary) -> Vec<String> {
+    let mut lines = base_evidence(summary);
+    let plural = if summary.echoed_segments == 1 {
+        ""
+    } else {
+        "s"
+    };
+    lines.push(format!(
+        "In {} threshold interval{plural} the trainer reported the target as your power, \
+         so whether you held it went unseen — holding rather than raising FTP",
+        summary.echoed_segments
+    ));
     lines
 }
 
@@ -1341,7 +1416,9 @@ mod tests {
             today(),
             Some(5),
             &[
-                block(900, HARD_TARGET, 230), // 15 min exactly on target
+                // 15 min a watt over target. Exactly on it, every second, would be the
+                // trainer echoing its target, which is no measurement at all.
+                block(900, HARD_TARGET, 231),
                 easy(60),
                 block(300, HARD_TARGET, 184), // 5 min at 80 %
             ],
@@ -1444,6 +1521,125 @@ mod tests {
             blind(days_ago(9), 8, (228, 228)),
         ];
         let s = suggest(&summary_of(&evidence), FTP, None, today(), None).expect("a suggestion");
+        assert_eq!(s.direction, Direction::Down);
+    }
+
+    // ── A trainer that echoes its target ─────────────────────────────────────
+
+    /// One interval as the D500 records it in ERG: the target, to the watt.
+    fn echoed(secs: u32) -> Block {
+        block(secs, HARD_TARGET, HARD_TARGET)
+    }
+
+    /// A 4×4 whose power the trainer echoed, at a low RPE, cadence reporting.
+    fn echoed_session(date: NaiveDate, rpe: u8) -> SessionEvidence {
+        let s = ride(
+            date,
+            Some(rpe),
+            &[
+                easy(600),
+                echoed(240),
+                easy(240),
+                echoed(240),
+                easy(240),
+                echoed(240),
+                easy(240),
+                echoed(240),
+            ],
+        );
+        session_evidence(&s, None).expect("targets and a stamped FTP are present")
+    }
+
+    #[test]
+    fn should_read_power_on_the_target_half_the_time_as_an_echo() {
+        // The boundary: half the seconds on the exact watt is an echo, one fewer is not.
+        let half = ride(today(), Some(5), &[easy(600), echoed(300), hard(300)]);
+        let e = session_evidence(&half, None).expect("evidence");
+        assert!(e.segments[0].echoed);
+
+        let under = ride(today(), Some(5), &[easy(600), echoed(299), hard(301)]);
+        let e = session_evidence(&under, None).expect("evidence");
+        assert!(!e.segments[0].echoed);
+    }
+
+    #[test]
+    fn should_not_fail_an_echoed_segment_on_power() {
+        // Echoed, then 83 % of target: the shortfall rule would fire on real power,
+        // but echoed power cannot say whether the rider held on.
+        let s = ride(
+            today(),
+            Some(5),
+            &[easy(600), echoed(400), block(200, HARD_TARGET, 190)],
+        );
+        let e = session_evidence(&s, None).expect("evidence");
+        assert!(e.segments[0].echoed);
+        assert_eq!(e.segments[0].failure, None);
+    }
+
+    #[test]
+    fn should_still_fail_an_echoed_segment_the_ride_stopped_in() {
+        let s = ride(today(), Some(9), &[easy(600), echoed(600)]);
+        let e = session_evidence(&s, Some(3600)).expect("evidence");
+        assert_eq!(e.segments[0].failure, Some(Failure::StoppedEarly));
+        let summary = summary_of(&[e.clone(), e.clone(), e]);
+        assert_eq!(
+            summary.total_segments, 3,
+            "a stop is evidence, echoed or not"
+        );
+        assert_eq!(summary.failed_segments, 3);
+    }
+
+    #[test]
+    fn should_withhold_a_rise_when_the_trainer_echoed_the_target() {
+        // On the D500 every interval reads as held at 100 %, at RPE 5, with cadence:
+        // everything a rise asks for, and none of it measured.
+        let evidence = vec![
+            echoed_session(days_ago(2), 5),
+            echoed_session(days_ago(5), 5),
+            echoed_session(days_ago(9), 5),
+        ];
+        let summary = summary_of(&evidence);
+        assert_eq!(summary.echoed_segments, 12);
+        assert_eq!(summary.total_segments, 0);
+        assert!(summary.cadence_present);
+
+        let s = suggest(&summary, FTP, None, today(), None).expect("a suggestion");
+        assert_eq!(s.direction, Direction::Hold);
+        assert_eq!(s.new_ftp, FTP);
+        assert!(
+            s.evidence.iter().any(|l| l.contains("reported the target")),
+            "{:?}",
+            s.evidence
+        );
+        assert!(!s.evidence.iter().any(|l| l.contains("agrees")));
+    }
+
+    #[test]
+    fn should_withhold_a_rise_while_any_interval_in_the_window_was_echoed() {
+        let evidence = vec![
+            clean_session(days_ago(2), 5),
+            clean_session(days_ago(5), 5),
+            clean_session(days_ago(9), 5),
+            echoed_session(days_ago(12), 5),
+        ];
+        let s = suggest(&summary_of(&evidence), FTP, None, today(), None).expect("a suggestion");
+        assert_eq!(s.direction, Direction::Hold);
+    }
+
+    #[test]
+    fn should_judge_a_drop_on_the_measured_intervals_alone() {
+        // One measured interval came apart; twelve echoed ones beside it say nothing.
+        // Counted in, they would dilute the failure share to 1 in 13.
+        let evidence = vec![
+            failed_session(days_ago(2), 7),
+            echoed_session(days_ago(5), 7),
+            echoed_session(days_ago(9), 7),
+            echoed_session(days_ago(12), 7),
+        ];
+        let summary = summary_of(&evidence);
+        assert_eq!(summary.total_segments, 1);
+        assert_eq!(summary.failed_segments, 1);
+        let s = suggest(&summary, FTP, None, today(), None).expect("a suggestion");
         assert_eq!(s.direction, Direction::Down);
     }
 

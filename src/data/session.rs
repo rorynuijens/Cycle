@@ -520,6 +520,11 @@ impl<T: Copy> Sample<T> {
 /// A sensor fills only what the trainer does not send, such as heart rate on the D500
 /// or cadence on the Drivo, and takes over if the trainer goes quiet.
 ///
+/// One exception sits upstream of this: on ANT+, the FE-C reader (`devices/ant.rs`) drops
+/// the trainer's cadence once a crank sensor reports, so there the sensor's cadence wins.
+/// That rule was written for the Drivo, which sends a cadence of 0; the D500 is ridden
+/// over Bluetooth.
+///
 /// Between two alike, ANT+ always wins. A BLE reading is only taken when no ANT+ reading for that
 /// field is still live, so a dual-band sensor is read over ANT+ while BLE quietly
 /// takes over if ANT+ stops — and a sensor that only speaks BLE, such as the

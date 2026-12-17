@@ -8,12 +8,23 @@
   from the strap, cadence beside the Drivo) or takes over when the trainer goes quiet.
   This reverses the 16 Dec rule that a separate sensor outranks the trainer: with the
   pedals connected the power readout jumped a lot, and the rider reads the D500's power,
-  which equals the ERG target most seconds, as the trainer's smoothing rather than a lie.
+  which equalled the ERG target most seconds, as the trainer's smoothing rather than a lie.
+  That smoothing is now turned off on the trainer (2026-12-17).
 - **The D500's cadence is steadied, not trusted raw.** Its own cadence runs to about
   double for up to twenty seconds at a time (90 ridden, 186 reported). With a single cog
   the flywheel turns at a fixed ratio to the cranks (3.2–3.3 rpm per km/h on sessions 27
   and 28), so `devices::ftms::TrainerCadence` learns that ratio from the trainer's own
-  readings, as a two-minute median, and passes on ratio × speed.
+  readings, as a two-minute median, and passes on ratio × speed. It trusts the ratio after
+  45 pedalling readings (twice the longest doubled stretch), or sooner once 20 in a row
+  agree. Twenty that agree on a new ratio are a change of chainring, followed at once; a
+  doubled stretch is too ragged to pass for one.
+- **A trainer's echoed power is no evidence of FTP.** In ERG the D500 reported the target as
+  the power, probably from its power-smoothing feature: the rider turned that off and
+  updated the firmware on 2026-12-17 (not yet ridden). Whatever the cause, the FTP check-in
+  leaves such intervals out and holds rather than raising FTP while any are in its window
+  (`docs/ftp-detection.md`, 2026-12-17).
+- **A heart rate of 0 relayed by the trainer is no heart rate**, so it cannot outrank the
+  strap.
 - **The Assioma pedals** connect over Bluetooth (pair the left one, `ASSIOMA…L`; the right
   one offers no power), but beside the D500 they now only stand in if it goes quiet.
 - **The Drivo is ANT+ FE-C only.** It has no BLE FTMS and no cadence on any transport.

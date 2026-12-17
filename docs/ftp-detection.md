@@ -96,6 +96,17 @@ it. The check-in says so in as many words, rather than going quiet.
 Every session recorded up to 2026-09-06 is in exactly this state: no
 cadence sensor is feeding the app yet.
 
+**No rise on echoed power** (amended 2026-12-17): the trainer is now the
+source of power, and in ERG the Van Rysel D500 reports the target as the
+rider's power, to the watt, in 87 % of seconds. That was with its power
+smoothing on; the rider turned it off (and updated the firmware) on
+2026-12-17, which may end the echo. The rule stays either way. A hard segment whose power
+equals its target in at least half its seconds is *echoed*: it cannot fail
+on power (a ride stopped inside it still fails it), and it is left out of
+the failure share and of compliance. While any echoed segment is in the
+window, rules 2 and 3 are skipped and the check-in holds, saying why. Easing
+on measured segments still works beside echoed ones.
+
 Output: `FtpSuggestion { new_ftp, delta_pct, direction, evidence: Vec<String> }`
 where each evidence string is a human sentence
 ("4 of 4 threshold sessions completed at average RPE 5").
