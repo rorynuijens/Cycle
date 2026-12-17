@@ -65,6 +65,12 @@ On the rider's machine, wrap the last two in `toolbox run -c Cycle sh -c '…'` 
 `cargo test` needs no display and no hardware (CI runs it headless). GTK tests that need a display
 are `#[ignore]`d, such as the screenshot harness
 (`cargo test -- --ignored --test-threads=1 screenshots`, writes `/tmp/cycle-shots/*.png`).
+The README's screenshots come from `readme_screenshots` (`src/ui/window/screenshots.rs`): the
+whole window on a *copy* of a database, set with `CYCLE_DATA_HOME`. It writes
+`/tmp/cycle-shots/readme/`. Under `cfg(test)`, `data::keystore` returns no keys, so the harness
+never bills a brief or syncs anything. The 3D view can't go through GSK, so render it with
+`render_course_offscreen` (`CYCLE_3D_W`/`CYCLE_3D_H` set the size) and paste it over the bounds
+the harness prints.
 
 ### Launch the app
 

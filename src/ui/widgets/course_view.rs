@@ -3158,8 +3158,19 @@ mod offscreen {
     const EGL_CONTEXT_OPENGL_PROFILE_MASK: i32 = 0x30FD;
     const EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT: i32 = 1;
 
-    const W: i32 = 960;
-    const H: i32 = 540;
+    /// The render's size: 960×540 unless CYCLE_3D_W / CYCLE_3D_H say otherwise.
+    fn size(var: &str, default: i32) -> i32 {
+        std::env::var(var)
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(default)
+    }
+    fn width() -> i32 {
+        size("CYCLE_3D_W", 960)
+    }
+    fn height() -> i32 {
+        size("CYCLE_3D_H", 540)
+    }
 
     #[test]
     #[ignore]
@@ -3359,7 +3370,7 @@ mod offscreen {
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
             let colour = gl.create_renderbuffer().expect("rb");
             gl.bind_renderbuffer(glow::RENDERBUFFER, Some(colour));
-            gl.renderbuffer_storage(glow::RENDERBUFFER, glow::RGBA8, W, H);
+            gl.renderbuffer_storage(glow::RENDERBUFFER, glow::RGBA8, width(), height());
             gl.framebuffer_renderbuffer(
                 glow::FRAMEBUFFER,
                 glow::COLOR_ATTACHMENT0,
@@ -3368,7 +3379,12 @@ mod offscreen {
             );
             let depth = gl.create_renderbuffer().expect("rb");
             gl.bind_renderbuffer(glow::RENDERBUFFER, Some(depth));
-            gl.renderbuffer_storage(glow::RENDERBUFFER, glow::DEPTH_COMPONENT24, W, H);
+            gl.renderbuffer_storage(
+                glow::RENDERBUFFER,
+                glow::DEPTH_COMPONENT24,
+                width(),
+                height(),
+            );
             gl.framebuffer_renderbuffer(
                 glow::FRAMEBUFFER,
                 glow::DEPTH_ATTACHMENT,
@@ -3459,8 +3475,8 @@ mod offscreen {
                 let pose = course3d::chase_camera(&scene.road, &rider);
                 let t = time_s + f as f32 / 30.0;
                 state.draw(
-                    W,
-                    H,
+                    width(),
+                    height(),
                     Some((pose, rider)),
                     ghost_at(m),
                     scene.sky_at(m),
@@ -3475,14 +3491,18 @@ mod offscreen {
             }
             if bench {
                 let ms = clock.elapsed().as_secs_f64() * 1000.0 / frames.max(1) as f64;
-                eprintln!("{frames} frames at {W}x{H}: {ms:.2} ms a frame");
+                eprintln!(
+                    "{frames} frames at {}x{}: {ms:.2} ms a frame",
+                    width(),
+                    height()
+                );
             }
             if frames > 0 {
                 return;
             }
             state.draw(
-                W,
-                H,
+                width(),
+                height(),
                 Some((pose, rider)),
                 ghost_at(at),
                 scene.sky_at(at),
@@ -3520,10 +3540,10 @@ mod offscreen {
                     progress: t as f32 / w.duration_secs.max(1) as f32,
                 };
                 let mut image = RideHud::new()
-                    .render_workout(W, H, &readings, &ride_hud::workout_profile(w))
+                    .render_workout(width(), height(), &readings, &ride_hud::workout_profile(w))
                     .expect("a HUD");
                 state.upload_hud(&mut image);
-                state.draw_hud(W, H);
+                state.draw_hud(width(), height());
             } else if std::env::var("CYCLE_3D_HUD").is_ok_and(|v| v == "1") {
                 let readings = HudReadings {
                     route_name: route.name.clone(),
@@ -3532,7 +3552,10 @@ mod offscreen {
                     speed_kmh: 27.4,
                     to_go_m: (route.total_distance_m - at).max(0.0),
                     heart_rate_bpm: Some(142),
-                    cadence_rpm: None,
+                    // CYCLE_3D_CADENCE=<rpm>: a cadence sensor reading.
+                    cadence_rpm: std::env::var("CYCLE_3D_CADENCE")
+                        .ok()
+                        .and_then(|v| v.parse().ok()),
                     gear: Some((7, 12)),
                     gradient_pct: route.gradient_at(at) * 100.0,
                     elapsed_secs: 872,
@@ -3542,10 +3565,10 @@ mod offscreen {
                     ghost_progress: None,
                 };
                 let mut image = RideHud::new()
-                    .render(W, H, &readings, &ride_hud::profile(&route))
+                    .render(width(), height(), &readings, &ride_hud::profile(&route))
                     .expect("a HUD");
                 state.upload_hud(&mut image);
-                state.draw_hud(W, H);
+                state.draw_hud(width(), height());
             }
             let err = state.gl.get_error();
             eprintln!("glGetError after draw: 0x{err:X}");
@@ -3556,22 +3579,22 @@ mod offscreen {
     /// What is in the framebuffer, to a PNG at `out`.
     unsafe fn save(gl: &glow::Context, out: &str) {
         {
-            let mut pixels = vec![0u8; (W * H * 4) as usize];
+            let mut pixels = vec![0u8; (width() * height() * 4) as usize];
             gl.read_pixels(
                 0,
                 0,
-                W,
-                H,
+                width(),
+                height(),
                 glow::RGBA,
                 glow::UNSIGNED_BYTE,
                 glow::PixelPackData::Slice(Some(&mut pixels)),
             );
             // GL's rows run bottom-up; images run top-down.
-            let row = (W * 4) as usize;
+            let row = (width() * 4) as usize;
             let flipped: Vec<u8> = pixels.chunks(row).rev().flatten().copied().collect();
             let texture = gtk::gdk::MemoryTexture::new(
-                W,
-                H,
+                width(),
+                height(),
                 gtk::gdk::MemoryFormat::R8g8b8a8,
                 &glib::Bytes::from_owned(flipped),
                 row,

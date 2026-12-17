@@ -14,6 +14,11 @@ pub const KEY_GARMIN_API: &str = "garmin.api_key";
 
 /// Retrieve a secret. Returns `Ok(None)` when the key does not exist in the keyring.
 pub fn get_secret(key: &str) -> Result<Option<String>> {
+    // A test never reads the rider's keyring: with a key in hand, the offscreen
+    // screenshot harness would bill a daily brief and sync Intervals.icu.
+    if cfg!(test) {
+        return Ok(None);
+    }
     let entry = keyring::Entry::new(SERVICE, key)?;
     match entry.get_password() {
         Ok(val) => Ok(Some(val)),
@@ -28,6 +33,9 @@ pub fn set_secret(key: &str, value: &str) -> Result<()> {
         delete_secret(key)?;
         return Ok(());
     }
+    if cfg!(test) {
+        return Ok(());
+    }
     let entry = keyring::Entry::new(SERVICE, key)?;
     entry.set_password(value)?;
     Ok(())
@@ -35,6 +43,9 @@ pub fn set_secret(key: &str, value: &str) -> Result<()> {
 
 /// Delete a secret. Succeeds silently if the entry does not exist.
 pub fn delete_secret(key: &str) -> Result<()> {
+    if cfg!(test) {
+        return Ok(());
+    }
     let entry = keyring::Entry::new(SERVICE, key)?;
     match entry.delete_credential() {
         Ok(()) => Ok(()),

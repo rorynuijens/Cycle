@@ -15,52 +15,62 @@ The application targets GNOME desktop environments and is distributed as a Flatp
 <table>
   <tr>
     <td width="50%" valign="top">
-      <b>Workout player</b> — a structured workout loaded and ready: target power, the live power, cadence and heart-rate row, and the colour-coded workout graph.<br><br>
+      <b>3D route ride</b> — a GPX course ridden in the low-poly 3D world, full screen, with power, speed, heart rate, gear and the elevation profile on the HUD.<br><br>
+      <img src="docs/screenshots/3d-ride.png" alt="3D route ride" width="100%">
+    </td>
+    <td width="50%" valign="top">
+      <b>Route cockpit</b> — the same ride in the window: live gradient and power, the next climb called out, virtual gears, and the 3D view above the look-ahead profile.<br><br>
+      <img src="docs/screenshots/route-ride-3d.png" alt="Route cockpit with 3D view" width="100%">
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <b>Workout player</b> — a structured workout under way in ERG: target and live power, the zone bar, interval countdown, and the colour-coded workout graph.<br><br>
       <img src="docs/screenshots/workout-player.png" alt="Workout player" width="100%">
     </td>
     <td width="50%" valign="top">
-      <b>Route ride</b> — a GPX course underway, with live gradient, speed, the next climb called out, and the map following the rider.<br><br>
-      <img src="docs/screenshots/route-ride-map.png" alt="Route ride" width="100%">
+      <b>Route ride on the map</b> — the cockpit with the 3D view switched off: the map follows the rider along the course.<br><br>
+      <img src="docs/screenshots/route-ride-map.png" alt="Route ride on the map" width="100%">
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <b>Route overview</b> — the whole course on the map with the look-ahead elevation chart beneath it.<br><br>
-      <img src="docs/screenshots/route-ride-overview.png" alt="Route overview" width="100%">
-    </td>
-    <td width="50%" valign="top">
-      <b>Route preview</b> — elevation profile, average gradient and route map before committing to the ride.<br><br>
+      <b>Route preview</b> — distance, climbing, elevation profile and map, and the 3D world's scenery, time of day and weather, before committing to the ride.<br><br>
       <img src="docs/screenshots/route-details.png" alt="Route preview" width="100%">
     </td>
+    <td width="50%" valign="top">
+      <b>Dashboard</b> — today's recommended workout and the morning brief from the AI coach.<br><br>
+      <img src="docs/screenshots/dashboard.png" alt="Dashboard" width="100%">
+    </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <b>Workout library</b> — structured workouts grouped by training category, each with duration, TSS and a shape preview.<br><br>
+      <b>Workout library</b> — saved GPX routes and structured workouts grouped by training category, each with duration, TSS and a shape preview.<br><br>
       <img src="docs/screenshots/library.png" alt="Workout library" width="100%">
     </td>
     <td width="50%" valign="top">
-      <b>Training calendar</b> — the week view, showing scheduled sessions with their planned duration and TSS.<br><br>
+      <b>Training calendar</b> — the week view: what was ridden, what is scheduled, and rest days to fill.<br><br>
       <img src="docs/screenshots/calendar-week.png" alt="Training calendar" width="100%">
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <b>Scheduled workout</b> — the detail dialog for a calendar entry, from which the workout can be loaded or removed.<br><br>
-      <img src="docs/screenshots/calendar-workout-details.png" alt="Scheduled workout" width="100%">
+      <b>Fitness</b> — form, fitness and fatigue over time, and wellness synced from Garmin Connect or Intervals.icu.<br><br>
+      <img src="docs/screenshots/fitness.png" alt="Fitness" width="100%">
     </td>
     <td width="50%" valign="top">
-      <b>Fitness</b> — CTL, ATL and TSB over time, wellness synced from Intervals.icu, and time spent in each power and heart-rate zone.<br><br>
-      <img src="docs/screenshots/fitness.png" alt="Fitness" width="100%">
+      <b>Coaching</b> — the day's brief and recommended session, the program and its adjustments, and the athlete's goals.<br><br>
+      <img src="docs/screenshots/coaching.png" alt="Coaching" width="100%">
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <b>Coaching</b> — the training program with its adjustments, the day's brief, and the athlete's stated goals.<br><br>
-      <img src="docs/screenshots/coaching.png" alt="Coaching" width="100%">
+      <b>Devices</b> — your setup at a glance, saved trainers and sensors over Bluetooth LE and ANT+, and automatic reconnection.<br><br>
+      <img src="docs/screenshots/devices.png" alt="Devices" width="100%">
     </td>
     <td width="50%" valign="top">
-      <b>Devices</b> — saved trainers and sensors across BLE and ANT+, with automatic reconnection.<br><br>
-      <img src="docs/screenshots/devices.png" alt="Devices" width="100%">
+      <b>Preferences</b> — ride options: interval cues, auto-pause, ERG ramp rate, SIM difficulty, and the 3D world's scenery and conditions.<br><br>
+      <img src="docs/screenshots/preferences.png" alt="Preferences" width="100%">
     </td>
   </tr>
 </table>
