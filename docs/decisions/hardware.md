@@ -14,6 +14,17 @@
   Bluetooth, and Di2 D-Fly requires it. So the one-radio rule stays, with no exception:
   the Devices page connects over Bluetooth *or* ANT+, never both at once. The choice is
   app-wide and remembered across launches.
+- **Virtual gears are shifted with the Di2 hood buttons** (`devices/dfly.rs`), read from the
+  rear derailleur (`RDR8150`) over Bluetooth. Right is harder, left is easier, and a hold
+  shifts once as it begins and once more each second it is held (the rider's choices,
+  2026-12-17). The `[` / `]` keys do the same, for a ride without the Di2. The gear shows as
+  a reading beside cadence, with no mouse buttons for it (2026-12-17).
+- **Gear presets come in 0.27.1** (2026-12-17), as the brief describes: chainring and
+  cassette in Preferences → Training, and the reference gear. Until then the drivetrain is a
+  fixed 50 × 11–34 with the 17 as reference. Page Up / Page Down from a presentation clicker
+  shift too: Page Down, the clicker's "next", is harder.
+- **The derailleur must be paired** in GNOME Settings → Bluetooth. Unpaired, it drops the link
+  a second after connecting. The app says so when that happens; it does not pair it itself.
 - **Power match (1d) stays in the plan,** over Bluetooth.
 - **Never send a raw, unclamped ERG target** (CLAUDE.md §5.1). Clamping is already central
   in `manager.rs`, so new callers inherit it.

@@ -17,6 +17,7 @@
     <p>Features:</p>
     <ul>
       <li>BLE smart trainer control via FTMS (ERG mode)</li>
+      <li>Virtual shifting on single-sprocket trainers, with Shimano Di2 hood buttons</li>
       <li>Structured workout player with power zone visualisation</li>
       <li>Session recording: power, heart rate, cadence</li>
       <li>Training load tracking (CTL / ATL / TSB)</li>
@@ -90,6 +91,26 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.27.0" date="2026-12-17">
+      <description>
+        <p>Virtual shifting:</p>
+        <ul>
+          <li>Route rides have virtual gears, a 12-speed road drivetrain, for
+              trainers with a single sprocket such as a Zwift Cog. Every ride
+              starts in a gear that feels like the road did before.</li>
+          <li>Shift with the hood buttons of Shimano Di2 shifters, read from the
+              rear derailleur over Bluetooth: right for a harder gear, left for
+              an easier one, and hold to keep shifting. Pair the derailleur in
+              Settings first. The [ and ] keys and a presentation clicker shift
+              too.</li>
+          <li>The gear shows beside cadence on the route page, and on the 3D
+              view's display with a ladder of all twelve.</li>
+          <li>A shift reaches the trainer at once, also on a flat road.</li>
+          <li>The trainer is now told the same air resistance the app's own
+              speed uses, so a fast flat road feels lighter than before.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.26.1" date="2026-12-16">
       <description>
         <p>Your own sounds in the 3D world:</p>

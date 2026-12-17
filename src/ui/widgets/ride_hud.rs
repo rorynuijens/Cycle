@@ -56,6 +56,8 @@ pub struct HudReadings {
     pub to_go_m: f32,
     pub heart_rate_bpm: Option<u32>,
     pub cadence_rpm: Option<u32>,
+    /// The virtual gear as (gear, of how many), 1 the easiest; `None` hides its tile.
+    pub gear: Option<(usize, usize)>,
     pub gradient_pct: f32,
     pub elapsed_secs: u32,
     pub climbed_m: f32,
@@ -387,8 +389,14 @@ impl RideHud {
             "rpm",
             cad_dim,
         );
+        // The gear under the cadence: the two are read together.
+        let mut slot = 2.0;
+        if let Some((gear, of)) = r.gear {
+            gear_tile(&t, right, TOP + slot * (TILE_H + STACK_GAP), gear, of);
+            slot += 1.0;
+        }
         if let Some(gap) = r.ghost_gap_secs {
-            ghost_tile(&t, right, TOP + 2.0 * (TILE_H + STACK_GAP), gap);
+            ghost_tile(&t, right, TOP + slot * (TILE_H + STACK_GAP), gap);
         }
 
         power_panel(&t, w, r.power_watts, r.ftp_watts);
@@ -713,6 +721,61 @@ fn tile(
         base,
         HUD.label,
     );
+}
+
+/// The left edge of the gear ladder inside its tile, and its size.
+const LADDER_X: f64 = 118.0;
+const LADDER_W: f64 = 96.0;
+const LADDER_MIN_H: f64 = 14.0;
+const LADDER_MAX_H: f64 = 60.0;
+
+/// The virtual gear, on its own sticker: the number, and a ladder of one bar per gear rising
+/// from the easiest to the hardest — the cassette seen side on — lit up to the gear in use, so
+/// a shift shows from the corner of the eye.
+fn gear_tile(t: &Text, x: f64, y: f64, gear: usize, of: usize) {
+    sticker(t.cr, x, y, TILE_W, TILE_H, 24.0, 5.0, 7.0);
+    t.draw(&t.caption("GEAR"), x + 22.0, y + 14.0, HUD.label);
+    let base = y + TILE_H - 20.0;
+    let number = t.layout(&gear.to_string(), 68.0, pango::Weight::Bold);
+    t.on_baseline(&number, x + 22.0, base, HUD.ink);
+    for (i, (bx, bh)) in ladder_bars(of).into_iter().enumerate() {
+        rounded(t.cr, x + bx, base - bh, ladder_bar_w(of), bh, 2.0);
+        if i < gear {
+            set(t.cr, HUD.ink);
+            let _ = t.cr.fill();
+        } else {
+            // Unlit as the power zones above the rider's are, so the lit part stands out.
+            set(t.cr, HUD.zone_off);
+            let _ = t.cr.fill_preserve();
+            set(t.cr, HUD.dim);
+            t.cr.set_line_width(1.5);
+            let _ = t.cr.stroke();
+        }
+    }
+}
+
+/// The width of one ladder bar for `of` gears, a third of it left as the gap.
+fn ladder_bar_w(of: usize) -> f64 {
+    LADDER_W / of.max(1) as f64 * 2.0 / 3.0
+}
+
+/// Each ladder bar's left edge inside the tile and its height, easiest first.
+fn ladder_bars(of: usize) -> Vec<(f64, f64)> {
+    let n = of.max(1);
+    let pitch = LADDER_W / n as f64;
+    (0..n)
+        .map(|i| {
+            let t = if n == 1 {
+                1.0
+            } else {
+                i as f64 / (n - 1) as f64
+            };
+            (
+                LADDER_X + i as f64 * pitch,
+                LADDER_MIN_H + t * (LADDER_MAX_H - LADDER_MIN_H),
+            )
+        })
+        .collect()
 }
 
 /// The gap to the ghost, on its own sticker under the cadence: green ahead,
@@ -1510,6 +1573,7 @@ mod tests {
             to_go_m: 5_600.0,
             heart_rate_bpm: Some(142),
             cadence_rpm: None,
+            gear: None,
             gradient_pct: 4.2,
             elapsed_secs: 872,
             climbed_m: 62.0,
@@ -1538,6 +1602,73 @@ mod tests {
         assert!(close(pixel(&mut s, x, y), rgb8(HUD.panel)));
     }
 
+    #[test]
+    fn should_show_the_gear_under_the_cadence_and_push_the_ghost_down() {
+        let hud = RideHud::new();
+        // The top right of each tile, clear of its caption and of the ladder.
+        let x = 1920 - 48 - 236 + 200;
+        let slot = |n: f64| (TOP + n * (TILE_H + STACK_GAP) + 20.0) as i32;
+        // No gear: the third slot is the ghost's when racing, empty otherwise.
+        let mut s = hud.render(1920, 1080, &riding(), &[]).expect("a HUD");
+        assert_eq!(pixel(&mut s, x, slot(2.0))[3], 0, "no gear, no tile");
+        let geared = HudReadings {
+            gear: Some((7, 12)),
+            ghost_gap_secs: Some(-8.0),
+            ..riding()
+        };
+        let mut s = hud.render(1920, 1080, &geared, &[]).expect("a HUD");
+        assert!(close(pixel(&mut s, x, slot(2.0)), rgb8(HUD.panel)));
+        // And the ghost one slot further down, not drawn over it.
+        assert!(close(pixel(&mut s, x, slot(3.0)), rgb8(HUD.panel)));
+    }
+
+    #[test]
+    fn should_light_the_ladder_up_to_the_gear_in_use_and_no_further() {
+        let hud = RideHud::new();
+        let right = 1920.0 - EDGE - TILE_W;
+        let base = TOP + 2.0 * (TILE_H + STACK_GAP) + TILE_H - 20.0;
+        let bars = ladder_bars(12);
+        // A point inside each bar, just above the baseline.
+        let at = |i: usize| {
+            let (bx, _) = bars[i];
+            (
+                (right + bx + ladder_bar_w(12) / 2.0) as i32,
+                (base - 6.0) as i32,
+            )
+        };
+        let r = HudReadings {
+            gear: Some((7, 12)),
+            ..riding()
+        };
+        let mut s = hud.render(1920, 1080, &r, &[]).expect("a HUD");
+        for i in [0, 6] {
+            let (x, y) = at(i);
+            assert!(close(pixel(&mut s, x, y), rgb8(HUD.ink)), "bar {i} is lit");
+        }
+        for i in [7, 11] {
+            let (x, y) = at(i);
+            assert!(
+                close(pixel(&mut s, x, y), rgb8(HUD.zone_off)),
+                "bar {i} is not"
+            );
+        }
+    }
+
+    #[test]
+    fn should_rise_from_the_easiest_gear_to_the_hardest_inside_the_tile() {
+        let bars = ladder_bars(12);
+        assert_eq!(bars.len(), 12);
+        assert!(bars.windows(2).all(|w| w[1].1 > w[0].1 && w[1].0 > w[0].0));
+        assert_eq!(bars[0].1, LADDER_MIN_H);
+        assert_eq!(bars[11].1, LADDER_MAX_H);
+        // The last bar ends inside the sticker, short of its rounded corner.
+        let end = bars[11].0 + ladder_bar_w(12);
+        assert!(end <= TILE_W - 20.0, "ladder ends at {end}");
+        // A single gear, or none, still draws without dividing by zero.
+        assert_eq!(ladder_bars(1), vec![(LADDER_X, LADDER_MAX_H)]);
+        assert_eq!(ladder_bars(0).len(), 1);
+    }
+
     /// Writes the HUD to a PNG to look at:
     ///
     /// ```text
@@ -1563,6 +1694,8 @@ mod tests {
         } else {
             let r = HudReadings {
                 to_go_m,
+                gear: Some((7, 12)),
+                ghost_gap_secs: Some(-8.0),
                 ..riding()
             };
             hud.render(1920, 1080, &r, &profile(&hill()))
