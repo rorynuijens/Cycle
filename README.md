@@ -114,7 +114,7 @@ Run this whenever you like. It updates Tour du Salon along with everything else 
 Every [release](https://github.com/rorynuijens/Cycle/releases) also has a `.flatpak` file attached. Download it and run:
 
 ```bash
-flatpak install ./cycle-0.27.0.flatpak
+flatpak install ./cycle-0.27.1.flatpak
 ```
 
 This is handy for a machine that cannot reach the repository, but it is a one-off: `flatpak update` will not find new versions, so you have to repeat the download for each release. The repository in step 1 is the better option if it works for you.
@@ -143,10 +143,12 @@ Your training data lives outside the app and is not deleted by this. To remove t
 Tour du Salon communicates with BLE devices using standard GATT profiles:
 
 - **Smart trainers** — Fitness Machine Service (FTMS). ERG mode for structured workouts (the app sends a target power and the trainer adjusts resistance automatically) and SIM mode for route rides (the app sends the road gradient and the trainer sets resistance to match). If the trainer refuses control or stops following, the app says so, and it takes control back when it is lost.
-- **Power meters** — Cycling Power Service (CPS). Read-only; power data is recorded but the meter cannot be commanded. With a smart trainer connected as well, the meter's power and cadence are used instead of the trainer's own.
+- **Power meters** — Cycling Power Service (CPS). Read-only; power data is recorded but the meter cannot be commanded.
 - **Heart rate monitors** — Heart Rate Service (HRS). Supports both 8-bit and 16-bit HR measurement formats.
 - **Cadence sensors** — Cycling Speed and Cadence Service (CSC), crank revolution data.
 - **Shimano Di2 shifters** — the hood buttons, read from the rear derailleur's own Bluetooth (D-Fly), shift the virtual gears. Pair the derailleur in GNOME Settings → Bluetooth first, and assign the hood buttons to D-Fly channels 1 (left) and 2 (right) in Shimano's E-TUBE app.
+
+The trainer is the source of record. While it reports power or cadence, those readings are used, and a power meter or cadence sensor only fills in what the trainer doesn't send, such as heart rate from a strap, or stands in if the trainer goes quiet. A Bluetooth trainer's cadence is worked out from its speed, because some trainers (the Van Rysel D500) misread it for seconds at a time. Over ANT+, a cadence sensor's cadence is still used instead of the trainer's.
 
 Trainers that expose no usable BLE interface are supported over **ANT+**: with a USB ANT+ stick, Tour du Salon drives FE-C trainers with full ERG and SIM control plus power and speed readings.
 
@@ -248,7 +250,7 @@ The application assumes familiarity with power-based training concepts: FTP, TSS
 
 ### Simulation
 
-- The virtual drivetrain is fixed at 50 × 11–34 for now; choosing your own chainring and cassette comes in 0.27.1.
+- The virtual drivetrain is fixed at 50 × 11–34 for now; choosing your own chainring and cassette comes in 0.27.2.
 - Virtual shifting works in route rides with a controllable trainer only, not in ERG workouts or the ERG fallback.
 - After the shifters connect, the first press of a hood button is not acted on: the derailleur keeps its button counters across connections, so the first message can't say which press is new.
 - The Di2 hood buttons need the derailleur paired with this computer; the app asks you to pair it when it keeps dropping the connection, but does not pair it itself.
@@ -286,4 +288,4 @@ Bundled assets keep their own terms, all of which allow this: the ambient sounds
 public domain (`data/sounds/CREDITS.md`), the Fredoka font is under the SIL Open Font License 1.1
 (`data/fonts/`), and the GNOME icon kit icons are CC0 (`data/icons/symbolic/README.md`).
 
-<!-- readme-reviewed-for: 0.27.0 -->
+<!-- readme-reviewed-for: 0.27.1 -->

@@ -171,8 +171,14 @@ fn read_fields(flags: u16, f: &mut Fields, out: &mut IndoorBikeData) -> Option<(
     if flags & 0x0100 != 0 {
         f.take(5)?; // expended energy: total (u16) + per hour (u16) + per minute (u8)
     }
+    // Heart rate the trainer relays from a strap paired to it. With none paired, a trainer
+    // may still set the flag and send 0, and as a live trainer reading that 0 would outrank
+    // the rider's own strap, so it is no reading at all (as on ANT+, `ant.rs`).
     if flags & 0x0200 != 0 {
-        out.heart_rate_bpm = Some((f.u8()? as u32).min(MAX_PLAUSIBLE_HR_BPM));
+        out.heart_rate_bpm = match f.u8()? {
+            0 => None,
+            bpm => Some((bpm as u32).min(MAX_PLAUSIBLE_HR_BPM)),
+        };
     }
     if flags & 0x0400 != 0 {
         f.u8()?; // metabolic equivalent
@@ -354,6 +360,120 @@ impl CrankCadence {
     }
 }
 
+/// How far back [`TrainerCadence`] looks to learn the trainer's drivetrain ratio.
+pub const RATIO_WINDOW: Duration = Duration::from_secs(120);
+/// Pedalling readings needed before the learnt ratio is trusted, unless a steady run
+/// ([`GEAR_SAMPLES`]) proves it sooner. More than twice the D500's longest doubled
+/// stretch (about twenty readings at its one a second), so good readings are the majority
+/// even when a ride starts on one.
+pub const RATIO_MIN_SAMPLES: usize = 45;
+/// Consecutive readings that must agree before they are taken as the ratio of a new gear.
+/// Longer than any doubled stretch could be steady for.
+pub const GEAR_SAMPLES: usize = 20;
+/// How far a reading in that run may sit from the run's median and still count as steady.
+/// On a fixed gear the ratio sat within about 3 % on sessions 27 and 28; the doubled guesses
+/// swing by 20 % or more from one second to the next.
+const GEAR_STEADY_FRACTION: f32 = 0.06;
+/// How far a steady run's ratio must move from the learnt one to be a change of gear.
+/// One cog on an 11–34 cassette is 8–12 %; the chainrings are 30 % or more apart.
+const GEAR_CHANGE_FRACTION: f32 = 0.06;
+/// Below this speed the ratio is too coarse to learn from or to apply.
+const RATIO_MIN_SPEED_KMH: f32 = 5.0;
+
+/// A steady cadence for a trainer that has no crank sensor, worked out from its speed.
+///
+/// The Van Rysel D500 guesses cadence from the pedal strokes it feels through the flywheel,
+/// and for stretches of up to twenty seconds the guess runs to about double: 90 rpm ridden,
+/// 186 reported (sessions 27 and 28, December 2026). Its speed is smooth, though, and on
+/// one gear the flywheel turns at a fixed ratio to the cranks: on those rides, cadence ÷
+/// speed sat at 3.2–3.3 rpm per km/h three quarters of the time. So the trainer's own
+/// readings teach the ratio, as a median over [`RATIO_WINDOW`] that a run of doubled guesses
+/// cannot drag along, and the cadence passed on is that ratio times the speed. The median
+/// takes the lower of the two middle values: the guess only ever errs upwards.
+///
+/// Until [`RATIO_MIN_SAMPLES`] pedalling readings are in, the trainer's own word is passed
+/// on. A change of chainring (or of cog, on a trainer with a cassette) is followed once
+/// [`GEAR_SAMPLES`] readings in a row agree on a new ratio: the older ones are dropped. A
+/// doubled stretch is too ragged to pass for a gear.
+///
+/// A reported 0 passes straight through: the cranks have stopped while the flywheel coasts.
+#[derive(Debug, Default)]
+pub struct TrainerCadence {
+    ratios: std::collections::VecDeque<(Instant, f32)>,
+    /// Whether the ratio has been learnt since the window last emptied. It stays learnt
+    /// through a gear change, so the output does not drop back to the raw guess.
+    learnt: bool,
+}
+
+impl TrainerCadence {
+    /// The cadence to pass on for one Indoor Bike Data packet, given what the trainer
+    /// `reported` and the `speed_kmh` it gave alongside, arriving at `now`. `None` when the
+    /// trainer said nothing about cadence: a reading is never invented.
+    pub fn update(
+        &mut self,
+        reported: Option<u32>,
+        speed_kmh: Option<f32>,
+        now: Instant,
+    ) -> Option<u32> {
+        let reported = reported?;
+        while self
+            .ratios
+            .front()
+            .is_some_and(|(at, _)| now.saturating_duration_since(*at) > RATIO_WINDOW)
+        {
+            self.ratios.pop_front();
+        }
+        if self.ratios.is_empty() {
+            self.learnt = false;
+        }
+        let speed = match speed_kmh {
+            Some(s) if reported > 0 && s >= RATIO_MIN_SPEED_KMH => s,
+            _ => return Some(reported),
+        };
+        self.ratios.push_back((now, reported as f32 / speed));
+        if self.follow_a_steady_run() || self.ratios.len() >= RATIO_MIN_SAMPLES {
+            self.learnt = true;
+        }
+        if !self.learnt {
+            return Some(reported);
+        }
+        let median = lower_median(self.ratios.iter().map(|(_, r)| *r).collect());
+        Some(((median * speed).round() as u32).min(MAX_PLAUSIBLE_CADENCE_RPM))
+    }
+
+    /// Whether the last [`GEAR_SAMPLES`] ratios agree with one another. When they do, and
+    /// they have moved off the ratio learnt before them, the gear has changed: the older
+    /// ratios are dropped so the new one is followed at once.
+    fn follow_a_steady_run(&mut self) -> bool {
+        let n = self.ratios.len();
+        if n < GEAR_SAMPLES {
+            return false;
+        }
+        let split = n - GEAR_SAMPLES;
+        let recent: Vec<f32> = self.ratios.iter().skip(split).map(|(_, r)| *r).collect();
+        let run = lower_median(recent.clone());
+        if recent
+            .iter()
+            .any(|r| (r - run).abs() > GEAR_STEADY_FRACTION * run)
+        {
+            return false;
+        }
+        if split > 0 {
+            let before = lower_median(self.ratios.iter().take(split).map(|(_, r)| *r).collect());
+            if (run - before).abs() > GEAR_CHANGE_FRACTION * before {
+                self.ratios.drain(..split);
+            }
+        }
+        true
+    }
+}
+
+/// The lower of the two middle values, or the middle one: never empty when called.
+fn lower_median(mut values: Vec<f32>) -> f32 {
+    values.sort_by(f32::total_cmp);
+    values[(values.len() - 1) / 2]
+}
+
 /// OpCode 0x05 — Set Target Power (ERG mode), little-endian i16.
 pub fn set_target_power_command(watts: u16) -> Vec<u8> {
     let bytes = watts.to_le_bytes();
@@ -435,6 +555,220 @@ pub fn start_resume_command() -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Feed `TrainerCadence` one packet a second, as the D500 sends them, from `start`.
+    fn feed(tc: &mut TrainerCadence, start: Instant, from_s: u64, rows: &[(u32, f32)]) -> Vec<u32> {
+        rows.iter()
+            .enumerate()
+            .map(|(i, &(cad, speed))| {
+                let at = start + Duration::from_secs(from_s + i as u64);
+                tc.update(Some(cad), Some(speed), at).unwrap()
+            })
+            .collect()
+    }
+
+    /// Thirty seconds of steady riding at 90 rpm and 27.5 km/h: 3.27 rpm per km/h.
+    fn warm(tc: &mut TrainerCadence, start: Instant) {
+        feed(tc, start, 0, &[(90, 27.5); 30]);
+    }
+
+    #[test]
+    fn should_follow_the_speed_through_the_d500s_doubled_cadence() {
+        // Session 27, seconds 313–331: ridden at about 92 rpm, the trainer said this.
+        let start = Instant::now();
+        let mut tc = TrainerCadence::default();
+        warm(&mut tc, start);
+        let doubled = DOUBLED;
+        let out = feed(&mut tc, start, 30, &doubled);
+        for (rpm, &(_, speed)) in out.iter().zip(&doubled) {
+            let expected = (90.0 / 27.5 * speed).round() as u32;
+            assert_eq!(*rpm, expected, "at {speed} km/h");
+        }
+        assert!(out.iter().all(|&rpm| (92..=96).contains(&rpm)), "{out:?}");
+    }
+
+    /// Session 27's doubled guesses, at the speeds that came with them.
+    const DOUBLED: [(u32, f32); 11] = [
+        (125, 28.9),
+        (145, 28.96),
+        (145, 28.73),
+        (113, 28.45),
+        (136, 28.63),
+        (165, 29.1),
+        (168, 28.96),
+        (189, 28.79),
+        (139, 28.77),
+        (184, 28.37),
+        (160, 28.67),
+    ];
+
+    /// `n` doubled guesses, cycling through [`DOUBLED`].
+    fn doubled(n: usize) -> Vec<(u32, f32)> {
+        DOUBLED.iter().copied().cycle().take(n).collect()
+    }
+
+    #[test]
+    fn should_pass_the_reported_cadence_until_the_ratio_is_learnt() {
+        let start = Instant::now();
+        let mut tc = TrainerCadence::default();
+        // Never twenty readings alike, so only the count can end the warm-up.
+        let ragged: Vec<(u32, f32)> = [(90, 27.5), (90, 27.5), (120, 27.5)]
+            .iter()
+            .copied()
+            .cycle()
+            .take(RATIO_MIN_SAMPLES - 1)
+            .collect();
+        let out = feed(&mut tc, start, 0, &ragged);
+        assert_eq!(out, ragged.iter().map(|&(c, _)| c).collect::<Vec<_>>());
+        // The 45th reading is the first steadied one.
+        assert_eq!(
+            feed(&mut tc, start, ragged.len() as u64, &[(186, 27.5)]),
+            vec![90]
+        );
+    }
+
+    #[test]
+    fn should_lean_to_the_lower_ratio_when_the_readings_split_evenly() {
+        // Half true, half high, alternating so no run is steady: the guess only errs up,
+        // so a tie goes to the lower ratio.
+        let start = Instant::now();
+        let mut tc = TrainerCadence::default();
+        let split: Vec<(u32, f32)> = [(90, 27.5), (120, 27.5)]
+            .iter()
+            .copied()
+            .cycle()
+            .take(RATIO_MIN_SAMPLES + 1)
+            .collect();
+        let out = feed(&mut tc, start, 0, &split);
+        assert_eq!(out.last(), Some(&90), "{out:?}");
+    }
+
+    #[test]
+    fn should_not_learn_the_doubled_ratio_when_a_ride_starts_on_one() {
+        // Twenty seconds of doubled guesses, then the rider's true 90 rpm.
+        let start = Instant::now();
+        let mut tc = TrainerCadence::default();
+        feed(&mut tc, start, 0, &doubled(20));
+        let out = feed(&mut tc, start, 20, &[(90, 27.5); 40]);
+        assert!(out.iter().all(|&rpm| rpm == 90), "{out:?}");
+        // Learnt now, and learnt right: a spike is steadied to the true ratio.
+        assert_eq!(feed(&mut tc, start, 60, &[(186, 27.5)]), vec![90]);
+    }
+
+    #[test]
+    fn should_follow_a_change_of_chainring_after_twenty_steady_readings() {
+        // A minute on the big ring, then the small one: the same 90 rpm, slower flywheel.
+        let start = Instant::now();
+        let mut tc = TrainerCadence::default();
+        feed(&mut tc, start, 0, &[(90, 27.5); 60]);
+        let out = feed(&mut tc, start, 60, &[(90, 18.7); GEAR_SAMPLES]);
+        assert_eq!(out.last(), Some(&90), "{out:?}");
+        // And it stays on the new ratio, spikes included.
+        assert_eq!(feed(&mut tc, start, 80, &[(150, 18.7)]), vec![90]);
+    }
+
+    #[test]
+    fn should_not_take_a_long_doubled_stretch_for_a_change_of_gear() {
+        let start = Instant::now();
+        let mut tc = TrainerCadence::default();
+        feed(&mut tc, start, 0, &[(90, 27.5); 60]);
+        let stretch = doubled(GEAR_SAMPLES + 5);
+        let out = feed(&mut tc, start, 60, &stretch);
+        assert!(out.iter().all(|&rpm| (92..=96).contains(&rpm)), "{out:?}");
+        assert_eq!(feed(&mut tc, start, 85, &[(90, 27.5)]), vec![90]);
+    }
+
+    #[test]
+    fn should_read_a_relayed_heart_rate_of_zero_as_no_heart_rate() {
+        // A trainer with no strap paired to it may set the flag and send 0. As a live
+        // trainer reading, that 0 would outrank the rider's own strap.
+        let data = &[
+            FLAGS_CADENCE_POWER_HR[0],
+            FLAGS_CADENCE_POWER_HR[1],
+            0x00,
+            0x00,
+            0x18,
+            0x01,
+            0x00, // 0 bpm
+        ];
+        let result = parse_indoor_bike_data(data).unwrap();
+        assert_eq!(result.heart_rate_bpm, None);
+        assert_eq!(
+            result.power_watts,
+            Some(280),
+            "the rest of the packet still reads"
+        );
+    }
+
+    #[test]
+    fn should_read_a_relayed_heart_rate_of_one_bpm() {
+        // The edge of the rule: only 0 means "none".
+        let data = &[
+            FLAGS_CADENCE_POWER_HR[0],
+            FLAGS_CADENCE_POWER_HR[1],
+            0x00,
+            0x00,
+            0x18,
+            0x01,
+            0x01,
+        ];
+        assert_eq!(
+            parse_indoor_bike_data(data).unwrap().heart_rate_bpm,
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn should_pass_zero_through_while_the_flywheel_coasts() {
+        let start = Instant::now();
+        let mut tc = TrainerCadence::default();
+        warm(&mut tc, start);
+        assert_eq!(feed(&mut tc, start, 30, &[(0, 23.0)]), vec![0]);
+        // And the coasting second teaches the ratio nothing.
+        assert_eq!(feed(&mut tc, start, 31, &[(90, 27.5)]), vec![90]);
+    }
+
+    #[test]
+    fn should_report_nothing_when_the_trainer_reports_no_cadence() {
+        let start = Instant::now();
+        let mut tc = TrainerCadence::default();
+        warm(&mut tc, start);
+        assert_eq!(
+            tc.update(None, Some(27.5), start + Duration::from_secs(30)),
+            None
+        );
+    }
+
+    #[test]
+    fn should_pass_the_reported_cadence_without_a_usable_speed() {
+        let start = Instant::now();
+        let mut tc = TrainerCadence::default();
+        warm(&mut tc, start);
+        let at = start + Duration::from_secs(30);
+        assert_eq!(tc.update(Some(40), None, at), Some(40));
+        assert_eq!(tc.update(Some(40), Some(4.9), at), Some(40));
+    }
+
+    #[test]
+    fn should_learn_a_new_chainring_within_the_window() {
+        // On the small ring the same 90 rpm turns the flywheel slower.
+        let start = Instant::now();
+        let mut tc = TrainerCadence::default();
+        warm(&mut tc, start);
+        feed(&mut tc, start, 30, &[(90, 18.7); 90]);
+        // Thirty seconds of the old ratio have aged out by second 150.
+        assert_eq!(feed(&mut tc, start, 150, &[(90, 18.7)]), vec![90]);
+    }
+
+    #[test]
+    fn should_forget_ratios_older_than_the_window() {
+        let start = Instant::now();
+        let mut tc = TrainerCadence::default();
+        warm(&mut tc, start);
+        // A long stop: the old ratio is gone, so the warm-up starts again.
+        let back = 30 + RATIO_WINDOW.as_secs() + 1;
+        assert_eq!(feed(&mut tc, start, back, &[(186, 27.5)]), vec![186]);
+    }
 
     #[test]
     fn should_parse_uint8_hr_measurement() {

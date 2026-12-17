@@ -455,9 +455,9 @@ pub struct LiveReadings {
     /// Which radio carried this reading. Defaults to BLE, so only ANT+ sources
     /// need to say so.
     pub source: ReadingSource,
-    /// The trainer reported this, rather than a sensor of its own. A sensor is
-    /// the better witness: in ERG the Van Rysel D500 reports the target as the
-    /// rider's power, and its cadence reads double for seconds at a time.
+    /// The trainer reported this, rather than a sensor of its own. The trainer is
+    /// the source of record (the rider's choice, 2026-12-17): pedals beside it made the
+    /// power jump, and its own cadence is steadied in `devices::ftms::TrainerCadence`.
     pub from_trainer: bool,
 }
 
@@ -515,9 +515,15 @@ impl<T: Copy> Sample<T> {
 
 /// Should an incoming reading replace what is already held for a field?
 ///
-/// A sensor of its own outranks the trainer, on whatever radio either is, for as
-/// long as it is live: pedals over the trainer's power, a crank sensor over its
-/// cadence, a strap over the heart rate it relays.
+/// The trainer outranks a sensor of its own, on whatever radio either is, for as
+/// long as it is live: its power over the pedals', its cadence over a crank sensor's.
+/// A sensor fills only what the trainer does not send, such as heart rate on the D500
+/// or cadence on the Drivo, and takes over if the trainer goes quiet.
+///
+/// One exception sits upstream of this: on ANT+, the FE-C reader (`devices/ant.rs`) drops
+/// the trainer's cadence once a crank sensor reports, so there the sensor's cadence wins.
+/// That rule was written for the Drivo, which sends a cadence of 0; the D500 is ridden
+/// over Bluetooth.
 ///
 /// Between two alike, ANT+ always wins. A BLE reading is only taken when no ANT+ reading for that
 /// field is still live, so a dual-band sensor is read over ANT+ while BLE quietly
@@ -533,7 +539,7 @@ fn should_replace<T: Copy>(
         return true;
     };
     if held.from_trainer != from_trainer {
-        return held.from_trainer;
+        return from_trainer;
     }
     held.source != ReadingSource::Ant || incoming == ReadingSource::Ant
 }
@@ -762,23 +768,23 @@ mod tests {
     }
 
     #[test]
-    fn should_prefer_a_crank_sensor_over_the_trainers_estimate() {
-        // As recorded on the D500: 90 rpm ridden, 186 reported.
+    fn should_prefer_the_trainers_cadence_over_a_crank_sensor() {
+        // The rider's choice (2026-12-17): the trainer is the source of record.
         let now = Instant::now();
         for trainer_radio in [ReadingSource::Ble, ReadingSource::Ant] {
             let mut t = ReadingsTracker::default();
-            t.merge(cadence_from(186, trainer_radio, true), now);
-            assert_eq!(t.current(now).cadence_rpm, Some(186));
-            t.merge(cadence_from(90, ReadingSource::Ble, false), now);
-            assert_eq!(t.current(now).cadence_rpm, Some(90));
-            t.merge(cadence_from(184, trainer_radio, true), now);
-            assert_eq!(t.current(now).cadence_rpm, Some(90));
+            t.merge(cadence_from(88, ReadingSource::Ble, false), now);
+            assert_eq!(t.current(now).cadence_rpm, Some(88));
+            t.merge(cadence_from(92, trainer_radio, true), now);
+            assert_eq!(t.current(now).cadence_rpm, Some(92));
+            t.merge(cadence_from(80, ReadingSource::Ble, false), now);
+            assert_eq!(t.current(now).cadence_rpm, Some(92));
         }
     }
 
     #[test]
-    fn should_prefer_power_pedals_over_the_trainer() {
-        // As recorded on the D500: it reports the 170 W target as the power.
+    fn should_prefer_the_trainers_power_over_the_pedals() {
+        // Pedals beside the D500 made the power readout jump (2026-12-17).
         let power_from = |watts, from_trainer| LiveReadings {
             power_watts: Some(watts),
             from_trainer,
@@ -786,35 +792,55 @@ mod tests {
         };
         let start = Instant::now();
         let mut t = ReadingsTracker::default();
-        t.merge(power_from(170, true), start);
-        assert_eq!(t.current(start).power_watts, Some(170));
         t.merge(power_from(158, false), start);
-        t.merge(power_from(170, true), start);
         assert_eq!(t.current(start).power_watts, Some(158));
-        // Pedals at rest say 0, which is a reading, not silence.
-        t.merge(power_from(0, false), start);
         t.merge(power_from(170, true), start);
+        t.merge(power_from(158, false), start);
+        assert_eq!(t.current(start).power_watts, Some(170));
+        // The trainer at rest says 0, which is a reading, not silence.
+        t.merge(power_from(0, true), start);
+        t.merge(power_from(170, false), start);
         assert_eq!(t.current(start).power_watts, Some(0));
-        // Pedals gone: the trainer's power is better than none.
+        // Trainer gone: the pedals' power is better than none.
         let after = start + SENSOR_TIMEOUT;
-        t.merge(power_from(171, true), after);
+        t.merge(power_from(171, false), after);
         assert_eq!(t.current(after).power_watts, Some(171));
     }
 
     #[test]
-    fn should_use_the_trainers_estimate_once_the_crank_sensor_goes_quiet() {
+    fn should_use_a_sensor_once_the_trainer_goes_quiet() {
         let start = Instant::now();
         let mut t = ReadingsTracker::default();
-        t.merge(cadence_from(90, ReadingSource::Ble, false), start);
+        t.merge(cadence_from(90, ReadingSource::Ble, true), start);
         let before = start + SENSOR_TIMEOUT - Duration::from_millis(1);
-        t.merge(cadence_from(95, ReadingSource::Ble, true), before);
+        t.merge(cadence_from(95, ReadingSource::Ble, false), before);
         assert_eq!(t.current(before).cadence_rpm, Some(90));
         let after = start + SENSOR_TIMEOUT;
-        t.merge(cadence_from(95, ReadingSource::Ble, true), after);
+        t.merge(cadence_from(95, ReadingSource::Ble, false), after);
         assert_eq!(t.current(after).cadence_rpm, Some(95));
-        // And the next estimate replaces the last one.
-        t.merge(cadence_from(97, ReadingSource::Ble, true), after);
+        // And the next sensor reading replaces the last one.
+        t.merge(cadence_from(97, ReadingSource::Ble, false), after);
         assert_eq!(t.current(after).cadence_rpm, Some(97));
+    }
+
+    #[test]
+    fn should_fill_heart_rate_from_a_strap_when_the_trainer_sends_none() {
+        // The D500 relays no heart rate, so the strap's is used beside its power.
+        let now = Instant::now();
+        let mut t = ReadingsTracker::default();
+        t.merge(
+            LiveReadings {
+                power_watts: Some(170),
+                cadence_rpm: Some(90),
+                from_trainer: true,
+                ..Default::default()
+            },
+            now,
+        );
+        t.merge(hr_from(140, ReadingSource::Ble), now);
+        let live = t.current(now);
+        assert_eq!(live.power_watts, Some(170));
+        assert_eq!(live.heart_rate_bpm, Some(140));
     }
 
     #[test]

@@ -3,11 +3,30 @@
 - **The Van Rysel D500 replaces the Elite Drivo.** It arrived on 2026-12-16. It reports an
   ERG range of 0–1500 W, gradients of 0–15 % and spin-down support. It has a single Zwift
   Cog, so routes need virtual shifting.
-- **The D500's own readings are not to be trusted in ERG.** It reports the target as the
-  rider's power (87 % of seconds to the watt), and its cadence reads double for seconds at a
-  time. So any separate sensor outranks the trainer, for power, cadence and heart rate.
-- **Power and cadence come from the Favero Assioma pedals,** over Bluetooth. Pair the left
-  one (`ASSIOMA…L`): the right one offers no power.
+- **The trainer is the source of all data** (rider, 2026-12-17). It outranks the pedals
+  and any cadence sensor; a sensor fills only what the trainer does not send (heart rate
+  from the strap, cadence beside the Drivo) or takes over when the trainer goes quiet.
+  This reverses the 16 Dec rule that a separate sensor outranks the trainer: with the
+  pedals connected the power readout jumped a lot, and the rider reads the D500's power,
+  which equalled the ERG target most seconds, as the trainer's smoothing rather than a lie.
+  That smoothing is now turned off on the trainer (2026-12-17).
+- **The D500's cadence is steadied, not trusted raw.** Its own cadence runs to about
+  double for up to twenty seconds at a time (90 ridden, 186 reported). With a single cog
+  the flywheel turns at a fixed ratio to the cranks (3.2–3.3 rpm per km/h on sessions 27
+  and 28), so `devices::ftms::TrainerCadence` learns that ratio from the trainer's own
+  readings, as a two-minute median, and passes on ratio × speed. It trusts the ratio after
+  45 pedalling readings (twice the longest doubled stretch), or sooner once 20 in a row
+  agree. Twenty that agree on a new ratio are a change of chainring, followed at once; a
+  doubled stretch is too ragged to pass for one.
+- **A trainer's echoed power is no evidence of FTP.** In ERG the D500 reported the target as
+  the power, probably from its power-smoothing feature: the rider turned that off and
+  updated the firmware on 2026-12-17 (not yet ridden). Whatever the cause, the FTP check-in
+  leaves such intervals out and holds rather than raising FTP while any are in its window
+  (`docs/ftp-detection.md`, 2026-12-17).
+- **A heart rate of 0 relayed by the trainer is no heart rate**, so it cannot outrank the
+  strap.
+- **The Assioma pedals** connect over Bluetooth (pair the left one, `ASSIOMA…L`; the right
+  one offers no power), but beside the D500 they now only stand in if it goes quiet.
 - **The Drivo is ANT+ FE-C only.** It has no BLE FTMS and no cadence on any transport.
   Cadence comes from a separate Decathlon dual-band sensor (ANT+ type 122, or BLE CSC).
 - **All-Bluetooth setup on the D500.** The HR strap and the cadence sensor both work over
@@ -19,12 +38,13 @@
   shifts once as it begins and once more each second it is held (the rider's choices,
   2026-12-17). The `[` / `]` keys do the same, for a ride without the Di2. The gear shows as
   a reading beside cadence, with no mouse buttons for it (2026-12-17).
-- **Gear presets come in 0.27.1** (2026-12-17), as the brief describes: chainring and
+- **Gear presets come in 0.27.2** (2026-12-17; moved from 0.27.1 the same day), as the brief describes: chainring and
   cassette in Preferences → Training, and the reference gear. Until then the drivetrain is a
   fixed 50 × 11–34 with the 17 as reference. Page Up / Page Down from a presentation clicker
   shift too: Page Down, the clicker's "next", is harder.
 - **The derailleur must be paired** in GNOME Settings → Bluetooth. Unpaired, it drops the link
   a second after connecting. The app says so when that happens; it does not pair it itself.
-- **Power match (1d) stays in the plan,** over Bluetooth.
+- **Power match (1d) is dropped** (2026-12-17), since the trainer is the source of all
+  data. See [rejected-features.md](rejected-features.md).
 - **Never send a raw, unclamped ERG target** (CLAUDE.md §5.1). Clamping is already central
   in `manager.rs`, so new callers inherit it.

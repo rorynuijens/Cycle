@@ -222,7 +222,7 @@ fn build_track_resistance_page(grade_percent: f32) -> [u8; 8] {
 ///
 /// Instantaneous power is a 12-bit field; 0xFFF marks it invalid. Cadence 0xFF is
 /// invalid, and so is 0: a trainer that measures no cadence (the Elite Drivo)
-/// sends 0 at every power, and as a live ANT+ value that 0 outranks a real
+/// sends 0 at every power, and as a live trainer value that 0 outranks a real
 /// cadence sensor on BLE. Returns `None` for the wrong page or a short payload.
 fn parse_specific_trainer(payload: &[u8]) -> Option<LiveReadings> {
     if payload.len() < 8 || payload[0] != PAGE_SPECIFIC_TRAINER {
