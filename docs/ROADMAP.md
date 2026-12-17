@@ -14,11 +14,10 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
 ## Status (2026-12-17)
 
 - **Shipped:** 0.26.0 and 0.26.1, both on 2026-12-16. 0.26.1 holds the rider's own sounds,
-  which just missed 0.26.0. 0.27.0, virtual shifting with the Di2 hood buttons, on
-  2026-12-17.
-- **Next:** 0.27.1, the trainer as the source of all data (PR #14): prepared on 2026-12-17,
-  tagged after the rider's ride on 2026-12-18 if it holds. Gear presets moved to 0.27.2, by
-  8 Jan (rider, 2026-12-17).
+  which just missed 0.26.0. 0.27.0, virtual shifting with the Di2 hood buttons, and 0.27.1,
+  the trainer as the source of all data, both on 2026-12-17. 0.27.1 went out before its
+  first ride on the D500 (rider, 2026-12-17); that ride is on 2026-12-18.
+- **Next:** 0.27.2, gear presets, by 8 Jan (rider, 2026-12-17).
 - **Hardware:** the Van Rysel D500 arrived on 2026-12-16 and is the live trainer, over
   Bluetooth. See [decisions/hardware.md](decisions/hardware.md).
 
@@ -31,7 +30,7 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
 | 0.25.0 | 4 Dec 2026 | Your own rider (**shipped** 1 Dec) |
 | 0.26.0 | 11 Dec 2026 | FTMS Control Point responses and status (1a, 1b); Claude model move; GNOME 51 runtime (**shipped** 16 Dec, plus 0.26.1: the rider's own sounds and night sounds) |
 | 0.27.0 | 8 Jan 2027 | Virtual shifting with the Di2 hood buttons: `sim_parameters()`, gears, D-Fly, keyboard and clicker, HUD (**shipped** 17 Dec) |
-| 0.27.1 | 8 Jan 2027 | The trainer as the source of all data, with a steadied D500 cadence (prepared 17 Dec, released after the 18 Dec ride) |
+| 0.27.1 | 8 Jan 2027 | The trainer as the source of all data, with a steadied D500 cadence (**shipped** 17 Dec, before its first ride) |
 | 0.27.2 | 8 Jan 2027 | Gear presets: chainring, cassette and reference gear in Preferences → Training (moved from 0.27.0, then from 0.27.1, rider 2026-12-17) |
 | 0.28.0 | 15 Jan 2027 | Sounds of passing animals, with distance, pan and Doppler; wind that follows riding speed |
 | 0.29.0 | — | Folded into 0.27.0 (rider, 2026-12-16); later versions keep their numbers and dates |
@@ -141,8 +140,8 @@ Gear presets moved out to 0.27.2 (rider, 2026-12-17), so 0.27.1 holds this one i
    raising FTP while any are in its window; a relayed 0 bpm is no heart rate; the cadence
    steadier waits for 45 readings and follows a chainring change. Awaiting a ride on the
    D500 (2026-12-18), in ERG and on a route, with its power smoothing now turned off.
-   Release prepared on the branch: version, release notes, README (reviewed for 0.27.1).
-   To do after the ride: merge PR #14, run `scripts/preflight.sh v0.27.1`, tag.
+   **Shipped 2026-12-17**, before that ride, at the rider's call. If the ride finds a
+   problem, the fix goes into 0.27.2.
 
 #### 0.27.2: build status
 
