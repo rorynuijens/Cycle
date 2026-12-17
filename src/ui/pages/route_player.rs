@@ -9,6 +9,7 @@ use crate::data::biome::WorldLook;
 use crate::data::ghost::{self, Ghost, NewBest};
 use crate::data::route::Route;
 use crate::data::session::{DataPoint, LiveReadings, ReadingsTracker, Session};
+use crate::devices::ftms::SimParameters;
 use crate::devices::manager::DeviceCommand;
 use crate::training::auto_pause::{self, AutoPause, RideState};
 use crate::training::course_cues::{self, CourseCue};
@@ -16,6 +17,7 @@ use crate::training::engine::{
     is_pedalling, PausedTime, INTENSITY_STEP_PCT, MAX_INTENSITY_PCT, MIN_INTENSITY_PCT,
     PRE_START_SECS,
 };
+use crate::training::gearing::Gearing;
 use crate::training::route_engine::{self, RouteEngine};
 use crate::ui::overlay::{CourseReadings, RideOverlay};
 use crate::ui::pages::route_immersion::{Immersion, Parts};
@@ -1136,9 +1138,12 @@ impl RoutePlayerPage {
         // minute is not saved as a ridden one — see `PausedTime`.
         let paused_time = Rc::new(RefCell::new(PausedTime::default()));
         let elapsed_secs = Rc::new(Cell::new(0u32));
-        // Grade last sent to the trainer — SIM commands go out only on a real
+        // The road last sent to the trainer — SIM commands go out only on a real
         // change (or as a periodic keepalive), not every tick.
-        let last_sent_grade = Rc::new(Cell::new(f32::NAN));
+        let last_sent_sim: Rc<Cell<Option<SimParameters>>> = Rc::new(Cell::new(None));
+        // The gear in use as a factor on the trainer's own feel (1.0 = reference gear).
+        // Read each tick; the shift inputs set it (`training::gearing::Gearing`).
+        let gear_factor = Rc::new(Cell::new(Gearing::default().factor()));
 
         // ── "Start Now" — skip the pre-start wait ────────────────────────────
         // The same banner says "Resume Now" while auto-paused. Stamping the
@@ -1174,7 +1179,7 @@ impl RoutePlayerPage {
             let paused_time_c = Rc::clone(&paused_time);
             let cmd_tx_c = cmd_tx.clone();
             let sim_capable_c = Rc::clone(&sim_capable);
-            let last_sent_grade_c = Rc::clone(&last_sent_grade);
+            let last_sent_sim_c = Rc::clone(&last_sent_sim);
             *page.pause_cb.borrow_mut() = Some(Rc::new(move || {
                 let is_paused = !paused_c.get();
                 paused_c.set(is_paused);
@@ -1186,7 +1191,7 @@ impl RoutePlayerPage {
                     let _ = cmd_tx_c.try_send(route_engine::release_command(sim_capable_c.get()));
                     // And send the road again on the first tick back rather
                     // than waiting for the keepalive.
-                    last_sent_grade_c.set(f32::NAN);
+                    last_sent_sim_c.set(None);
                     pause_btn.set_icon_name("media-playback-start-symbolic");
                     pause_btn.set_tooltip_text(Some("Resume ride"));
                 } else {
@@ -1395,19 +1400,24 @@ impl RoutePlayerPage {
                 // and their live dial, and capped at their trainer's usable
                 // maximum. Virtual speed still comes from the true gradient —
                 // both change how the climb feels, not how fast the route goes by.
-                let send_grade = route_engine::grade_for_trainer(
+                // The gear then scales it after the slew, so a shift bites at once.
+                let params = route_engine::sim_parameters(
                     engine.borrow().trainer_grade_percent(),
                     sim_difficulty.get(),
                     dial,
                     sim_max_grade.get(),
+                    gear_factor.get(),
                 );
-                // Send the grade on a ≥0.1% change, with a 5 s keepalive.
-                let last = last_sent_grade.get();
-                if (send_grade - last).abs() >= 0.1 || last.is_nan() || elapsed.is_multiple_of(5) {
-                    let _ = cmd_tx.try_send(DeviceCommand::SetSimulation {
-                        grade_percent: send_grade,
-                    });
-                    last_sent_grade.set(send_grade);
+                // Send on any change of the road — a shift on a flat road moves only
+                // the coefficients — with a 5 s keepalive.
+                let last = last_sent_sim.get();
+                if route_engine::sim_needs_sending(
+                    last.as_ref(),
+                    &params,
+                    elapsed.is_multiple_of(5),
+                ) {
+                    let _ = cmd_tx.try_send(DeviceCommand::SetSimulation { params });
+                    last_sent_sim.set(Some(params));
                 }
                 speed_ms
             } else {

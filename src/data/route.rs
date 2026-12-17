@@ -6,8 +6,12 @@ use std::path::Path;
 // Physics model constants shared by `power_at` and `speed_from_power`.
 const G: f32 = 9.81; // gravitational acceleration m/s²
 const RHO: f32 = 1.22; // air density kg/m³
-const CRR: f32 = 0.004; // rolling resistance coefficient
+pub const CRR: f32 = 0.004; // rolling resistance coefficient
 const CDA: f32 = 0.32; // combined drag area m²
+
+/// The wind resistance coefficient the trainer must be told, in kg/m: ½·ρ·CdA, the same drag
+/// `resistance_n` applies (≈ 0.195). The trainer and the app's physics must agree on it.
+pub const CW_KG_PER_M: f32 = 0.5 * RHO * CDA;
 
 /// Half-width of the window used to measure gradient, in metres.
 const GRADIENT_WINDOW_M: f32 = 25.0;

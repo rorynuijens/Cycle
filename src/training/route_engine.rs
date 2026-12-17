@@ -2,6 +2,8 @@
 
 use crate::data::bends;
 use crate::data::route::Route;
+use crate::devices::ftms::{SimParameters, FTMS_CRR_MAX, FTMS_CW_MAX};
+use crate::training::gearing::{MAX_GEAR_FACTOR, MIN_GEAR_FACTOR};
 
 /// Maximum change in the grade sent to the trainer, in percentage points per second.
 ///
@@ -35,13 +37,64 @@ pub fn grade_for_trainer(
     grade.clamp(-cap, cap)
 }
 
+/// What the trainer is told about the road in SIM mode, in the gear in use.
+///
+/// `trainer_grade_pct` is the *already slewed* grade (see `RouteEngine::trainer_grade_percent`):
+/// the gear factor is applied after the 1 %/s slew, so a shift bites at once instead of
+/// ramping in. In a gear `gear_factor` times the reference one the trainer must resist at its
+/// speed `v` as the road would at `k·v`, with the force scaled by `k` to keep the power equal
+/// (`F_trainer·v = F(k·v)·k·v`). So grade and Crr scale with `k`, Cw with `k³`. That identity
+/// holds only at 100 % difficulty with no grade cap, no 55 km/h limit and no bend braking.
+///
+/// Each value is held inside what its field carries, so a big gear can no longer wrap
+/// the trainer's uint8 coefficients; a gear factor that is NaN is read as the reference gear.
+pub fn sim_parameters(
+    trainer_grade_pct: f32,
+    difficulty: f32,
+    dial: f32,
+    max_grade_pct: f32,
+    gear_factor: f32,
+) -> SimParameters {
+    let k = if gear_factor.is_finite() {
+        gear_factor.clamp(MIN_GEAR_FACTOR, MAX_GEAR_FACTOR)
+    } else {
+        1.0
+    };
+    // One clamp, after every factor: the cap is the trainer's own usable maximum.
+    let grade_percent = grade_for_trainer(trainer_grade_pct, difficulty, dial * k, max_grade_pct);
+    SimParameters {
+        wind_ms: 0.0,
+        grade_percent,
+        crr: (crate::data::route::CRR * k).min(FTMS_CRR_MAX),
+        cw_kg_per_m: (crate::data::route::CW_KG_PER_M * k * k * k).min(FTMS_CW_MAX),
+    }
+}
+
+/// Should these parameters go to the trainer? Yes when the road changed in any field — a grade
+/// step of at least 0.1 %, or a different Crr, Cw or wind, which is all a shift changes on a flat
+/// road — when nothing was sent yet, or on the keepalive.
+pub fn sim_needs_sending(
+    last: Option<&SimParameters>,
+    new: &SimParameters,
+    keepalive: bool,
+) -> bool {
+    let Some(last) = last else { return true };
+    keepalive
+        || (new.grade_percent - last.grade_percent).abs() >= 0.1
+        || new.crr != last.crr
+        || new.cw_kg_per_m != last.cw_kg_per_m
+        || new.wind_ms != last.wind_ms
+}
+
 /// The command that lets the trainer go when a route ride pauses or ends — a
 /// flat road in SIM, no target in ERG emulation. A trainer holds whatever it
 /// was last told, so without this the rider steps off a climb still set.
 pub fn release_command(sim: bool) -> crate::devices::manager::DeviceCommand {
     use crate::devices::manager::DeviceCommand;
     if sim {
-        DeviceCommand::SetSimulation { grade_percent: 0.0 }
+        DeviceCommand::SetSimulation {
+            params: SimParameters::flat(),
+        }
     } else {
         DeviceCommand::SetTargetPower { watts: 0 }
     }
@@ -347,12 +400,109 @@ mod tests {
     // and `f32::clamp` panics when its bounds are backwards or NaN — on the
     // first tick of a route ride, losing it.
 
+    // ── Gears: what the trainer is told ─────────────────────────────────────
+
+    #[test]
+    fn should_send_the_plain_road_in_the_reference_gear() {
+        let p = sim_parameters(6.0, 1.0, 1.0, 15.0, 1.0);
+        assert_eq!(p, SimParameters::at_grade(6.0));
+    }
+
+    #[test]
+    fn should_scale_grade_and_crr_by_k_and_cw_by_k_cubed() {
+        let base = SimParameters::at_grade(4.0);
+        let p = sim_parameters(4.0, 1.0, 1.0, 15.0, 1.5);
+        assert_eq!(p.grade_percent, 6.0);
+        assert_eq!(p.crr, base.crr * 1.5);
+        assert_eq!(p.cw_kg_per_m, base.cw_kg_per_m * 1.5 * 1.5 * 1.5);
+    }
+
+    #[test]
+    fn should_hold_the_power_identity_in_the_aero_term() {
+        // F_trainer(v)·v = F_road(k·v)·k·v: Cw·k³·v² against Cw·(k·v)²·k.
+        let (k, v) = (1.25_f32, 8.0_f32);
+        let p = sim_parameters(0.0, 1.0, 1.0, 15.0, k);
+        let trainer = p.cw_kg_per_m * v * v * v;
+        let road = crate::data::route::CW_KG_PER_M * (k * v) * (k * v) * (k * v);
+        assert!((trainer - road).abs() < road * 1e-5, "{trainer} vs {road}");
+    }
+
+    #[test]
+    fn should_apply_the_gear_after_the_slew_so_a_shift_bites_at_once() {
+        // The slewed grade is still 2 % although the road ahead is steeper; a shift scales
+        // that 2 % immediately rather than waiting for the ramp.
+        let p = sim_parameters(2.0, 1.0, 1.0, 15.0, 1.5);
+        assert_eq!(p.grade_percent, 3.0);
+    }
+
+    #[test]
+    fn should_cap_grade_after_the_gear_not_before() {
+        // 20 % road, 0.5 gear, cap 15 %: 10 %, not 15 % halved.
+        let p = sim_parameters(20.0, 1.0, 1.0, 15.0, 0.5);
+        assert_eq!(p.grade_percent, 10.0);
+        // And a big gear cannot push past the trainer's maximum.
+        let p = sim_parameters(12.0, 1.0, 1.0, 15.0, 1.5);
+        assert_eq!(p.grade_percent, 15.0);
+    }
+
+    #[test]
+    fn should_clamp_cw_at_the_field_ceiling_from_k_2_355() {
+        let p = sim_parameters(0.0, 1.0, 1.0, 15.0, MAX_GEAR_FACTOR);
+        assert!(p.cw_kg_per_m <= FTMS_CW_MAX);
+        // Beyond the range the factor itself is clamped, so Cw cannot run away.
+        let p = sim_parameters(0.0, 1.0, 1.0, 15.0, 50.0);
+        assert!(p.cw_kg_per_m <= FTMS_CW_MAX);
+        assert!(p.crr <= FTMS_CRR_MAX);
+    }
+
+    #[test]
+    fn should_read_a_nan_or_infinite_gear_as_the_reference_gear() {
+        assert_eq!(
+            sim_parameters(3.0, 1.0, 1.0, 15.0, f32::NAN),
+            SimParameters::at_grade(3.0)
+        );
+        // Infinity is not finite either.
+        assert_eq!(
+            sim_parameters(3.0, 1.0, 1.0, 15.0, f32::INFINITY),
+            SimParameters::at_grade(3.0)
+        );
+        // A gear below the floor is held at the floor.
+        let p = sim_parameters(10.0, 1.0, 1.0, 15.0, 0.0);
+        assert_eq!(p.grade_percent, 10.0 * MIN_GEAR_FACTOR);
+    }
+
+    #[test]
+    fn should_send_when_a_shift_changes_only_the_coefficients_on_a_flat_road() {
+        // The lag found in review: at 0 % a shift moves neither grade nor the 0.1 % threshold.
+        let last = sim_parameters(0.0, 1.0, 1.0, 15.0, 1.0);
+        let shifted = sim_parameters(0.0, 1.0, 1.0, 15.0, 1.2);
+        assert_eq!(shifted.grade_percent, last.grade_percent);
+        assert!(sim_needs_sending(Some(&last), &shifted, false));
+    }
+
+    #[test]
+    fn should_not_resend_an_unchanged_road_between_keepalives() {
+        let p = sim_parameters(3.0, 1.0, 1.0, 15.0, 1.0);
+        assert!(!sim_needs_sending(Some(&p), &p, false));
+        assert!(sim_needs_sending(Some(&p), &p, true));
+        assert!(sim_needs_sending(None, &p, false));
+    }
+
+    #[test]
+    fn should_resend_at_a_grade_step_of_exactly_a_tenth() {
+        let last = SimParameters::at_grade(3.0);
+        let just_under = SimParameters::at_grade(3.0999);
+        let at_tenth = SimParameters::at_grade(3.125); // exact in binary
+        assert!(!sim_needs_sending(Some(&last), &just_under, false));
+        assert!(sim_needs_sending(Some(&last), &at_tenth, false));
+    }
+
     #[test]
     fn should_release_a_sim_trainer_onto_a_flat_road() {
         use crate::devices::manager::DeviceCommand;
         assert!(matches!(
             release_command(true),
-            DeviceCommand::SetSimulation { grade_percent } if grade_percent == 0.0
+            DeviceCommand::SetSimulation { params } if params == SimParameters::flat()
         ));
     }
 

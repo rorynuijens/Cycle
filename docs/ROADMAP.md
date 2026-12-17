@@ -97,6 +97,18 @@ Traps already found while reviewing the brief:
 - Leave room in `sim_parameters()` for wind. It's wanted later as a game element, not as a
   realism setting.
 
+#### 0.27.0: build status
+
+1. **Core: built on `feat/virtual-shifting-core`, not yet compiled in the full crate.**
+   `training/gearing.rs` (12-speed road gearing, shift up/down, factor), `sim_parameters()`
+   and `sim_needs_sending()` in `route_engine.rs`, and `SimParameters` through to the FTMS
+   command. The gear factor is applied after the slew; SIM goes out on any change of the road,
+   which fixes the flat-road lag. Cw now matches the app's physics (0.195, sent as 0.20 in the
+   field's 0.01 step) instead of 0.51, so resistance in the reference gear is lighter than
+   before. Gear factor is held at 1.0 until the inputs exist.
+2. **Still to build:** keyboard and clicker input, Di2 hood buttons over D-Fly (unverified on
+   hardware), HUD, presets, README and metainfo.
+
 #### 0.28.0: passing animals and speed wind (15 Jan 2027)
 
 Two items, in this order. If the week gets tight, the wind is the one to drop.

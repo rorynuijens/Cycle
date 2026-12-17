@@ -365,17 +365,62 @@ pub fn request_control_command() -> Vec<u8> {
     vec![0x00]
 }
 
+/// Largest rolling-resistance coefficient the FTMS field can carry: uint8 × 0.0001.
+pub const FTMS_CRR_MAX: f32 = 0.0255;
+
+/// Largest wind-resistance coefficient the FTMS field can carry: uint8 × 0.01 kg/m.
+pub const FTMS_CW_MAX: f32 = 2.55;
+
+/// What the trainer is told about the road: the four fields of FTMS opcode 0x11.
+///
+/// A trainer holds whatever it was last sent, so two values that differ in *any* field are
+/// different roads — a gear change on a flat road moves `crr` and `cw_kg_per_m` while the
+/// grade stays at 0 %.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SimParameters {
+    /// Head wind in m/s (negative is a tail wind). Zero until wind becomes a game element.
+    pub wind_ms: f32,
+    /// Road grade in percent.
+    pub grade_percent: f32,
+    /// Rolling resistance coefficient.
+    pub crr: f32,
+    /// Wind resistance coefficient in kg/m.
+    pub cw_kg_per_m: f32,
+}
+
+impl SimParameters {
+    /// The road at `grade_percent` in the app's own physics, in the reference gear.
+    pub fn at_grade(grade_percent: f32) -> Self {
+        Self {
+            wind_ms: 0.0,
+            grade_percent,
+            crr: crate::data::route::CRR,
+            cw_kg_per_m: crate::data::route::CW_KG_PER_M,
+        }
+    }
+
+    /// A flat road — the one the trainer is released onto.
+    pub fn flat() -> Self {
+        Self::at_grade(0.0)
+    }
+}
+
 /// OpCode 0x11 — Set Indoor Bike Simulation Parameters (SIM mode).
 ///
 /// Field layout: wind speed (sint16, 0.001 m/s), grade (sint16, 0.01 %),
 /// rolling resistance coefficient (uint8, 0.0001), wind resistance
-/// coefficient (uint8, 0.01 kg/m). Wind is fixed at zero; Crr/CdA match the
-/// virtual-speed physics model in `data::route` (0.004 / ~0.51 kg/m).
-/// Grade is clamped to ±20 % — never trust raw route data (CLAUDE.md §5.1).
-pub fn set_simulation_command(grade_percent: f32) -> Vec<u8> {
-    let grade = (grade_percent.clamp(-20.0, 20.0) * 100.0).round() as i16;
+/// coefficient (uint8, 0.01 kg/m). Everything is clamped to what its field can carry:
+/// grade to ±20 %, Crr and Cw to their uint8 ranges — never trust raw route data
+/// (CLAUDE.md §5.1). Cw has a 0.01 kg/m step, so the app's 0.195 goes out as 0.20.
+pub fn set_simulation_command(params: &SimParameters) -> Vec<u8> {
+    let wind = (params.wind_ms.clamp(-32.0, 32.0) * 1000.0).round() as i16;
+    let grade = (params.grade_percent.clamp(-20.0, 20.0) * 100.0).round() as i16;
+    // `as u8` saturates and sends NaN to 0, so a garbage coefficient can't wrap.
+    let crr = (params.crr.clamp(0.0, FTMS_CRR_MAX) / 0.0001).round() as u8;
+    let cw = (params.cw_kg_per_m.clamp(0.0, FTMS_CW_MAX) / 0.01).round() as u8;
+    let w = wind.to_le_bytes();
     let g = grade.to_le_bytes();
-    vec![0x11, 0x00, 0x00, g[0], g[1], 40, 51]
+    vec![0x11, w[0], w[1], g[0], g[1], crr, cw]
 }
 
 /// OpCode 0x07 — Start or Resume.
@@ -773,10 +818,10 @@ mod tests {
 
     #[test]
     fn should_build_simulation_command_for_positive_grade() {
-        // 6% → 600 (0x0258 LE); wind 0; Crr 40; Cw 51
+        // 6% → 600 (0x0258 LE); wind 0; Crr 40; Cw 0.195 → 20 (the field's 0.01 step)
         assert_eq!(
-            set_simulation_command(6.0),
-            vec![0x11, 0x00, 0x00, 0x58, 0x02, 40, 51]
+            set_simulation_command(&SimParameters::at_grade(6.0)),
+            vec![0x11, 0x00, 0x00, 0x58, 0x02, 40, 20]
         );
     }
 
@@ -784,8 +829,8 @@ mod tests {
     fn should_build_simulation_command_for_descent() {
         // −5% → −500 as i16 LE = 0x0C 0xFE
         assert_eq!(
-            set_simulation_command(-5.0),
-            vec![0x11, 0x00, 0x00, 0x0C, 0xFE, 40, 51]
+            set_simulation_command(&SimParameters::at_grade(-5.0)),
+            vec![0x11, 0x00, 0x00, 0x0C, 0xFE, 40, 20]
         );
     }
 
@@ -793,14 +838,60 @@ mod tests {
     fn should_clamp_simulation_grade_to_plus_minus_20_percent() {
         // 45% clamps to 20% → 2000 (0x07D0 LE)
         assert_eq!(
-            set_simulation_command(45.0),
-            vec![0x11, 0x00, 0x00, 0xD0, 0x07, 40, 51]
+            set_simulation_command(&SimParameters::at_grade(45.0)),
+            vec![0x11, 0x00, 0x00, 0xD0, 0x07, 40, 20]
         );
         // −45% clamps to −20% → −2000 as i16 LE = 0x30 0xF8
         assert_eq!(
-            set_simulation_command(-45.0),
-            vec![0x11, 0x00, 0x00, 0x30, 0xF8, 40, 51]
+            set_simulation_command(&SimParameters::at_grade(-45.0)),
+            vec![0x11, 0x00, 0x00, 0x30, 0xF8, 40, 20]
         );
+    }
+
+    #[test]
+    fn should_send_the_apps_own_wind_resistance_not_the_old_051() {
+        // The app's physics is ½·1.22·0.32 = 0.1952 kg/m; the field steps in 0.01.
+        let cmd = set_simulation_command(&SimParameters::flat());
+        assert_eq!(cmd[6], 20);
+    }
+
+    #[test]
+    fn should_clamp_crr_and_cw_to_their_uint8_fields() {
+        // Crr 0.0255 = 255 × 0.0001 and Cw 2.55 = 255 × 0.01 are the field ceilings.
+        let big = SimParameters {
+            crr: 1.0,
+            cw_kg_per_m: 99.0,
+            ..SimParameters::flat()
+        };
+        let cmd = set_simulation_command(&big);
+        assert_eq!((cmd[5], cmd[6]), (255, 255));
+        let nan = SimParameters {
+            crr: f32::NAN,
+            cw_kg_per_m: f32::NAN,
+            ..SimParameters::flat()
+        };
+        let cmd = set_simulation_command(&nan);
+        assert_eq!((cmd[5], cmd[6]), (0, 0));
+    }
+
+    #[test]
+    fn should_encode_wind_in_thousandths_of_a_metre_per_second() {
+        let p = SimParameters {
+            wind_ms: -1.5,
+            ..SimParameters::flat()
+        };
+        let cmd = set_simulation_command(&p);
+        assert_eq!(i16::from_le_bytes([cmd[1], cmd[2]]), -1500);
+    }
+
+    #[test]
+    fn should_treat_a_gear_change_on_a_flat_road_as_a_different_road() {
+        let a = SimParameters::flat();
+        let b = SimParameters {
+            crr: a.crr * 1.5,
+            ..a
+        };
+        assert_ne!(a, b);
     }
 
     #[test]
@@ -909,7 +1000,7 @@ mod property_tests {
         /// for every grade a route could hand it — NaN and infinity included.
         #[test]
         fn should_clamp_every_simulation_grade(grade in any_grade()) {
-            let cmd = set_simulation_command(grade);
+            let cmd = set_simulation_command(&SimParameters::at_grade(grade));
             prop_assert_eq!(cmd.len(), 7);
             let encoded = i16::from_le_bytes([cmd[3], cmd[4]]);
             prop_assert!((-2000..=2000).contains(&encoded), "grade encoded as {}", encoded);

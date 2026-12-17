@@ -17,9 +17,10 @@ use crate::devices::ant::{AntCommand, AntDevice};
 use crate::devices::ftms::{
     parse_csc_measurement, parse_cycling_power_measurement, parse_hr_measurement,
     parse_indoor_bike_data, set_simulation_command, set_target_power_command, CrankCadence,
-    CONTROL_POINT_UUID, CSC_MEASUREMENT_UUID, CSC_SERVICE_UUID, CYCLING_POWER_MEASUREMENT_UUID,
-    CYCLING_POWER_SERVICE_UUID, FTMS_SERVICE_UUID, HR_MEASUREMENT_UUID, HR_SERVICE_UUID,
-    INDOOR_BIKE_DATA_UUID, MAX_ERG_TARGET_W, MAX_PLAUSIBLE_POWER_W,
+    SimParameters, CONTROL_POINT_UUID, CSC_MEASUREMENT_UUID, CSC_SERVICE_UUID,
+    CYCLING_POWER_MEASUREMENT_UUID, CYCLING_POWER_SERVICE_UUID, FTMS_SERVICE_UUID,
+    HR_MEASUREMENT_UUID, HR_SERVICE_UUID, INDOOR_BIKE_DATA_UUID, MAX_ERG_TARGET_W,
+    MAX_PLAUSIBLE_POWER_W,
 };
 use crate::devices::ftms_control::{
     parse_control_response, parse_machine_status, take_control, ControlAction, ControlMessage,
@@ -41,10 +42,10 @@ pub enum DeviceCommand {
     SetTargetPower {
         watts: u16,
     },
-    /// SIM mode: set the simulated road gradient in percent. The trainer adjusts
-    /// resistance to the grade and the rider's power determines virtual speed.
+    /// SIM mode: set the simulated road — grade, rolling and wind resistance, wind. The
+    /// trainer adjusts resistance to it and the rider's power determines virtual speed.
     SetSimulation {
-        grade_percent: f32,
+        params: SimParameters,
     },
     /// Enable or disable ERG mode (automatic resistance control) for the connected trainer.
     SetErgMode(bool),
@@ -725,18 +726,25 @@ impl DeviceManager {
                             }
                         }
 
-                        DeviceCommand::SetSimulation { grade_percent } => {
+                        DeviceCommand::SetSimulation { params } => {
                             // Forward to the ANT trainer (it applies the grade only when
                             // connected and resistance control is enabled).
                             let _ = ant_tx.send(
-                                crate::devices::ant::AntCommand::SetTrackResistance(grade_percent),
+                                crate::devices::ant::AntCommand::SetTrackResistance(
+                                    params.grade_percent,
+                                ),
                             );
                             // Same kill switch as ERG: erg_enabled is the user's
                             // "automatic resistance" toggle.
                             if erg_enabled {
                                 if let (Some(ref p), Some(ref ch)) = (&trainer, &ctrl_char) {
-                                    tracing::debug!("SIM grade: {grade_percent:.1}%");
-                                    let cmd = set_simulation_command(grade_percent);
+                                    tracing::debug!(
+                                        "SIM grade {:.1}%, crr {:.4}, cw {:.3}",
+                                        params.grade_percent,
+                                        params.crr,
+                                        params.cw_kg_per_m
+                                    );
+                                    let cmd = set_simulation_command(&params);
                                     if let Err(e) =
                                         p.write(ch, &cmd, WriteType::WithoutResponse).await
                                     {
