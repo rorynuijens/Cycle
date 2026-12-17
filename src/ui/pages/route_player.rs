@@ -558,7 +558,7 @@ impl RoutePlayerPage {
         let (gear_box, gear_label) =
             metric_column("Gear", None, "—", &["title-2", "numeric"], GEAR_DIGITS);
         gear_box.set_tooltip_text(Some(
-            "Virtual gear, 1 is the easiest — shift with the hood buttons, or [ and ]",
+            "Virtual gear, 1 is the easiest — shift with the hood buttons, [ and ], or a clicker",
         ));
         secondary_grid.attach(&hr_box, 0, 0, 1, 1);
         secondary_grid.attach(&cadence_box, 1, 0, 1, 1);
@@ -943,14 +943,16 @@ impl RoutePlayerPage {
         apply_shift(&self.gearing, &self.gear_label, &self.shift_cb, shift);
     }
 
-    /// Bind `]` to a harder gear and `[` to an easier one — for a ride without the Di2,
-    /// or with its battery flat. Global and mapped-checked, like the intensity keys.
+    /// Bind `]` and Page Down to a harder gear, `[` and Page Up to an easier one — for a
+    /// ride without the Di2, or with its battery flat. A presentation clicker sends Page
+    /// Up and Page Down, its "next" button the harder gear, as right is on the hoods.
+    /// Global and mapped-checked, like the intensity keys.
     fn add_gear_shortcuts(root: &gtk::Box, shift: impl Fn(Shift) + Clone + 'static) {
         let controller = gtk::ShortcutController::new();
         controller.set_scope(gtk::ShortcutScope::Global);
         for (keys, direction) in [
-            ("bracketleft", Shift::Easier),
-            ("bracketright", Shift::Harder),
+            ("bracketleft|Page_Up", Shift::Easier),
+            ("bracketright|Page_Down", Shift::Harder),
         ] {
             let Some(trigger) = gtk::ShortcutTrigger::parse_string(keys) else {
                 tracing::warn!("Could not parse gear shortcut '{keys}'");

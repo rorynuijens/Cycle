@@ -104,7 +104,7 @@ Run this whenever you like. It updates Tour du Salon along with everything else 
 Every [release](https://github.com/rorynuijens/Cycle/releases) also has a `.flatpak` file attached. Download it and run:
 
 ```bash
-flatpak install ./cycle-0.26.1.flatpak
+flatpak install ./cycle-0.27.0.flatpak
 ```
 
 This is handy for a machine that cannot reach the repository, but it is a one-off: `flatpak update` will not find new versions, so you have to repeat the download for each release. The repository in step 1 is the better option if it works for you.
@@ -136,6 +136,7 @@ Tour du Salon communicates with BLE devices using standard GATT profiles:
 - **Power meters** — Cycling Power Service (CPS). Read-only; power data is recorded but the meter cannot be commanded. With a smart trainer connected as well, the meter's power and cadence are used instead of the trainer's own.
 - **Heart rate monitors** — Heart Rate Service (HRS). Supports both 8-bit and 16-bit HR measurement formats.
 - **Cadence sensors** — Cycling Speed and Cadence Service (CSC), crank revolution data.
+- **Shimano Di2 shifters** — the hood buttons, read from the rear derailleur's own Bluetooth (D-Fly), shift the virtual gears. Pair the derailleur in GNOME Settings → Bluetooth first, and assign the hood buttons to D-Fly channels 1 (left) and 2 (right) in Shimano's E-TUBE app.
 
 Trainers that expose no usable BLE interface are supported over **ANT+**: with a USB ANT+ stick, Tour du Salon drives FE-C trainers with full ERG and SIM control plus power and speed readings.
 
@@ -150,6 +151,8 @@ Workouts can be paused and resumed. Ending a workout early saves the recorded po
 ### Route rides (SIM mode)
 
 GPX routes can be ridden in simulation mode: the trainer's resistance follows the route's gradient, and the rider's measured power is converted to a virtual speed through a road-cycling physics model — ease off on a climb and the climb takes longer. The route player shows live gradient, virtual speed, position on the elevation profile, and distance remaining. Without a controllable trainer, route rides fall back to ERG emulation: power targets computed from the gradient at a fixed assumed speed.
+
+**Virtual shifting.** On a trainer with a single sprocket, such as a Zwift Cog, the app emulates a 12-speed road drivetrain (50 × 11–34) by changing what it tells the trainer about the road. Gear 7, the 17, feels like plain SIM; easier and harder gears change the resistance at the same speed as they would on a real bike, so you can hold your cadence up a climb or push on along the flat. Shift with the Di2 hood buttons (right harder, left easier; holding one keeps shifting, a gear a second), with `]` and `[`, or with a presentation clicker's Page Down and Page Up. The gear shows beside cadence on the route page and on the 3D view's display, and every ride starts in gear 7.
 
 ### 3D view and ambient sound
 
@@ -235,7 +238,10 @@ The application assumes familiarity with power-based training concepts: FTP, TSS
 
 ### Simulation
 
-- There is no virtual shifting yet. On a trainer with a single sprocket, such as a Zwift Cog, climbs are ridden in one gear; Preferences → Training → Trainer Difficulty makes them easier.
+- The virtual drivetrain is fixed at 50 × 11–34 for now; choosing your own chainring and cassette comes in 0.27.1.
+- Virtual shifting works in route rides with a controllable trainer only, not in ERG workouts or the ERG fallback.
+- After the shifters connect, the first press of a hood button is not acted on: the derailleur keeps its button counters across connections, so the first message can't say which press is new.
+- The Di2 hood buttons need the derailleur paired with this computer; the app asks you to pair it when it keeps dropping the connection, but does not pair it itself.
 - The SIM physics model is simplified: fixed air density, rolling resistance, and drag area, with no wind, drafting, or surface changes. Rider weight comes from the athlete profile.
 
 ### AI integration
@@ -270,4 +276,4 @@ Bundled assets keep their own terms, all of which allow this: the ambient sounds
 public domain (`data/sounds/CREDITS.md`), the Fredoka font is under the SIL Open Font License 1.1
 (`data/fonts/`), and the GNOME icon kit icons are CC0 (`data/icons/symbolic/README.md`).
 
-<!-- readme-reviewed-for: 0.26.1 -->
+<!-- readme-reviewed-for: 0.27.0 -->

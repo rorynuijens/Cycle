@@ -11,11 +11,12 @@ there will be a 1.0 has not been decided.
 The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled on
 2026-12-01.
 
-## Status (2026-12-16)
+## Status (2026-12-17)
 
 - **Shipped:** 0.26.0 and 0.26.1, both on 2026-12-16. 0.26.1 holds the rider's own sounds,
   which just missed 0.26.0.
-- **Next:** 0.27.0, virtual shifting, by 8 Jan.
+- **Next:** 0.27.0, virtual shifting with the Di2 hood buttons, prepared on 2026-12-17 and
+  ridden by the rider. Gear presets moved to 0.27.1, by 8 Jan (rider, 2026-12-17).
 - **Hardware:** the Van Rysel D500 arrived on 2026-12-16 and is the live trainer, over
   Bluetooth. See [decisions/hardware.md](decisions/hardware.md).
 
@@ -27,7 +28,8 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
 | 0.24.0 | 27 Nov 2026 | Weather and time of day (**shipped**) |
 | 0.25.0 | 4 Dec 2026 | Your own rider (**shipped** 1 Dec) |
 | 0.26.0 | 11 Dec 2026 | FTMS Control Point responses and status (1a, 1b); Claude model move; GNOME 51 runtime (**shipped** 16 Dec, plus 0.26.1: the rider's own sounds and night sounds) |
-| 0.27.0 | 8 Jan 2027 | Virtual shifting with the Di2 hood buttons: `sim_parameters()`, gears, D-Fly, keyboard and clicker, HUD, presets |
+| 0.27.0 | 8 Jan 2027 | Virtual shifting with the Di2 hood buttons: `sim_parameters()`, gears, D-Fly, keyboard and clicker, HUD (prepared 17 Dec) |
+| 0.27.1 | 8 Jan 2027 | Gear presets: chainring, cassette and reference gear in Preferences → Training (moved from 0.27.0, rider 2026-12-17) |
 | 0.28.0 | 15 Jan 2027 | Sounds of passing animals, with distance, pan and Doppler; wind that follows riding speed |
 | 0.29.0 | — | Folded into 0.27.0 (rider, 2026-12-16); later versions keep their numbers and dates |
 | 0.30.0 | 22 Jan 2027 | Spin-down (1c), power match (1d), FIT/TCX course import (3d) |
@@ -115,8 +117,13 @@ Traps already found while reviewing the brief:
    a link only sets the starting point (the first press after a connect is lost).
 3. **Gear in the 3D HUD: built.** A Gear tile under Cadence, with a ladder of one bar per gear
    lit up to the one in use; the Ghost tile moves down a slot.
-4. **Still to build:** presets, README and metainfo. Clicker input only if the rider asks
-   for it.
+4. **Clicker: built, not tried on a clicker.** Page Down shifts harder and Page Up easier,
+   beside `]` and `[`.
+5. **README and metainfo: done** for 0.27.0.
+6. **Gear presets: moved to 0.27.1** (rider, 2026-12-17), built as the brief asks: chainring
+   and cassette presets in Preferences → Training, and the reference gear that matches the
+   real Cog. With two hood buttons there is no front shift, so a two-ring preset needs a
+   decision on how to reach the second ring.
 
 #### 0.28.0: passing animals and speed wind (15 Jan 2027)
 
