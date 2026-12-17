@@ -91,6 +91,24 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.27.1" date="2026-12-18">
+      <description>
+        <p>The trainer is the source of all data:</p>
+        <ul>
+          <li>With a smart trainer connected, its power and cadence are used. A
+              power meter or cadence sensor fills in only what the trainer does
+              not send, such as heart rate, or stands in if it goes quiet.</li>
+          <li>A Bluetooth trainer's cadence is worked out from its speed, so the
+              Van Rysel D500's cadence no longer jumps to double for seconds at a
+              time.</li>
+          <li>The FTP check-in no longer counts intervals whose power is exactly
+              the ERG target, as a trainer that smooths its power reports it, and
+              will not suggest raising FTP on them.</li>
+          <li>A trainer that sends a heart rate of 0 no longer hides the heart
+              rate from your strap.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.27.0" date="2026-12-17">
       <description>
         <p>Virtual shifting:</p>

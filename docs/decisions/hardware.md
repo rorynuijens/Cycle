@@ -38,7 +38,7 @@
   shifts once as it begins and once more each second it is held (the rider's choices,
   2026-12-17). The `[` / `]` keys do the same, for a ride without the Di2. The gear shows as
   a reading beside cadence, with no mouse buttons for it (2026-12-17).
-- **Gear presets come in 0.27.1** (2026-12-17), as the brief describes: chainring and
+- **Gear presets come in 0.27.2** (2026-12-17; moved from 0.27.1 the same day), as the brief describes: chainring and
   cassette in Preferences → Training, and the reference gear. Until then the drivetrain is a
   fixed 50 × 11–34 with the 17 as reference. Page Up / Page Down from a presentation clicker
   shift too: Page Down, the clicker's "next", is harder.
