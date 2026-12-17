@@ -9,6 +9,7 @@ use crate::data::biome::WorldLook;
 use crate::data::ghost::{self, Ghost, NewBest};
 use crate::data::route::Route;
 use crate::data::session::{DataPoint, LiveReadings, ReadingsTracker, Session};
+use crate::devices::dfly::Shift;
 use crate::devices::ftms::SimParameters;
 use crate::devices::manager::DeviceCommand;
 use crate::training::auto_pause::{self, AutoPause, RideState};
@@ -85,6 +86,42 @@ const SPEED_DIGITS: i32 = 4;
 const CLIMB_DIGITS: i32 = 4;
 /// The gap to the ghost: "−10:00" at the most a rider will see.
 const GAP_DIGITS: i32 = 6;
+/// The gear readout: "12/12" at the widest.
+const GEAR_DIGITS: i32 = 5;
+
+/// Show the gear in use as "7/12", with the chainring and cog it stands for.
+fn show_gear(label: &gtk::Label, gearing: &Gearing) {
+    label.set_label(&format!(
+        "{}/{}",
+        gearing.gear_number(),
+        gearing.gear_count()
+    ));
+    label.set_tooltip_text(Some(&format!(
+        "Gear {} of {}: {} × {}",
+        gearing.gear_number(),
+        gearing.gear_count(),
+        gearing.chainring(),
+        gearing.cog()
+    )));
+}
+
+/// Shift one gear, show it, and send the trainer the new road at once. Past the hardest
+/// or the easiest gear nothing changes and nothing is sent.
+fn apply_shift(gearing: &RefCell<Gearing>, label: &gtk::Label, resend: &ButtonCb, shift: Shift) {
+    let moved = {
+        let mut g = gearing.borrow_mut();
+        match shift {
+            Shift::Harder => g.shift_up(),
+            Shift::Easier => g.shift_down(),
+        }
+    };
+    if !moved {
+        return;
+    }
+    // The borrow is gone before the resend, which reads the gear again.
+    show_gear(label, &gearing.borrow());
+    crate::ui::call_reload(resend);
+}
 
 /// Room left under the look-ahead chart for its distance labels, in pixels.
 const AXIS_HEIGHT: f64 = 14.0;
@@ -266,6 +303,13 @@ pub struct RoutePlayerPage {
     intensity_pct: Rc<Cell<u32>>,
     /// Reads the dial's position, e.g. "90%".
     intensity_label: gtk::Label,
+    /// The virtual gears. Per ride: every ride starts in the reference gear.
+    gearing: Rc<RefCell<Gearing>>,
+    /// Reads the gear in use, e.g. "7/12", in the readings row.
+    gear_label: gtk::Label,
+    /// Sends the road again at once after a shift, rather than at the next tick;
+    /// installed by `start_timer`, which owns what the road is made from.
+    shift_cb: ButtonCb,
     pub last_readings: Rc<RefCell<ReadingsTracker>>,
     end_cb: ButtonCb,
     pause_cb: ButtonCb,
@@ -509,17 +553,25 @@ impl RoutePlayerPage {
             &["title-2", "numeric"],
             CLIMB_DIGITS,
         );
+        // The virtual gear, beside cadence: the two a rider reads together. The hood
+        // buttons and the [ and ] keys shift it.
+        let (gear_box, gear_label) =
+            metric_column("Gear", None, "—", &["title-2", "numeric"], GEAR_DIGITS);
+        gear_box.set_tooltip_text(Some(
+            "Virtual gear, 1 is the easiest — shift with the hood buttons, or [ and ]",
+        ));
         secondary_grid.attach(&hr_box, 0, 0, 1, 1);
         secondary_grid.attach(&cadence_box, 1, 0, 1, 1);
-        secondary_grid.attach(&elapsed_box, 2, 0, 1, 1);
-        secondary_grid.attach(&climb_box, 3, 0, 1, 1);
+        secondary_grid.attach(&gear_box, 2, 0, 1, 1);
+        secondary_grid.attach(&elapsed_box, 3, 0, 1, 1);
+        secondary_grid.attach(&climb_box, 4, 0, 1, 1);
         let (ghost_box, ghost_label) =
             metric_column("Ghost", None, "0:00", &["title-2", "numeric"], GAP_DIGITS);
         ghost_box.set_visible(false);
         ghost_box.set_tooltip_text(Some(
             "How far behind your best ride of this route you are (+) or ahead of it (−)",
         ));
-        secondary_grid.attach(&ghost_box, 4, 0, 1, 1);
+        secondary_grid.attach(&ghost_box, 5, 0, 1, 1);
         above.append(&secondary_grid);
 
         // ── Map and profiles — the slot the workout screen gives its graph ───
@@ -707,6 +759,17 @@ impl RoutePlayerPage {
         }
         Self::add_intensity_shortcuts(&root, dial);
 
+        let gearing = Rc::new(RefCell::new(Gearing::default()));
+        show_gear(&gear_label, &gearing.borrow());
+        let shift_cb: ButtonCb = Rc::new(RefCell::new(None));
+        let shift = {
+            let gearing = Rc::clone(&gearing);
+            let gear_label = gear_label.clone();
+            let shift_cb = Rc::clone(&shift_cb);
+            move |shift: Shift| apply_shift(&gearing, &gear_label, &shift_cb, shift)
+        };
+        Self::add_gear_shortcuts(&root, shift);
+
         Self {
             root,
             countdown_banner,
@@ -747,6 +810,9 @@ impl RoutePlayerPage {
             end_btn,
             intensity_pct,
             intensity_label,
+            gearing,
+            gear_label,
+            shift_cb,
             last_readings: Rc::new(RefCell::new(ReadingsTracker::default())),
             end_cb,
             pause_cb,
@@ -870,6 +936,37 @@ impl RoutePlayerPage {
         };
         self.cue_headline.set_css_classes(classes);
         self.cue_box.set_visible(true);
+    }
+
+    /// Shift the virtual gears: from the Di2 hood buttons, through the device events.
+    pub fn shift(&self, shift: Shift) {
+        apply_shift(&self.gearing, &self.gear_label, &self.shift_cb, shift);
+    }
+
+    /// Bind `]` to a harder gear and `[` to an easier one — for a ride without the Di2,
+    /// or with its battery flat. Global and mapped-checked, like the intensity keys.
+    fn add_gear_shortcuts(root: &gtk::Box, shift: impl Fn(Shift) + Clone + 'static) {
+        let controller = gtk::ShortcutController::new();
+        controller.set_scope(gtk::ShortcutScope::Global);
+        for (keys, direction) in [
+            ("bracketleft", Shift::Easier),
+            ("bracketright", Shift::Harder),
+        ] {
+            let Some(trigger) = gtk::ShortcutTrigger::parse_string(keys) else {
+                tracing::warn!("Could not parse gear shortcut '{keys}'");
+                continue;
+            };
+            let shift = shift.clone();
+            let action = gtk::CallbackAction::new(move |widget, _| {
+                if !widget.is_mapped() {
+                    return glib::Propagation::Proceed;
+                }
+                shift(direction);
+                glib::Propagation::Stop
+            });
+            controller.add_shortcut(gtk::Shortcut::new(Some(trigger), Some(action)));
+        }
+        root.add_controller(controller);
     }
 
     /// Bind `+` and `−` (and their keypad twins) to the intensity dial.
@@ -1141,9 +1238,9 @@ impl RoutePlayerPage {
         // The road last sent to the trainer — SIM commands go out only on a real
         // change (or as a periodic keepalive), not every tick.
         let last_sent_sim: Rc<Cell<Option<SimParameters>>> = Rc::new(Cell::new(None));
-        // The gear in use as a factor on the trainer's own feel (1.0 = reference gear).
-        // Read each tick; the shift inputs set it (`training::gearing::Gearing`).
-        let gear_factor = Rc::new(Cell::new(Gearing::default().factor()));
+        // Every ride starts in the reference gear, whatever the last one ended in.
+        *page.gearing.borrow_mut() = Gearing::default();
+        show_gear(&page.gear_label, &page.gearing.borrow());
 
         // ── "Start Now" — skip the pre-start wait ────────────────────────────
         // The same banner says "Resume Now" while auto-paused. Stamping the
@@ -1198,6 +1295,41 @@ impl RoutePlayerPage {
                     paused_time_c.borrow_mut().resume(now);
                     pause_btn.set_icon_name("media-playback-pause-symbolic");
                     pause_btn.set_tooltip_text(Some("Pause ride"));
+                }
+            }));
+        }
+
+        // ── A shift: send the new road now ───────────────────────────────────
+        // A tick is a second away, and a shift that waits that long feels broken. This
+        // sends the road the next tick would, in the new gear. Nothing here holds the
+        // page: the page holds this.
+        {
+            let engine = Rc::clone(&engine);
+            let gearing = Rc::clone(&page.gearing);
+            let intensity_pct = Rc::clone(&page.intensity_pct);
+            let (sim_difficulty, sim_max_grade) =
+                (Rc::clone(&sim_difficulty), Rc::clone(&sim_max_grade));
+            let (paused, started) = (Rc::clone(&paused), Rc::clone(&started));
+            let (sim_capable, timer_alive) = (Rc::clone(&sim_capable), Rc::clone(&timer_alive));
+            let last_sent_sim = Rc::clone(&last_sent_sim);
+            let cmd_tx = cmd_tx.clone();
+            *page.shift_cb.borrow_mut() = Some(Rc::new(move || {
+                // Paused, the trainer has been let go; before the start, nothing has been
+                // sent; without a trainer there is no road to send. The tick picks the gear
+                // up in every case.
+                if !timer_alive.get() || paused.get() || !started.get() || !sim_capable.get() {
+                    return;
+                }
+                let params = route_engine::sim_parameters(
+                    engine.borrow().trainer_grade_percent(),
+                    sim_difficulty.get(),
+                    intensity_pct.get() as f32 / 100.0,
+                    sim_max_grade.get(),
+                    gearing.borrow().factor(),
+                );
+                if route_engine::sim_needs_sending(last_sent_sim.get().as_ref(), &params, false) {
+                    let _ = cmd_tx.try_send(DeviceCommand::SetSimulation { params });
+                    last_sent_sim.set(Some(params));
                 }
             }));
         }
@@ -1406,7 +1538,7 @@ impl RoutePlayerPage {
                     sim_difficulty.get(),
                     dial,
                     sim_max_grade.get(),
-                    gear_factor.get(),
+                    page.gearing.borrow().factor(),
                 );
                 // Send on any change of the road — a shift on a flat road moves only
                 // the coefficients — with a 5 s keepalive.
@@ -1586,6 +1718,10 @@ impl RoutePlayerPage {
                 to_go_m: (total_dist - distance_m).max(0.0),
                 heart_rate_bpm: readings.heart_rate_bpm,
                 cadence_rpm: readings.cadence_rpm,
+                gear: {
+                    let g = page.gearing.borrow();
+                    Some((g.gear_number(), g.gear_count()))
+                },
                 gradient_pct,
                 elapsed_secs: elapsed,
                 climbed_m: session.borrow().elevation_gain_m().unwrap_or(0.0),

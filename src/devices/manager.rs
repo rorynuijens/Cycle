@@ -14,6 +14,7 @@ use futures::StreamExt;
 
 use crate::data::session::{LiveReadings, ReadingSource};
 use crate::devices::ant::{AntCommand, AntDevice};
+use crate::devices::dfly::{DflyButtons, Shift, DFLY_BUTTONS_UUID, SHIMANO_SERVICE_UUID};
 use crate::devices::ftms::{
     parse_csc_measurement, parse_cycling_power_measurement, parse_hr_measurement,
     parse_indoor_bike_data, set_simulation_command, set_target_power_command, CrankCadence,
@@ -62,6 +63,8 @@ pub enum DeviceType {
     CyclingPowerMeter,
     HeartRateMonitor,
     CadenceSensor,
+    /// Shimano Di2 shifters, heard through the rear derailleur (`devices::dfly`).
+    Shifters,
     Unknown,
 }
 
@@ -73,6 +76,7 @@ impl DeviceType {
             Self::CyclingPowerMeter => "Power meter",
             Self::HeartRateMonitor => "Heart rate monitor",
             Self::CadenceSensor => "Cadence sensor",
+            Self::Shifters => "Shifters",
             Self::Unknown => "Sensor",
         }
     }
@@ -86,6 +90,7 @@ impl DeviceType {
             Self::CyclingPowerMeter => "speedometer-symbolic",
             Self::HeartRateMonitor => "heart-symbolic",
             Self::CadenceSensor => "rotate-cw-symbolic",
+            Self::Shifters => "emblem-system-symbolic",
             Self::Unknown => "bluetooth-symbolic",
         }
     }
@@ -96,6 +101,7 @@ impl DeviceType {
             Self::CyclingPowerMeter => "power",
             Self::HeartRateMonitor => "hr",
             Self::CadenceSensor => "cadence",
+            Self::Shifters => "shifters",
             Self::Unknown => "unknown",
         }
     }
@@ -106,6 +112,7 @@ impl DeviceType {
             "power" => Self::CyclingPowerMeter,
             "hr" => Self::HeartRateMonitor,
             "cadence" => Self::CadenceSensor,
+            "shifters" => Self::Shifters,
             _ => Self::Unknown,
         }
     }
@@ -129,6 +136,8 @@ pub enum DeviceEvent {
         device_type: Option<DeviceType>,
     },
     Readings(LiveReadings),
+    /// A shifter button asked for a harder or easier virtual gear.
+    Shift(Shift),
     /// A connect the UI asked for did not happen. Without this the Devices page
     /// waits on "Connecting…" for good, and skips the device on every rescan
     /// because a connect is still in flight.
@@ -459,6 +468,50 @@ fn spawn_cadence_reader(p: Peripheral, event_tx: Sender<DeviceEvent>) -> JoinHan
     })
 }
 
+/// Read the Di2 hood buttons, sending one [`DeviceEvent::Shift`] per gear they ask for.
+///
+/// Like the heart rate reader this reports the stream ending: the derailleur goes to sleep
+/// when the bike stands still, and the Devices page has to know to look for it again.
+fn spawn_shifter_reader(
+    p: Peripheral,
+    event_tx: Sender<DeviceEvent>,
+    stream_address: String,
+) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        match p.notifications().await {
+            Ok(mut stream) => {
+                // A fresh link starts every channel again — see `DflyButtons`.
+                let mut buttons = DflyButtons::default();
+                while let Some(n) = stream.next().await {
+                    if n.uuid.to_string() != DFLY_BUTTONS_UUID {
+                        continue;
+                    }
+                    // Button presses, not personal data; the format is still being learnt.
+                    tracing::debug!("D-Fly packet: {:02x?}", n.value);
+                    for shift in buttons.update(&n.value) {
+                        if event_tx.send(DeviceEvent::Shift(shift)).await.is_err() {
+                            return;
+                        }
+                    }
+                }
+                tracing::info!("Shifter stream ended for {stream_address}");
+                let _ = event_tx
+                    .send(DeviceEvent::ConnectionChanged {
+                        address: stream_address,
+                        connected: false,
+                        device_type: None,
+                    })
+                    .await;
+            }
+            Err(e) => tracing::error!("notifications() failed: {e}"),
+        }
+    })
+}
+
+/// What the rider is told when the derailleur will not stay connected.
+const PAIR_SHIFTERS_FIRST: &str =
+    "Shifters keep dropping the connection: pair them in Settings → Bluetooth first";
+
 /// Runs in a background tokio task.
 /// The UI communicates exclusively via channels — GTK's main loop stays separate.
 pub struct DeviceManager {
@@ -537,6 +590,8 @@ impl DeviceManager {
         let mut hr_monitor_address: Option<String> = None;
         let mut cadence_sensor: Option<Peripheral> = None;
         let mut cadence_sensor_address: Option<String> = None;
+        let mut shifters: Option<Peripheral> = None;
+        let mut shifters_address: Option<String> = None;
         // ERG mode: only send SetTargetPower to the trainer when enabled.
         // Default true; overridden by SetErgMode commands from the UI.
         let mut erg_enabled = true;
@@ -690,6 +745,7 @@ impl DeviceManager {
                                         &power_meter_address,
                                         &hr_monitor_address,
                                         &cadence_sensor_address,
+                                        &shifters_address,
                                     ]
                                     .into_iter()
                                     .flatten()
@@ -820,6 +876,13 @@ impl DeviceManager {
                             cadence_sensor = None;
                             cadence_sensor_address = None;
                             tracing::info!("Cadence sensor disconnected");
+                        } else if shifters_address.as_deref() == Some(address.as_str()) {
+                            if let Some(ref p) = shifters {
+                                p.disconnect().await.ok();
+                            }
+                            shifters = None;
+                            shifters_address = None;
+                            tracing::info!("Shifters disconnected");
                         }
                         // Unconditional: the reader has to go whether or not the
                         // address matched one of the roles above, since a device
@@ -839,6 +902,14 @@ impl DeviceManager {
                         // Called off in the meantime: do not leave the link behind.
                         peripheral.disconnect().await.ok();
                     } else if !up {
+                        // The derailleur drops any computer it is not paired with, so
+                        // the connect fails without saying why. Say why.
+                        if is_shifter(&peripheral).await {
+                            let _ = self
+                                .event_tx
+                                .send(DeviceEvent::Warning(PAIR_SHIFTERS_FIRST.to_string()))
+                                .await;
+                        }
                         let _ = self.event_tx.send(DeviceEvent::ConnectFailed { address }).await;
                     } else {
                         let chars = peripheral.characteristics();
@@ -865,6 +936,9 @@ impl DeviceManager {
                         let csc_char = chars.iter()
                             .find(|c| c.uuid.to_string() == CSC_MEASUREMENT_UUID)
                             .cloned();
+                        let dfly_char = chars.iter()
+                            .find(|c| c.uuid.to_string() == DFLY_BUTTONS_UUID)
+                            .cloned();
 
                         let mut connected_as = DeviceType::Unknown;
 
@@ -873,7 +947,30 @@ impl DeviceManager {
                         // live data via the Cycling Power Service while staying controllable
                         // through the FTMS Control Point, so control-point detection — not the
                         // data characteristic — decides whether ERG is available.
-                        if found_ctrl.is_some() || data_char.is_some() {
+                        if let Some(dfly_ch) = dfly_char {
+                            // ── Di2 shifters (checked first: the derailleur also lists
+                            // a battery service, and nothing else here) ────────────────
+                            if let Err(e) = peripheral.subscribe(&dfly_ch).await {
+                                tracing::warn!("subscribe(dfly_buttons) failed: {e}");
+                                let _ = self
+                                    .event_tx
+                                    .send(DeviceEvent::Warning(PAIR_SHIFTERS_FIRST.to_string()))
+                                    .await;
+                                peripheral.disconnect().await.ok();
+                            } else {
+                                let reader = spawn_shifter_reader(
+                                    peripheral.clone(),
+                                    self.event_tx.clone(),
+                                    address.clone(),
+                                );
+                                readers.insert(&address, reader);
+                                shifters = Some(peripheral);
+                                shifters_address = Some(address.clone());
+                                connected_as = DeviceType::Shifters;
+                                tracing::info!("Shifters connected: {address}");
+                            }
+
+                        } else if found_ctrl.is_some() || data_char.is_some() {
                             // ── FTMS trainer (may also carry HR / cycling-power data) ──
                             // The reader comes first, so that it hears the answers
                             // to the commands below.
@@ -1193,7 +1290,9 @@ fn retry_connect(attempt: u32, link_up: bool) -> bool {
 fn classify_services<'a>(services: impl IntoIterator<Item = &'a str>) -> Option<DeviceType> {
     let services: Vec<&str> = services.into_iter().collect();
     let has = |uuid: &str| services.iter().any(|s| s.eq_ignore_ascii_case(uuid));
-    if has(FTMS_SERVICE_UUID) {
+    if has(SHIMANO_SERVICE_UUID) {
+        Some(DeviceType::Shifters)
+    } else if has(FTMS_SERVICE_UUID) {
         Some(DeviceType::FtmsTrainer)
     } else if has(CYCLING_POWER_SERVICE_UUID) {
         Some(DeviceType::CyclingPowerMeter)
@@ -1204,6 +1303,15 @@ fn classify_services<'a>(services: impl IntoIterator<Item = &'a str>) -> Option<
     } else {
         None
     }
+}
+
+/// Whether `peripheral` advertised itself as Di2 shifters.
+async fn is_shifter(peripheral: &Peripheral) -> bool {
+    let Ok(Some(props)) = peripheral.properties().await else {
+        return false;
+    };
+    let services: Vec<String> = props.services.iter().map(|s| s.to_string()).collect();
+    classify_services(services.iter().map(String::as_str)) == Some(DeviceType::Shifters)
 }
 
 /// Tell the UI about `peripheral` if it is a cycling device, and remember it
@@ -1269,6 +1377,39 @@ mod tests {
             "8ce5cc01-0a4d-11e9-ab14-d663bd873d93",
         ];
         assert_eq!(classify_services(services), Some(DeviceType::CadenceSensor));
+    }
+
+    #[test]
+    fn should_classify_the_di2_derailleur_as_shifters() {
+        // What the rider's RDR8150 advertised once paired (2026-12-17), Shimano's own
+        // service among the standard ones.
+        let services = [
+            "00001800-0000-1000-8000-00805f9b34fb",
+            "00001801-0000-1000-8000-00805f9b34fb",
+            "0000180a-0000-1000-8000-00805f9b34fb",
+            "0000180f-0000-1000-8000-00805f9b34fb",
+            SHIMANO_SERVICE_UUID,
+        ];
+        assert_eq!(classify_services(services), Some(DeviceType::Shifters));
+        // Before pairing it advertised the Shimano service alone.
+        assert_eq!(
+            classify_services([SHIMANO_SERVICE_UUID]),
+            Some(DeviceType::Shifters)
+        );
+        // Only Shimano's: the same short number on the Bluetooth base is something else.
+        assert_eq!(
+            classify_services(["000018ef-0000-1000-8000-00805f9b34fb"]),
+            None
+        );
+    }
+
+    #[test]
+    fn should_save_and_load_shifters_as_shifters() {
+        // A saved device's role comes back from its database string.
+        assert_eq!(
+            DeviceType::from_db_str(DeviceType::Shifters.as_db_str()),
+            DeviceType::Shifters
+        );
     }
 
     #[test]

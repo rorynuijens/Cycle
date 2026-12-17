@@ -3533,6 +3533,7 @@ mod offscreen {
                     to_go_m: (route.total_distance_m - at).max(0.0),
                     heart_rate_bpm: Some(142),
                     cadence_rpm: None,
+                    gear: Some((7, 12)),
                     gradient_pct: route.gradient_at(at) * 100.0,
                     elapsed_secs: 872,
                     climbed_m: 62.0,

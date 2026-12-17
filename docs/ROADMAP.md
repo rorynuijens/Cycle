@@ -99,15 +99,24 @@ Traps already found while reviewing the brief:
 
 #### 0.27.0: build status
 
-1. **Core: built on `feat/virtual-shifting-core`, not yet compiled in the full crate.**
+1. **Core: built on `feat/virtual-shifting-core`, compiled and passing the CI gate.**
    `training/gearing.rs` (12-speed road gearing, shift up/down, factor), `sim_parameters()`
    and `sim_needs_sending()` in `route_engine.rs`, and `SimParameters` through to the FTMS
    command. The gear factor is applied after the slew; SIM goes out on any change of the road,
    which fixes the flat-road lag. Cw now matches the app's physics (0.195, sent as 0.20 in the
    field's 0.01 step) instead of 0.51, so resistance in the reference gear is lighter than
    before. Gear factor is held at 1.0 until the inputs exist.
-2. **Still to build:** keyboard and clicker input, Di2 hood buttons over D-Fly (unverified on
-   hardware), HUD, presets, README and metainfo.
+2. **Di2 hood buttons: built, not yet ridden.** The packet format was read from the rider's
+   derailleur on 2026-12-17 (`devices/dfly.rs` holds it, with tests on the real bytes). The
+   derailleur is a fourth card on the Devices page; a shift goes to the trainer at once, not
+   at the next tick. `[` / `]` shift too. The gear is a reading beside cadence (the rider's
+   choice: no mouse buttons for it).
+   Presses come as kind 1 and kind 4; counters survive a reconnect, so the first message on
+   a link only sets the starting point (the first press after a connect is lost).
+3. **Gear in the 3D HUD: built.** A Gear tile under Cadence, with a ladder of one bar per gear
+   lit up to the one in use; the Ghost tile moves down a slot.
+4. **Still to build:** presets, README and metainfo. Clicker input only if the rider asks
+   for it.
 
 #### 0.28.0: passing animals and speed wind (15 Jan 2027)
 

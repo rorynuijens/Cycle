@@ -61,6 +61,7 @@ struct SlotSet {
     trainer: SetupSlot,
     heart_rate: SetupSlot,
     cadence: SetupSlot,
+    shifters: SetupSlot,
 }
 
 /// Everything page closures need, cloneable so each callback can own a copy.
@@ -479,6 +480,7 @@ fn make_setup_strip() -> (gtk::Box, SlotSet) {
         "Heart rate",
     );
     let cadence = make_slot_card(&strip, DeviceType::CadenceSensor.icon_name(), "Cadence");
+    let shifters = make_slot_card(&strip, DeviceType::Shifters.icon_name(), "Shifters");
 
     (
         strip,
@@ -486,6 +488,7 @@ fn make_setup_strip() -> (gtk::Box, SlotSet) {
             trainer,
             heart_rate,
             cadence,
+            shifters,
         },
     )
 }
@@ -546,7 +549,7 @@ fn make_slot_card(strip: &gtk::Box, icon_name: &str, role: &str) -> SetupSlot {
     }
 }
 
-/// Recompute all three role cards from the current entries.
+/// Recompute all four role cards from the current entries.
 fn refresh_strip(ctx: &PageCtx) {
     // Runs on load, on every save, forget and radio switch: each can change
     // whether Bluetooth can control the trainer.
@@ -554,7 +557,7 @@ fn refresh_strip(ctx: &PageCtx) {
     let entries = ctx.entries.borrow();
     let scanning = ctx.scanning.get();
 
-    let slot_views: [(&SetupSlot, &[DeviceType], &str); 3] = [
+    let slot_views: [(&SetupSlot, &[DeviceType], &str); 4] = [
         (
             &ctx.slots.trainer,
             &[DeviceType::FtmsTrainer, DeviceType::CyclingPowerMeter],
@@ -569,6 +572,11 @@ fn refresh_strip(ctx: &PageCtx) {
             &ctx.slots.cadence,
             &[DeviceType::CadenceSensor],
             "No sensor yet",
+        ),
+        (
+            &ctx.slots.shifters,
+            &[DeviceType::Shifters],
+            "No shifters yet",
         ),
     ];
 

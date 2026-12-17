@@ -774,7 +774,9 @@ fn shoot_route_player(name: &str, width: i32, height: i32) {
     // them directly so the shot shows a cockpit rather than a row of dashes.
     write_numbers(
         page.widget().upcast_ref::<gtk::Widget>(),
-        &["-8.4", "1240", "62.7", "168", "94", "1:42:07", "1240"],
+        &[
+            "-8.4", "1240", "62.7", "168", "94", "12/12", "1:42:07", "1240",
+        ],
     );
     shoot(&window, width, height, name);
 }
@@ -839,8 +841,10 @@ fn assert_the_cockpit_holds_still() {
 
 /// The same, for the route cockpit, whose hero row is built the same way.
 fn assert_the_route_cockpit_holds_still() {
-    let short = ["0.0", "9", "8.1", "99", "70", "0:00", "12"];
-    let long = ["-12.5", "1240", "72.4", "168", "112", "1:42:07", "1240"];
+    let short = ["0.0", "9", "8.1", "99", "70", "1/12", "0:00", "12"];
+    let long = [
+        "-12.5", "1240", "72.4", "168", "112", "12/12", "1:42:07", "1240",
+    ];
     let widths: Vec<i32> = [short, long]
         .into_iter()
         .map(|values| {

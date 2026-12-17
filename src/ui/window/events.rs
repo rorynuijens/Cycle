@@ -102,6 +102,7 @@ pub fn start_polling(
                         );
                     }
                 }
+                DeviceEvent::Shift(shift) => route_player_for_loop.shift(shift),
                 DeviceEvent::ConnectFailed { address } => {
                     devices_for_loop.borrow_mut().on_connect_failed(&address);
                 }
