@@ -4,6 +4,9 @@ mod chrome;
 mod events;
 mod session;
 
+#[cfg(test)]
+mod screenshots;
+
 use adw::prelude::*;
 
 use std::cell::{Cell, RefCell};
