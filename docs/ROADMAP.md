@@ -157,9 +157,9 @@ Gear presets moved out to 0.27.2 (rider, 2026-12-17), so 0.27.1 holds this one i
    The branch has not been compiled as a whole (no GTK 4.12 + pango 1.55 in the cloud
    session), so expect clippy's dead-code warnings until the rows and the player use the new
    items.
-   **Settled (rider, 2026-12-19):** the bike has a 50-tooth big ring and a small ring of 34
-   (Ultegra's 50-34 pairing) or 36 (the rider's recollection; to read off the ring), usually
-   ridden on the small ring on the trainer. The front Ultegra shifter changes ring on the bike
+   **Settled (rider, 2026-12-19):** the bike has a 50-tooth big ring and a 36-tooth small
+   ring (the rider, 2026-12-19; Shimano's own Ultegra pairs 50 with 34, so the crankset is
+   not stock), usually ridden on the small ring on the trainer. The front Ultegra shifter changes ring on the bike
    itself, so the app never shifts the front: a preset names one chainring, the one ridden,
    and the trainer feels a physical front shift through its own wheel speed (to be confirmed
    on a ride). The cassette is the Ultegra CS-R8100 11–34 and the trainer's Zwift Cog has 14

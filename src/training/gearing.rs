@@ -237,11 +237,11 @@ pub struct Drivetrain {
 }
 
 impl Default for Drivetrain {
-    /// The rider's bike (2026-12-19): the small ring of an Ultegra 50-34 crankset, an 11–34
-    /// cassette, and the 14-tooth Zwift Cog.
+    /// The rider's bike (2026-12-19): the 36-tooth small ring (the rider's crankset has a
+    /// 50-tooth big ring), an 11–34 cassette, and the 14-tooth Zwift Cog.
     fn default() -> Self {
         Self {
-            chainring: 34,
+            chainring: 36,
             cassette: Cassette::Road11To34,
             reference_cog: 14,
         }
@@ -419,7 +419,7 @@ mod tests {
     #[test]
     fn should_ride_the_default_drivetrain_in_the_trainer_s_own_14() {
         let g = Drivetrain::default().gearing().unwrap();
-        assert_eq!(g.chainring(), 34);
+        assert_eq!(g.chainring(), 36);
         assert_eq!(g.cog(), 14);
         assert_eq!(g.gear_number(), 9);
         assert_eq!(g.gear_count(), 12);
