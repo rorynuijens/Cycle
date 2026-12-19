@@ -488,6 +488,15 @@ impl CycleGtkWindow {
             &blank_route,
             athlete_rc.borrow().ftp_watts,
         ));
+        // The rider's drivetrain, read once here: Preferences updates it from then on.
+        route_player_rc.set_drivetrain(
+            rt_handle
+                .block_on(settings::drivetrain(&pool))
+                .unwrap_or_else(|e| {
+                    tracing::error!("Could not read your drivetrain: {e}");
+                    crate::training::gearing::Drivetrain::default()
+                }),
+        );
         // Keeps the route cockpit's controls on screen on a short window.
         self.window
             .add_breakpoint(route_player_rc.compact_breakpoint());

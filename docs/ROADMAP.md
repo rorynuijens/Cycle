@@ -125,8 +125,8 @@ Traps already found while reviewing the brief:
 5. **README and metainfo: done** for 0.27.0.
 6. **Gear presets: moved to 0.27.1, then to 0.27.2** (rider, 2026-12-17), built as the brief asks: chainring
    and cassette presets in Preferences → Training, and the reference gear that matches the
-   real Cog. With two hood buttons there is no front shift, so a two-ring preset needs a
-   decision on how to reach the second ring.
+   real Cog. With two hood buttons there is no front shift; settled 2026-12-19: the front ring
+   is shifted on the bike (see 0.27.2's build status).
 
 #### 0.27.1: build status
 
@@ -145,8 +145,29 @@ Gear presets moved out to 0.27.2 (rider, 2026-12-17), so 0.27.1 holds this one i
 
 #### 0.27.2: build status
 
-1. **Gear presets: not started.** See 0.27.0's item 6; needs the rider's decision on how a
-   two-ring preset reaches the second ring.
+1. **Gear presets: started on `feat/gear-presets` (2026-12-19).** See 0.27.0's item 6.
+   Done, with tests: `Gearing::new` in `training/gearing.rs`, refusing any drivetrain with an
+   impossible tooth count, unordered cogs, a reference off the cassette, or a gear outside the
+   trainer's factor range; `Cassette` (the Ultegra CS-R8100 11–34 and 11–30, cogs from
+   Shimano's parts list); `Drivetrain` (chainring, cassette, reference cog) with the rider's
+   bike as its default and a reader that takes anything stored that is not a workable
+   drivetrain as that default; and its three settings keys in `data/settings.rs`.
+   Wired, and CI (fmt, clippy, tests) passes on PR #15; awaiting the rider's review in the
+   running app: the Preferences → Training
+   "Drivetrain" group (chainring, cassette, trainer cog; a combination the trainer cannot take
+   is not stored, and the Trainer Cog row says why), and the route player gearing each new ride
+   from the stored drivetrain. Not done: the rider's check of the rows and of a ride on the
+   D500, and the README line's final wording.
+   The cloud machine cannot build the app (no GTK 4.12 + pango 1.55 there); CI's Fedora build
+   is the check, so nothing here has been seen running.
+   **Settled (rider, 2026-12-19):** the bike has a 50-tooth big ring and a 36-tooth small
+   ring (the rider, 2026-12-19; Shimano's own Ultegra pairs 50 with 34, so the crankset is
+   not stock), usually ridden on the small ring on the trainer. The front Ultegra shifter changes ring on the bike
+   itself, so the app never shifts the front: a preset names one chainring, the one ridden,
+   and the trainer feels a physical front shift through its own wheel speed (to be confirmed
+   on a ride). The cassette is the Ultegra CS-R8100 11–34 and the trainer's Zwift Cog has 14
+   teeth, so the default reference gear is the 14 (it was the 17 until now: every gear is
+   lighter than before by 14/17 of its old factor, and the 11 is k = 1.27 at most).
 
 #### 0.28.0: passing animals and speed wind (15 Jan 2027)
 
