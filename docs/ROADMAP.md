@@ -145,8 +145,13 @@ Gear presets moved out to 0.27.2 (rider, 2026-12-17), so 0.27.1 holds this one i
 
 #### 0.27.2: build status
 
-1. **Gear presets: not started.** See 0.27.0's item 6; needs the rider's decision on how a
-   two-ring preset reaches the second ring.
+1. **Gear presets: started on `feat/gear-presets` (2026-12-19).** See 0.27.0's item 6.
+   Done: `Gearing::new(chainring, cogs, reference_cog)` in `training/gearing.rs`, refusing any
+   drivetrain with an impossible tooth count, unordered cogs, a reference off the cassette, or a
+   gear outside the trainer's factor range, with tests. Not done: the stored setting, the
+   Preferences → Training rows, the player reading them, and the README line. Needs the
+   rider's decision on how a two-ring preset reaches the second ring, and the real chainring,
+   cassette and Cog of the rider's bike.
 
 #### 0.28.0: passing animals and speed wind (15 Jan 2027)
 
