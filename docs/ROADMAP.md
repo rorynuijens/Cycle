@@ -156,8 +156,10 @@ Gear presets moved out to 0.27.2 (rider, 2026-12-17), so 0.27.1 holds this one i
    Preferences → Integrations → Intervals.icu. The data and network layers have unit tests
    (`ai/plan_publish.rs`), run outside the full app. The switch and the window hook were not
    compiled in the cloud session, and nothing was run against a real Intervals.icu account.
-   Check on the first run: the step text on an Intervals.icu workout, and that moving or
-   deleting a planned day updates it there. Branch `feat/publish-planned-workouts`.
+   The step text was checked by pasting a sample into Intervals.icu's own workout editor
+   (rider, 2026-12-19): the chart draws, ramps and blocks right. Intervals.icu worked out
+   its own load (72) for a sample the app scores 78, so the two figures can differ.
+   Check on the first run: that moving or deleting a planned day updates it there. Branch `feat/publish-planned-workouts`.
 
 #### 0.28.0: passing animals and speed wind (15 Jan 2027)
 
