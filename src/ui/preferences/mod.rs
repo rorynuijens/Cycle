@@ -12,6 +12,7 @@ use std::rc::Rc;
 use crate::data::athlete::AthleteProfile;
 use crate::data::biome::WorldLook;
 use crate::data::settings::{self, IntervalsSettings, TrainingSettings};
+use crate::training::gearing::Drivetrain;
 
 /// Create and present the modal preferences window.
 ///
@@ -40,6 +41,7 @@ pub fn show(
     on_sim_changed: impl Fn(u32, u32) + 'static,
     on_cues_changed: impl Fn(bool) + 'static,
     on_auto_pause_changed: impl Fn(bool) + 'static,
+    on_drivetrain_changed: impl Fn(Drivetrain) + 'static,
 ) {
     let parent = parent.clone();
     let pool_load = pool.clone();
@@ -52,10 +54,11 @@ pub fn show(
                 settings::load_intervals(&pool_load).await?,
                 settings::workout_look(&pool_load).await?,
                 settings::ambient_sound(&pool_load).await?,
+                settings::drivetrain(&pool_load).await?,
             ))
         },
         move |result| match result {
-            Ok((training_settings, intervals_settings, workout_look, ambient)) => {
+            Ok((training_settings, intervals_settings, workout_look, ambient, drivetrain)) => {
                 build_and_present(
                     &parent,
                     athlete,
@@ -65,11 +68,13 @@ pub fn show(
                     intervals_settings,
                     workout_look,
                     ambient,
+                    drivetrain,
                     on_saved,
                     on_erg_rate_changed,
                     on_sim_changed,
                     on_cues_changed,
                     on_auto_pause_changed,
+                    on_drivetrain_changed,
                 )
             }
             Err(e) => {
@@ -99,11 +104,13 @@ fn build_and_present(
     intervals_settings: IntervalsSettings,
     workout_look: WorldLook,
     ambient: settings::AmbientSound,
+    drivetrain: Drivetrain,
     on_saved: impl Fn(AthleteProfile) + 'static,
     on_erg_rate_changed: impl Fn(u32) + 'static,
     on_sim_changed: impl Fn(u32, u32) + 'static,
     on_cues_changed: impl Fn(bool) + 'static,
     on_auto_pause_changed: impl Fn(bool) + 'static,
+    on_drivetrain_changed: impl Fn(Drivetrain) + 'static,
 ) {
     let win = adw::PreferencesWindow::builder()
         .transient_for(parent)
@@ -123,12 +130,14 @@ fn build_and_present(
         &training_settings,
         workout_look,
         ambient,
+        drivetrain,
         pool.clone(),
         rt_handle.clone(),
         on_erg_rate_changed,
         on_sim_changed,
         on_cues_changed,
         on_auto_pause_changed,
+        on_drivetrain_changed,
     ));
     win.add(&integrations::build(
         &win,

@@ -18,7 +18,7 @@ use crate::training::engine::{
     is_pedalling, PausedTime, INTENSITY_STEP_PCT, MAX_INTENSITY_PCT, MIN_INTENSITY_PCT,
     PRE_START_SECS,
 };
-use crate::training::gearing::Gearing;
+use crate::training::gearing::{Drivetrain, Gearing};
 use crate::training::route_engine::{self, RouteEngine};
 use crate::ui::overlay::{CourseReadings, RideOverlay};
 use crate::ui::pages::route_immersion::{Immersion, Parts};
@@ -305,6 +305,9 @@ pub struct RoutePlayerPage {
     intensity_label: gtk::Label,
     /// The virtual gears. Per ride: every ride starts in the reference gear.
     gearing: Rc<RefCell<Gearing>>,
+    /// The drivetrain the next ride is geared with, set from Preferences. A ride keeps the
+    /// one it started with.
+    drivetrain: Cell<Drivetrain>,
     /// Reads the gear in use, e.g. "7/12", in the readings row.
     gear_label: gtk::Label,
     /// Sends the road again at once after a shift, rather than at the next tick;
@@ -811,6 +814,7 @@ impl RoutePlayerPage {
             intensity_pct,
             intensity_label,
             gearing,
+            drivetrain: Cell::new(Drivetrain::default()),
             gear_label,
             shift_cb,
             last_readings: Rc::new(RefCell::new(ReadingsTracker::default())),
@@ -886,6 +890,11 @@ impl RoutePlayerPage {
         if let Some(overlay) = overlay {
             overlay.close();
         }
+    }
+
+    /// Gear the next ride with `drivetrain`. A ride already under way keeps its own gears.
+    pub fn set_drivetrain(&self, drivetrain: Drivetrain) {
+        self.drivetrain.set(drivetrain);
     }
 
     /// Lay the cockpit out for the room fullscreen gives it.
@@ -1240,8 +1249,12 @@ impl RoutePlayerPage {
         // The road last sent to the trainer — SIM commands go out only on a real
         // change (or as a periodic keepalive), not every tick.
         let last_sent_sim: Rc<Cell<Option<SimParameters>>> = Rc::new(Cell::new(None));
-        // Every ride starts in the reference gear, whatever the last one ended in.
-        *page.gearing.borrow_mut() = Gearing::default();
+        // Every ride starts in the reference gear of the rider's drivetrain, whatever the last
+        // one ended in. Preferences only stores drivetrains the trainer can be told about.
+        *page.gearing.borrow_mut() = page.drivetrain.get().gearing().unwrap_or_else(|e| {
+            tracing::error!("The stored drivetrain was refused: {e}");
+            Gearing::default()
+        });
         show_gear(&page.gear_label, &page.gearing.borrow());
 
         // ── "Start Now" — skip the pre-start wait ────────────────────────────

@@ -250,7 +250,7 @@ The application assumes familiarity with power-based training concepts: FTP, TSS
 
 ### Simulation
 
-- The virtual drivetrain is fixed at 50 × 11–34 for now; choosing your own chainring and cassette comes in 0.27.2.
+- The virtual gears come from the chainring, cassette and trainer cog set in Preferences → Training. Only the rear is shifted, with the hood buttons; the front ring is shifted on the bike.
 - Virtual shifting works in route rides with a controllable trainer only, not in ERG workouts or the ERG fallback.
 - After the shifters connect, the first press of a hood button is not acted on: the derailleur keeps its button counters across connections, so the first message can't say which press is new.
 - The Di2 hood buttons need the derailleur paired with this computer; the app asks you to pair it when it keeps dropping the connection, but does not pair it itself.

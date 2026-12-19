@@ -23,8 +23,8 @@ const MAX_GEARS: usize = 13;
 
 /// Teeth a chainring or a cog may have. Wide enough for every road, gravel and track drivetrain,
 /// tight enough that a typo (a cog of 0, a ring of 255) is refused instead of ridden.
-const CHAINRING_TEETH: std::ops::RangeInclusive<u8> = 20..=70;
-const COG_TEETH: std::ops::RangeInclusive<u8> = 9..=52;
+pub const CHAINRING_TEETH: std::ops::RangeInclusive<u8> = 20..=70;
+pub const COG_TEETH: std::ops::RangeInclusive<u8> = 9..=52;
 
 /// Why a drivetrain was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,7 +84,9 @@ const ROAD_COGS: [u8; 12] = [34, 30, 27, 24, 21, 19, 17, 15, 14, 13, 12, 11];
 const ROAD_COGS_11_30: [u8; 12] = [30, 27, 24, 21, 19, 17, 16, 15, 14, 13, 12, 11];
 
 impl Gearing {
-    /// A 50-tooth ring on the 11–34 cassette, starting in the reference gear (the 17).
+    /// A 50-tooth ring on the 11–34 cassette, starting in the reference gear (the 17): the
+    /// drivetrain the tests of the shifting itself are written against.
+    #[cfg(test)]
     pub fn road() -> Self {
         Self::new(50, &ROAD_COGS, 17).expect("the road drivetrain is valid")
     }
@@ -285,8 +287,12 @@ impl Drivetrain {
 }
 
 impl Default for Gearing {
+    /// The gears of the rider's own bike: [`Drivetrain::default`].
     fn default() -> Self {
-        Self::road()
+        Drivetrain::default()
+            .gearing()
+            // Checked by `should_ride_the_default_drivetrain_in_the_trainer_s_own_14`.
+            .expect("the default drivetrain is valid")
     }
 }
 
@@ -424,6 +430,11 @@ mod tests {
         assert_eq!(g.gear_number(), 9);
         assert_eq!(g.gear_count(), 12);
         assert_eq!(g.factor(), 1.0);
+    }
+
+    #[test]
+    fn should_gear_a_default_ride_with_the_default_drivetrain() {
+        assert_eq!(Gearing::default(), Drivetrain::default().gearing().unwrap());
     }
 
     #[test]
