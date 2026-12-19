@@ -152,13 +152,14 @@ Gear presets moved out to 0.27.2 (rider, 2026-12-17), so 0.27.1 holds this one i
    Shimano's parts list); `Drivetrain` (chainring, cassette, reference cog) with the rider's
    bike as its default and a reader that takes anything stored that is not a workable
    drivetrain as that default; and its three settings keys in `data/settings.rs`.
-   Wired, awaiting CI and the rider's review in the running app: the Preferences → Training
+   Wired, and CI (fmt, clippy, tests) passes on PR #15; awaiting the rider's review in the
+   running app: the Preferences → Training
    "Drivetrain" group (chainring, cassette, trainer cog; a combination the trainer cannot take
    is not stored, and the Trainer Cog row says why), and the route player gearing each new ride
    from the stored drivetrain. Not done: the rider's check of the rows and of a ride on the
    D500, and the README line's final wording.
-   The branch has not been compiled on the cloud machine (no GTK 4.12 + pango 1.55 there); CI's
-   Fedora build is the check.
+   The cloud machine cannot build the app (no GTK 4.12 + pango 1.55 there); CI's Fedora build
+   is the check, so nothing here has been seen running.
    **Settled (rider, 2026-12-19):** the bike has a 50-tooth big ring and a 36-tooth small
    ring (the rider, 2026-12-19; Shimano's own Ultegra pairs 50 with 34, so the crankset is
    not stock), usually ridden on the small ring on the trainer. The front Ultegra shifter changes ring on the bike
