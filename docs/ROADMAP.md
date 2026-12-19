@@ -19,8 +19,9 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
   first ride on the D500 (rider, 2026-12-17); that ride is on 2026-12-18.
 - **Next:** 0.27.2, gear presets, by 8 Jan (rider, 2026-12-17).
 - **Awaiting review:** publishing planned workouts to the Intervals.icu calendar, to read
-  on a phone (branch `feat/publish-planned-workouts`; see
-  [decisions/integrations.md](decisions/integrations.md)). Not scheduled to a release yet.
+  on a phone, for 0.27.2 (rider, 2026-12-19). Built on branch
+  `feat/publish-planned-workouts`, no PR yet: the settings switch and the window hook were
+  not compiled in the cloud session. See [decisions/integrations.md](decisions/integrations.md).
 - **Hardware:** the Van Rysel D500 arrived on 2026-12-16 and is the live trainer, over
   Bluetooth. See [decisions/hardware.md](decisions/hardware.md).
 
@@ -34,7 +35,7 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
 | 0.26.0 | 11 Dec 2026 | FTMS Control Point responses and status (1a, 1b); Claude model move; GNOME 51 runtime (**shipped** 16 Dec, plus 0.26.1: the rider's own sounds and night sounds) |
 | 0.27.0 | 8 Jan 2027 | Virtual shifting with the Di2 hood buttons: `sim_parameters()`, gears, D-Fly, keyboard and clicker, HUD (**shipped** 17 Dec) |
 | 0.27.1 | 8 Jan 2027 | The trainer as the source of all data, with a steadied D500 cadence (**shipped** 17 Dec, before its first ride) |
-| 0.27.2 | 8 Jan 2027 | Gear presets: chainring, cassette and reference gear in Preferences → Training (moved from 0.27.0, then from 0.27.1, rider 2026-12-17) |
+| 0.27.2 | 8 Jan 2027 | Gear presets: chainring, cassette and reference gear in Preferences → Training (moved from 0.27.0, then from 0.27.1, rider 2026-12-17); publish planned workouts to the Intervals.icu calendar (rider, 2026-12-19) |
 | 0.28.0 | 15 Jan 2027 | Sounds of passing animals, with distance, pan and Doppler; wind that follows riding speed |
 | 0.29.0 | — | Folded into 0.27.0 (rider, 2026-12-16); later versions keep their numbers and dates |
 | 0.30.0 | 22 Jan 2027 | Spin-down (1c), FIT/TCX course import (3d); power match (1d) dropped (rider, 2026-12-17) |
@@ -150,6 +151,13 @@ Gear presets moved out to 0.27.2 (rider, 2026-12-17), so 0.27.1 holds this one i
 
 1. **Gear presets: not started.** See 0.27.0's item 6; needs the rider's decision on how a
    two-ring preset reaches the second ring.
+2. **Publish planned workouts to the Intervals.icu calendar: built, unreviewed** (added to
+   this release by the rider, 2026-12-19). One way and off by default; a switch in
+   Preferences → Integrations → Intervals.icu. The data and network layers have unit tests
+   (`ai/plan_publish.rs`), run outside the full app. The switch and the window hook were not
+   compiled in the cloud session, and nothing was run against a real Intervals.icu account.
+   Check on the first run: the step text on an Intervals.icu workout, and that moving or
+   deleting a planned day updates it there. Branch `feat/publish-planned-workouts`.
 
 #### 0.28.0: passing animals and speed wind (15 Jan 2027)
 

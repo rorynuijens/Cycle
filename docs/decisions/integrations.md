@@ -15,7 +15,7 @@
   manufacturer 255 (development). Don't try to get around that by claiming a registered
   manufacturer ID (see [rejected-features.md](rejected-features.md)).
 
-## Planned workouts on the phone (proposed 2026-12-19, awaiting the rider's review)
+## Planned workouts on the phone (decided 2026-12-19 for 0.27.2, awaiting review)
 
 - **The planned workouts are copied to the rider's Intervals.icu calendar, one way.** The
   calendar in this app stays the plan; Intervals.icu only shows it, so the rider can see
