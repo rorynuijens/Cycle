@@ -142,8 +142,32 @@ fn step_line(seg: &Segment) -> String {
     line
 }
 
-/// A workout as Intervals.icu's workout text: a note line, then one line per step.
-/// A blank line keeps the note from being read as a step.
+/// `3600` → `1h00`, `2700` → `45 min`.
+fn human_duration(secs: u32) -> String {
+    let mins = secs / 60;
+    if mins >= 60 {
+        format!("{}h{:02}", mins / 60, mins % 60)
+    } else {
+        format!("{mins} min")
+    }
+}
+
+/// `1h00 · TSS 60`: the one line to read before the steps. `None` for a workout with no
+/// length, and no TSS when the library holds none.
+fn summary_line(workout: &Workout) -> Option<String> {
+    if workout.duration_secs == 0 {
+        return None;
+    }
+    let time = human_duration(workout.duration_secs);
+    Some(if workout.tss > 0.0 {
+        format!("{time} · TSS {:.0}", workout.tss)
+    } else {
+        time
+    })
+}
+
+/// A workout as Intervals.icu's workout text: a summary line and the workout's own note,
+/// then one line per step. A blank line keeps them from being read as a step.
 pub fn describe_workout(workout: &Workout) -> String {
     let steps: Vec<String> = workout
         .segments
@@ -152,20 +176,21 @@ pub fn describe_workout(workout: &Workout) -> String {
         .map(step_line)
         .collect();
     let note = workout.description.trim();
-    match (note.is_empty(), steps.is_empty()) {
+    let mut head: Vec<String> = Vec::new();
+    head.extend(summary_line(workout));
+    if !note.is_empty() {
+        head.push(note.to_string());
+    }
+    let head = head.join("\n");
+    match (head.is_empty(), steps.is_empty()) {
         (true, _) => steps.join("\n"),
-        (false, true) => note.to_string(),
-        (false, false) => format!("{note}\n\n{}", steps.join("\n")),
+        (false, true) => head,
+        (false, false) => format!("{head}\n\n{}", steps.join("\n")),
     }
 }
 
 fn describe_route(name: &str, duration_secs: u32, tss: f32) -> String {
-    let mins = duration_secs / 60;
-    let time = if mins >= 60 {
-        format!("{}h{:02}", mins / 60, mins % 60)
-    } else {
-        format!("{mins} min")
-    };
+    let time = human_duration(duration_secs);
     format!("GPX route: {name}. About {time}, around {tss:.0} TSS. Ridden in Tour du Salon.")
 }
 
@@ -512,7 +537,7 @@ mod tests {
         let text = describe_workout(&w);
         assert_eq!(
             text,
-            "Two long blocks.\n\n- Warm-up 10m ramp 50-75%\n- Interval 8m 90%"
+            "18 min · TSS 60\nTwo long blocks.\n\n- Warm-up 10m ramp 50-75%\n- Interval 8m 90%"
         );
     }
 
@@ -538,7 +563,7 @@ mod tests {
             Segment::steady(60, 50.0, ""),
         ]);
         w.description = String::new();
-        assert_eq!(describe_workout(&w), "- 1m 50%");
+        assert_eq!(describe_workout(&w), "1 min · TSS 60\n\n- 1m 50%");
     }
 
     #[test]
@@ -739,5 +764,14 @@ mod tests {
         };
         p.reset();
         assert!(p.due(1, t0));
+    }
+
+    #[test]
+    fn should_leave_tss_off_the_summary_when_the_library_has_none() {
+        let mut w = workout(vec![Segment::steady(3600, 60.0, "")]);
+        w.tss = 0.0;
+        assert_eq!(summary_line(&w).as_deref(), Some("1h00"));
+        w.duration_secs = 0;
+        assert_eq!(summary_line(&w), None);
     }
 }
