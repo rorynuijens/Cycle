@@ -9,7 +9,9 @@ when it is ready. No releases on 25 Dec or 1 Jan. Version numbers stay `0.x.0`; 
 there will be a 1.0 has not been decided.
 
 The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled on
-2026-12-01.
+2026-12-01. On 2026-12-19 the items of a GNOME-practice review (Phase 12 of
+`docs/REFACTOR_PLAN.md`) were placed in it. They are **proposals until the rider confirms
+them**; none moves a release date.
 
 ## Status (2026-12-17)
 
@@ -32,7 +34,7 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
 | 0.27.0 | 8 Jan 2027 | Virtual shifting with the Di2 hood buttons: `sim_parameters()`, gears, D-Fly, keyboard and clicker, HUD (**shipped** 17 Dec) |
 | 0.27.1 | 8 Jan 2027 | The trainer as the source of all data, with a steadied D500 cadence (**shipped** 17 Dec, before its first ride) |
 | 0.27.2 | 8 Jan 2027 | Gear presets: chainring, cassette and reference gear in Preferences → Training (moved from 0.27.0, then from 0.27.1, rider 2026-12-17) |
-| 0.28.0 | 15 Jan 2027 | Sounds of passing animals, with distance, pan and Doppler; wind that follows riding speed |
+| 0.28.0 | 15 Jan 2027 | i18n stage 0 (machinery only, proposed); sounds of passing animals, with distance, pan and Doppler; wind that follows riding speed |
 | 0.29.0 | — | Folded into 0.27.0 (rider, 2026-12-16); later versions keep their numbers and dates |
 | 0.30.0 | 22 Jan 2027 | Spin-down (1c), FIT/TCX course import (3d); power match (1d) dropped (rider, 2026-12-17) |
 | 0.31.0 | 29 Jan 2027 | W′ balance |
@@ -150,12 +152,19 @@ Gear presets moved out to 0.27.2 (rider, 2026-12-17), so 0.27.1 holds this one i
 
 #### 0.28.0: passing animals and speed wind (15 Jan 2027)
 
-Two items, in this order. If the week gets tight, the wind is the one to drop.
+Three items, in this order. If the week gets tight, the wind is the one to drop.
 
-1. **Passing animals:** each encounter has its own sound, placed by distance and direction,
+1. **i18n stage 0 (proposed 2026-12-19, Phase 12.5).** The machinery only: `src/i18n.rs`
+   (`gettext`, `ngettext`, and the named-placeholder interpolation that
+   [decisions/translation.md](decisions/translation.md) says must be chosen before any call
+   site), a `po/` skeleton, meson `i18n`, the pseudo-locale, and the test harness with its
+   locale mutex. No existing string is touched and English output is byte-identical. From
+   this release on, new UI strings are written through it. Small enough to go first, so the
+   animals and wind strings are already translatable.
+2. **Passing animals:** each encounter has its own sound, placed by distance and direction,
    with Doppler as the rider passes. `DOPPLER_SCALE` starts at 1.0 (real physics); the rider
    tunes it by ear. The takes are made, but must be softened like the other sounds first.
-2. **Wind that follows riding speed.** It must not work against the calm the sounds are for.
+3. **Wind that follows riding speed.** It must not work against the calm the sounds are for.
 
 ### Re-sweep (8–12 Feb 2027)
 
@@ -168,6 +177,16 @@ main and diff the results against the old snapshot:
 
 Every claim in a sweep must quote a line. Phase 0 of `docs/REFACTOR_PLAN.md` (measure)
 runs in this week too.
+
+Added 2026-12-19 (Phase 12), all read-only or decisions, no code:
+
+- **Reproduce the double launch** (12.1): start the app twice against a copy of the database
+  and log which process opens it and runs migrations. The result decides whether the
+  startup fix waits for 0.36.0 or goes into the next release.
+- **List every sentence spliced with `format!`, and every English `"s"` plural** (12.5), so
+  0.43.0's string sweep and the translation run work from a list.
+- **The rider decides the API floor** (12.2): keep GTK 4.12 / libadwaita 1.5, or raise it to
+  what the GNOME 51 runtime and the toolbox provide.
 
 ### Repair run (0.33.0 – 0.43.0, 19 Feb → 30 Apr 2027)
 
@@ -203,6 +222,21 @@ in it. Refactor steps from `docs/REFACTOR_PLAN.md` ride along in the matching te
 Item 10.1, the licence, is done (see
 [decisions/platform-and-packaging.md](decisions/platform-and-packaging.md)).
 
+**Phase 12** (a GNOME-practice review, 2026-12-19; proposals until the rider confirms) adds
+these. Details and checks are in `docs/REFACTOR_PLAN.md`.
+
+| Version | Phase 12 item |
+|---|---|
+| 0.28.0 | 12.5 i18n stage 0, the machinery only (see above) |
+| Re-sweep | 12.1 reproduce the double launch · 12.2 the rider decides the API floor · 12.5 list of spliced sentences and plurals · 12.7 extra baseline counts |
+| 0.36.0 | 12.1 startup order: database, migrations, keyring move, seeding and the device manager start only in the instance that stays; failures go to the startup-error window |
+| 0.37.0 | 12.4 device events without polling; the weak `spawn_to_main` helper |
+| 0.39.0 – 0.42.0 | 12.4 weak `spawn_to_main` in each territory as it opens; `onboarding.rs` (0.41.0) and `coaching/plan.rs` (0.42.0) lose their last `block_on` |
+| 0.40.0 | 12.6 Secret-portal spike (propose only), beside 11.8 |
+| 0.41.0 | 12.2 `PreferencesWindow` → `PreferencesDialog` |
+| 0.42.0 | 12.3 pilot widened with `ZoneBar` and the RPE dialog · 12.2 accent colour from the API, if the floor was raised |
+| 0.43.0 | 12.4 remaining `spawn_to_main` sites · 12.7 counts in the wrap-up · 12.6 implementation, only if the rider approves |
+
 Bugs already known to be open: `fs_exit_btn` is shown only when its header is hidden
 (`ui/window/chrome.rs`), and `main.rs` sets `cycle=debug` logging unconditionally.
 
@@ -235,6 +269,10 @@ plan file it came from is gone, so plan the split when the work starts. What is 
 - **It can't start before 0.43.0.** That release's string sweep rewrites capitalisation,
   fixes backwards ellipses and merges three "no API key" banners. Extracting msgids before
   it would mean extracting them twice.
+- **Stage 0 is not part of this run (proposed 2026-12-19).** The machinery and the rule that
+  new strings go through gettext land in 0.28.0 (Phase 12.5). Wrapping the existing
+  strings still waits for 0.43.0's sweep, as decided. Stage 0 moves work earlier; it
+  defers nothing. Pulling the bulk wrap earlier too is the rider's call.
 - **The test suite comes first**, in the first stage, and nothing merges without it. The
   existing tests run in the `C` locale, where `gettext()` returns its input unchanged. They
   pass whether a string was wrapped right, wrapped wrong or not wrapped at all.

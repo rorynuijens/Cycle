@@ -15,6 +15,19 @@ The dates are in [../ROADMAP.md](../ROADMAP.md): 0.47.0 – 0.50.0, 28 May → 1
 
 Also decided: **the test suite is built in the first stage**, and nothing merges without it.
 
+## Stage 0 and new code (proposed 2026-12-19, rider to confirm)
+
+The five decisions above stand. Two things move earlier, and nothing is deferred by them:
+
+- **Stage 0 lands in 0.28.0:** the `i18n` module, the named-placeholder mechanism, `po/`,
+  meson `i18n`, the pseudo-locale and the test harness. No existing string changes.
+- **From then on, new user-visible strings are written through gettext.** The strings that
+  exist today are still wrapped after 0.43.0's sweep, so each is extracted once.
+
+Whether to wrap the existing strings sooner is the rider's call. Re-extracting is cheap while
+no `.po` file exists; the cost is review load and the Blueprint decision. See
+`docs/REFACTOR_PLAN.md`, Phase 12.5.
+
 ## Rules
 
 - **Keys stay in English. Only what the rider reads gets translated.** Split strings that

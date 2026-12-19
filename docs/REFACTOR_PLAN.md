@@ -27,18 +27,18 @@ calendar in seventh place. All dates are latest-by Fridays.
 
 | When | Release · territory | Refactor steps that land in it |
 |---|---|---|
-| 8–12 Feb 2027 | Re-sweep week (no release) | **Phase 0 — Measure**, run alongside the three re-sweep agents |
+| 8–12 Feb 2027 | Re-sweep week (no release) | **Phase 0 — Measure**, run alongside the three re-sweep agents · **Phase 12** reproduce the double launch, API-floor decision, list of spliced sentences |
 | 19 Feb | 0.33.0 · ride cockpit | **Phase 1** shared player plumbing · **Phase 2** player constructors |
 | 26 Feb | 0.34.0 · 3D world | Phase 4: `ui/widgets/course_view.rs`, `ui/widgets/ride_hud.rs` |
 | 5 Mar | 0.35.0 · numbers you trust (`data/session,workout,import`, `training/`) | **Phase 8** planning without AI · Phase 5 fixtures in `training/program.rs`, `training/ftp_detect.rs` |
-| 12 Mar | 0.36.0 · data layer (`data/db/*`) | Phase 5 fixtures in `data/db/sessions.rs` · Phase 9 tests for Garmin-only / neither / both in `data/db/` |
-| 19 Mar | 0.37.0 · devices (**slack week**) | Phase 4: `ui/pages/devices.rs` · Phase 5 fixtures in `devices/ant.rs` · catch-up for anything that slipped from 0.33–0.36 |
+| 12 Mar | 0.36.0 · data layer (`data/db/*`) | Phase 5 fixtures in `data/db/sessions.rs` · Phase 9 tests for Garmin-only / neither / both in `data/db/` · **Phase 12.1** startup order |
+| 19 Mar | 0.37.0 · devices (**slack week**) | Phase 4: `ui/pages/devices.rs` · Phase 5 fixtures in `devices/ant.rs` · catch-up for anything that slipped from 0.33–0.36 · **Phase 12.4** device events without polling, weak `spawn_to_main` helper |
 | 26 Mar | 0.38.0 · files we are handed | Phase 5 fixtures in `data/fit.rs` (test code only — encoding is stop-and-ask) |
 | 2 Apr | 0.39.0 · calendar | **Phase 3** calendar pages · Phase 9: calendar detail without Intervals.icu |
-| 9 Apr | 0.40.0 · `ai/*` | Phase 5 fixtures in `ai/garmin/sync/tests.rs` · Phase 9 AI-suggestion check · Phase 9 rename **proposal** |
-| 16 Apr | 0.41.0 · library + preferences + onboarding | Phase 4: `library/`, `preferences/` · **Phase 9 onboarding Garmin-first** |
-| 23 Apr | 0.42.0 · dashboard, fitness, coaching, summary | **Phase 7** Blueprint pilot on the summary page · Phase 4: `coaching/plan.rs`, `dashboard.rs` · Phase 9 "Upload to Garmin Connect…" |
-| 30 Apr | 0.43.0 · cross-cutting | **Phase 6** wrap-up and result · the Blueprint rollout decision (before i18n opens 28 May) |
+| 9 Apr | 0.40.0 · `ai/*` | Phase 5 fixtures in `ai/garmin/sync/tests.rs` · Phase 9 AI-suggestion check · Phase 9 rename **proposal** · **Phase 12.6** Secret-portal spike (propose only) |
+| 16 Apr | 0.41.0 · library + preferences + onboarding | Phase 4: `library/`, `preferences/` · **Phase 9 onboarding Garmin-first** · **Phase 12.2** `PreferencesDialog` · **12.4** onboarding `block_on` |
+| 23 Apr | 0.42.0 · dashboard, fitness, coaching, summary | **Phase 7** Blueprint pilot on the summary page · Phase 4: `coaching/plan.rs`, `dashboard.rs` · Phase 9 "Upload to Garmin Connect…" · **Phase 12.3** pilot widened · **12.2** accent colour · **12.4** `plan.rs` `block_on` |
+| 30 Apr | 0.43.0 · cross-cutting | **Phase 6** wrap-up and result · the Blueprint rollout decision (before i18n opens 28 May) · **Phase 12.4** remaining `spawn_to_main` sites · **12.7** counts |
 
 Two weeks are heavy: 0.33.0 (both player phases) and 0.42.0 (Blueprint pilot plus two large UI
 files). If either runs long, the refactor part moves to 0.37.0, the slack week, or is dropped
@@ -50,6 +50,10 @@ releases; its own table says where. It does not add release slots.
 **Phase 11** (the security review of 2026-12-03) does the same: its items land in the
 releases whose territory owns the code, and it adds no release slots.
 
+**Phase 12** (a GNOME-practice review, 2026-12-19) does the same, with one item before this
+table starts: i18n stage 0 lands in **0.28.0** (12.5). Its items are proposals until the
+rider confirms them.
+
 ### Why this order works for the plan's own concerns
 
 - **The calendar stays seventh.** The rider's choice (2026-11-30). It gets read line by line
@@ -58,7 +62,7 @@ releases whose territory owns the code, and it adds no release slots.
   to `Proceed`, the verdict that changes nothing (`training/program.rs`, `#[default]`), and
   `suggest()` ignores the verdict for any day but today. What's left is tests and a manual check,
   and it lands with the territory that owns `training/`.
-- **Blueprint before i18n.** The i18n run (0.48.0–0.51.0, 28 May → 18 Jun) assumes every string
+- **Blueprint before i18n.** The i18n run (0.47.0–0.50.0, 28 May → 18 Jun) assumes every string
   is a Rust literal. The pilot in 0.42.0 and the rollout decision in 0.43.0 both come before it,
   so strings are only extracted once, whichever way the rider decides.
 - **The string sweep and `PageContext`** stay in 0.43.0 as the repair run planned. Phase 4's
@@ -127,6 +131,7 @@ Make a baseline that every later step is measured against. Run it on `main` as i
      near the top (`data/course3d.rs` does), and that undercounts their app code by thousands
      of lines.
    - number of test cases: `cargo test -- --list 2>/dev/null | grep -c ': test$'`
+   - the Phase 12.7 counts, per file under `src/ui/`
    - jscpd report:
      `jscpd src --format rust --min-lines 8 --min-tokens 60 --reporters json,console --output docs/refactor/jscpd`
 3. From the jscpd output, list the **top 25 file pairs by duplicated lines**, and for each
@@ -236,7 +241,7 @@ name, so a failure still names the case.
 ## Phase 6 — Wrap-up (0.43.0)
 
 1. Re-run all of Phase 0's measurements and write `docs/refactor/result.md` with
-   before/after for: total lines, non-test lines, test lines, test cases, jscpd duplication %.
+   before/after for: total lines, non-test lines, test lines, test cases, jscpd duplication %, and the Phase 12.7 counts.
 2. `cargo audit` and `cargo deny check` (CLAUDE.md §5.5) run as part of the release anyway.
 3. README: 0.43.0 is a release, so CLAUDE.md §4.5 applies as usual.
 4. List what was considered and left alone, and what slipped from its release, with the reason
@@ -301,6 +306,8 @@ This is a **pilot**: prove the pattern and measure it. Don't convert other pages
 5. Keep `segments_the_ride_reached` and its six tests unchanged.
 6. Every public method (`show_progression`, `show_integrity`, `show_ftp_test_result`,
    `show_rpe_icon`, `update`, `widget`) keeps its signature.
+7. Two companions to the pilot, **7.2b**, are in Phase 12.3: `ZoneBar` as a widget and the
+   RPE dialog as a dialog template.
 
 ### 7.3 Verify
 
@@ -325,7 +332,7 @@ Write `docs/refactor/blueprint-pilot.md` with:
 
 If the rider continues, the rollout needs **its own release slots**: it is a new project, not
 repair-run quality work. Proposed order: the calendar pages, then `coaching/` and
-`dashboard.rs`, then `onboarding.rs`, `library/`, `preferences/`, the players last. The rider
+`dashboard.rs`, then `onboarding.rs`, `library/`, `preferences/`, the players last (see 12.3). The rider
 then also decides whether the rollout goes before i18n (strings extracted once, i18n slips
 again) or after it (i18n stays on 28 May, converted pages move their strings a second time).
 
@@ -818,6 +825,152 @@ baseline: `grep -c unsafe`). The exception is `window.set_data("plan-card", card
 | Remove `danger_accept_invalid_certs(false)` as a security fix | It is the default; removing it changes nothing. It goes with 11.2 as a clean-up. |
 | Narrow `--device=all` now | Already 10.8 (0.37.0): a spike on the USB portal and `--device-if`. This phase adds nothing. The target state to record there is `--device=dri` plus USB scoped to the ANT stick. |
 | `tokio` and `sqlx` features | Already 10.2. |
+
+---
+
+## Phase 12 — Findings from a GNOME-practice review (2026-12-19)
+
+A review of the repository at 0.27.1 from the point of view of a GNOME application developer
+read this plan, `main.rs`, `ui/window/`, both players, `course_view.rs`, `data/keystore.rs`,
+the Flatpak manifest and the build files. It was a static read: nothing was built or run, and
+the counts below come from `grep`. What it found that is *good* is not listed: `GLArea` is
+used properly, screen wake goes through `gtk_application_inhibit`, files go through the
+portal chooser, and the sandbox has no `--filesystem` hole.
+
+Seven items. **They are proposals until the rider confirms them.** They add no release slots.
+Every behaviour change is its own commit, never inside a refactor commit. The ground rules at
+the top apply, including stop-and-ask (rule 8).
+
+| # | Item | Lands in | Risk |
+|---|---|---|---|
+| 12.1 | Startup order and the single-instance handoff | verify in the re-sweep, fix in 0.36.0 | medium |
+| 12.2 | API floor (rider decides); `PreferencesDialog`; accent colour | re-sweep; 0.41.0; 0.42.0 | low |
+| 12.3 | Widen the Blueprint pilot; `RideChrome` as a widget later | 0.42.0; the rollout | low |
+| 12.4 | Device events without polling; weak `spawn_to_main`; last `block_on`s | 0.37.0, then each territory | medium |
+| 12.5 | i18n stage 0, the new-code rule, a list of spliced sentences | 0.28.0; re-sweep | low |
+| 12.6 | Secret portal instead of the Secret Service permission (propose only) | 0.40.0 | none |
+| 12.7 | Count what this plan is for | re-sweep; 0.43.0 | none |
+
+### 12.1 Startup order and the single-instance handoff
+
+`main()` opens the database (which runs the migrations), moves keys to the keyring, seeds the
+workouts, loads the athlete and starts the device manager, and only then calls `app.run()`.
+GApplication registers, and hands a second launch to the running instance, inside `run()`. So
+a second launch appears to do all of that first, against a database the first instance has
+open. `seed_workouts` and `load_or_create_athlete` also use `.expect()`, so a failure there
+panics instead of reaching `ui::startup_error`, which only `db::open()` uses. And
+`ui/window/mod.rs:117` and `:130` read settings with `block_on` while the window is built.
+
+1. **Re-sweep week:** reproduce it. Two launches against a copy of the database
+   (`CYCLE_DATA_HOME`), logging which process opens the database and runs migrations. If the
+   second process does touch the live database, the fix moves to the next release.
+2. **0.36.0:** one startup function that returns `Result`, run only in the instance that
+   stays (`connect_startup`, or at the top of `activate`): database, keyring move, seeding,
+   the athlete, workouts, saved devices, the window and sound settings, the device manager.
+   Its failures go to `startup_error`. The window gets its settings from that load, which
+   removes the two `block_on` calls.
+3. `data/migrate.rs` is not touched (rule 8). Only where it is called from moves.
+4. **Manual check (rider):** launch the Flatpak twice quickly, against a copy; the second
+   launch exits without a migration line in the log. Break the seed (an unreadable copy) and
+   check that the startup-error window appears, not a panic.
+
+### 12.2 API floor
+
+CLAUDE.md and rule 1 limit the code to GTK 4.12 and libadwaita 1.5, but the Flatpak runs
+GNOME 51 (0.26.0). The floor matters only for the toolbox and the CI container. The cost of
+keeping it is workarounds, such as `Sparkline` reading `widget.color()` from an `accent`
+class because 1.5 has no accent API.
+
+1. **Re-sweep week, rider decides:** keep the floor, or raise it to what the runtime, the
+   `Cycle` toolbox and the CI container all provide (check the installed versions first). A
+   raise changes the `gtk`/`adw` feature flags in `Cargo.toml`, CLAUDE.md §0 and rule 1, and
+   `ci.yml`.
+2. **0.41.0:** `adw::PreferencesWindow` (19 uses, `ui/preferences/` and the screenshot
+   harness) becomes `adw::PreferencesDialog`. It exists at 1.5, so this needs no floor
+   change. It also gives the dialog the adaptive behaviour the other `adw::Dialog`s have, and
+   the "rebuilt on every open" leak note in CLAUDE.md §2.4 shrinks.
+3. **0.42.0, only if the floor was raised:** `Sparkline` reads the accent from the API.
+
+### 12.3 Widen the pilot; `RideChrome` as a widget later
+
+The summary page is mostly static layout. The leaks and callback plumbing CLAUDE.md §2.4
+warns about live in dialogs and in widgets that hold live state, so the pilot should also
+touch those. **7.2b**, in 0.42.0 beside Phase 7:
+
+1. `ZoneBar` becomes a small widget subclass with a property for its seconds, drawn with
+   `snapshot`. Its colours still come from where they come from now.
+2. `widgets/rpe_dialog.rs` becomes an `adw::Dialog` template subclass.
+3. The leak check of 7.3 also covers the dialog: open and close it 20 times and the instance
+   count must not grow.
+4. 7.4's report counts these two next to `summary`. If 0.42.0 runs long, 7.2b moves to
+   0.43.0.
+
+Phase 1 stays as written: a plain `RideChrome` struct, because it lands before the pilot's
+evidence exists. If the rider continues after the pilot, the players come last in the rollout
+and then `RideChrome` becomes a composite widget: connected devices and stale sensors as
+properties, an intensity change as a signal, and the `ButtonCb` fields as `GAction`s. That
+also retires `add_intensity_shortcuts`.
+
+### 12.4 Device events without polling; weak `spawn_to_main`; last `block_on`s
+
+1. **0.37.0:** `ui/window/events.rs` drains the device channel with a 50 ms
+   `timeout_add_local` and `try_recv`. Replace it with a `glib::spawn_future_local` loop
+   that awaits `recv()`, with the same handler body. After Phase 1, so `set_readings` already
+   forwards to `RideChrome`. It touches no byte parser. The 200 ms `try_recv` poll in
+   `calendar/detail.rs` goes the same way in 0.39.0. **Manual check (rider):** a ride with a
+   sensor connected, disconnected and gone stale; readings no later than before.
+2. **0.37.0, the helper:** `spawn_to_main` (97 call sites) takes `on_done: 'static`, so a
+   closure that captures a page strongly keeps it alive until the future ends. Add
+   `spawn_to_main_weak(rt, &widget, fut, |widget, value| …)`, which holds the widget weakly
+   and drops the result if it is gone. Convert call sites as each territory opens (0.39.0 –
+   0.42.0) and the rest in 0.43.0. Keep passing the `PageContext` bundle as separate
+   arguments until 0.43.0, as the schedule note above says.
+3. **Remaining `block_on` on the GTK thread:** `onboarding.rs` (0.41.0) and
+   `coaching/plan.rs` (0.42.0). The ones in `ui/window/mod.rs` go with 12.1.
+
+### 12.5 i18n: stage 0 now, the sweep where it is
+
+`ui/` has no `gettext` call at all. The decisions in `docs/decisions/translation.md` stand,
+including that the existing strings are wrapped after 0.43.0's sweep. What moves earlier is
+the machinery and the habit.
+
+1. **0.28.0, stage 0:** `src/i18n.rs` with `gettext`, `ngettext` and named-placeholder
+   interpolation (decided before any call site, as the Traps in `translation.md` require),
+   a `po/` skeleton, meson `i18n`, the pseudo-locale, and the test harness with its locale
+   mutex. No existing string changes; English output is byte-identical.
+2. **From 0.28.0:** every new user-visible string is written through it. Proposed for
+   CLAUDE.md §2.7; the rider sees the diff first.
+3. **Re-sweep week, read-only:** list every sentence spliced with `format!` and every English
+   `"s"` plural, with file and line. 0.43.0's sweep and the translation run work from it.
+4. **Unchanged:** wrapping the roughly 1,000 existing strings stays after 0.43.0. Pulling it
+   earlier is the rider's call. Re-extracting costs little while there is no `.po` file; what
+   costs is reviewing about 60 files in a few weeks, and the Blueprint decision, which puts
+   strings in `.blp` files and lands in 0.43.0.
+
+### 12.6 Secret portal (0.40.0, propose only)
+
+`data/keystore.rs` uses the `keyring` crate over the Secret Service, so the manifest carries
+`--talk-name=org.freedesktop.secrets`. The sandbox-native route is the Secret portal (for
+example the `oo7` crate), which would let that permission go. As far as the review could
+tell, the portal keeps its own keyring per app, so existing keys would not be visible to it.
+That makes it a two-step change: read the old entry, write the new one, drop the permission
+a release later.
+
+A spike in 0.40.0, beside 11.8 (the same file), answers three questions and writes the
+result into `docs/publishing.md`: does it work in the Flatpak and in a plain `cargo run`;
+how does an existing key move; what does GNOME Software show afterwards. The rider decides.
+If approved, it goes into 0.43.0 beside the `secrecy` proposal.
+
+### 12.7 Count what this plan is for
+
+Subclassing adds lines (`imp.rs`, macros), so a plan judged only by line count would score
+its own pilot as a loss. Phase 0 adds these counts to the baseline, per file under `src/ui/`,
+and Phase 6 reports them next to the line counts: `.clone()`, `Rc<RefCell`, `unsafe`,
+`block_on` outside tests and screenshots, `timeout_add_local`, `spawn_to_main`.
+
+Reference counts at 0.27.1 (all of `src/`, `grep`): `.clone()` 1,182 · `Rc<RefCell` 115 ·
+`RefCell<` 140 · `unsafe` 41 (39 in `course_view.rs`) · `spawn_to_main` 97 ·
+`timeout_add_local` 12 · `block_on` 31 (8 in `main.rs`, 11 in screenshot harnesses, 12 in the UI). Phase 0 replaces them.
 
 ---
 
