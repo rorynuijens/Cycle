@@ -25,6 +25,7 @@ use super::rider::{Part, RiderLook};
 use super::training_profile::TrainingProfile;
 use crate::devices::peripheral::Transport;
 use crate::training::ftp_detect::Snooze;
+use crate::training::gearing::Drivetrain;
 
 /// The settings keys this app reads and writes.
 ///
@@ -38,6 +39,11 @@ pub mod keys {
     pub const SIM_MAX_GRADIENT: &str = "training.sim_max_gradient";
     pub const INTERVAL_CUES: &str = "training.interval_cues";
     pub const AUTO_PAUSE: &str = "training.auto_pause";
+    /// The drivetrain the virtual gears are cut from: the chainring ridden, the cassette and
+    /// the trainer's own cog (`training::gearing::Drivetrain`).
+    pub const CHAINRING: &str = "training.chainring";
+    pub const CASSETTE: &str = "training.cassette";
+    pub const REFERENCE_COG: &str = "training.reference_cog";
     /// Animals in the 3D world: herds, birds and encounters.
     pub const ANIMALS_3D: &str = "view3d.animals";
     /// The scenery every workout is ridden through in 3D.
@@ -185,6 +191,31 @@ pub async fn set_interval_cues(pool: &SqlitePool, on: bool) -> Result<()> {
 
 pub async fn set_auto_pause(pool: &SqlitePool, on: bool) -> Result<()> {
     db::set_setting(pool, keys::AUTO_PAUSE, flag_value(on)).await
+}
+
+/// The drivetrain the virtual gears are cut from. The rider's own bike until they pick another,
+/// and the same again for anything stored that is not a drivetrain the trainer can be told about.
+pub async fn drivetrain(pool: &SqlitePool) -> Result<Drivetrain> {
+    let chainring = db::get_setting(pool, keys::CHAINRING).await?;
+    let cassette = db::get_setting(pool, keys::CASSETTE).await?;
+    let reference_cog = db::get_setting(pool, keys::REFERENCE_COG).await?;
+    Ok(Drivetrain::from_stored(
+        chainring.as_deref(),
+        cassette.as_deref(),
+        reference_cog.as_deref(),
+    ))
+}
+
+/// Store the drivetrain: its three parts, each under its own key.
+pub async fn set_drivetrain(pool: &SqlitePool, drivetrain: &Drivetrain) -> Result<()> {
+    db::set_setting(pool, keys::CHAINRING, &drivetrain.chainring.to_string()).await?;
+    db::set_setting(pool, keys::CASSETTE, drivetrain.cassette.key()).await?;
+    db::set_setting(
+        pool,
+        keys::REFERENCE_COG,
+        &drivetrain.reference_cog.to_string(),
+    )
+    .await
 }
 
 // ── The 3D world ─────────────────────────────────────────────────────────────
@@ -721,6 +752,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn should_ride_the_riders_own_bike_until_a_drivetrain_is_stored() {
+        let pool = test_pool().await;
+        assert_eq!(drivetrain(&pool).await.unwrap(), Drivetrain::default());
+    }
+
+    #[tokio::test]
+    async fn should_read_back_the_drivetrain_that_was_stored() {
+        let pool = test_pool().await;
+        let stored = Drivetrain {
+            chainring: 50,
+            cassette: crate::training::gearing::Cassette::Road11To30,
+            reference_cog: 16,
+        };
+        set_drivetrain(&pool, &stored).await.unwrap();
+        assert_eq!(drivetrain(&pool).await.unwrap(), stored);
+    }
+
+    #[tokio::test]
+    async fn should_read_a_tampered_drivetrain_as_the_default() {
+        let pool = test_pool().await;
+        db::set_setting(&pool, keys::CHAINRING, "0").await.unwrap();
+        db::set_setting(&pool, keys::CASSETTE, "11-28")
+            .await
+            .unwrap();
+        db::set_setting(&pool, keys::REFERENCE_COG, "x")
+            .await
+            .unwrap();
+        assert_eq!(drivetrain(&pool).await.unwrap(), Drivetrain::default());
+    }
+
+    #[tokio::test]
     async fn should_play_ambient_sound_by_default_and_remember_the_rider_s_choice() {
         let pool = test_pool().await;
         let fresh = ambient_sound(&pool).await.unwrap();
@@ -1131,6 +1193,9 @@ mod tests {
             keys::SIM_MAX_GRADIENT,
             keys::INTERVAL_CUES,
             keys::AUTO_PAUSE,
+            keys::CHAINRING,
+            keys::CASSETTE,
+            keys::REFERENCE_COG,
             keys::INTERVALS_ATHLETE_ID,
             keys::INTERVALS_UPLOAD,
             keys::INTERVALS_SYNC,

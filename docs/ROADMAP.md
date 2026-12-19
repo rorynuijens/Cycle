@@ -146,18 +146,25 @@ Gear presets moved out to 0.27.2 (rider, 2026-12-17), so 0.27.1 holds this one i
 #### 0.27.2: build status
 
 1. **Gear presets: started on `feat/gear-presets` (2026-12-19).** See 0.27.0's item 6.
-   Done: `Gearing::new(chainring, cogs, reference_cog)` in `training/gearing.rs`, refusing any
-   drivetrain with an impossible tooth count, unordered cogs, a reference off the cassette, or a
-   gear outside the trainer's factor range, with tests. Not done: the stored setting, the
-   Preferences → Training rows, the player reading them, and the README line.
-   **Second ring, settled (rider, 2026-12-19):** the bike has a 50-tooth big ring and a small ring
-   of 34 (Ultegra's 50-34 pairing) or 36 (the rider's recollection; to read off the ring), usually
-   ridden on the small ring on the trainer, and the front Ultegra shifter changes ring on the
-   bike itself. So the app never shifts the front: a preset names one chainring, the one
-   ridden, and the trainer feels a physical front shift through its own wheel speed (to be
-   confirmed on a ride). The rear is a 34-tooth-largest cassette (the rider's "50-34" is the
-   big ring and the biggest cog). Still needed from the rider: the cassette's other cogs, the
-   small ring's tooth count as stamped, and the trainer's Cog.
+   Done, with tests: `Gearing::new` in `training/gearing.rs`, refusing any drivetrain with an
+   impossible tooth count, unordered cogs, a reference off the cassette, or a gear outside the
+   trainer's factor range; `Cassette` (the Ultegra CS-R8100 11–34 and 11–30, cogs from
+   Shimano's parts list); `Drivetrain` (chainring, cassette, reference cog) with the rider's
+   bike as its default and a reader that takes anything stored that is not a workable
+   drivetrain as that default; and its three settings keys in `data/settings.rs`.
+   Not done: the Preferences → Training rows, the player reading the stored drivetrain in
+   place of `Gearing::default()` (two sites in `ui/pages/route_player.rs`), and the README line.
+   The branch has not been compiled as a whole (no GTK 4.12 + pango 1.55 in the cloud
+   session), so expect clippy's dead-code warnings until the rows and the player use the new
+   items.
+   **Settled (rider, 2026-12-19):** the bike has a 50-tooth big ring and a small ring of 34
+   (Ultegra's 50-34 pairing) or 36 (the rider's recollection; to read off the ring), usually
+   ridden on the small ring on the trainer. The front Ultegra shifter changes ring on the bike
+   itself, so the app never shifts the front: a preset names one chainring, the one ridden,
+   and the trainer feels a physical front shift through its own wheel speed (to be confirmed
+   on a ride). The cassette is the Ultegra CS-R8100 11–34 and the trainer's Zwift Cog has 14
+   teeth, so the default reference gear is the 14 (it was the 17 until now: every gear is
+   lighter than before by 14/17 of its old factor, and the 11 is k = 1.27 at most).
 
 #### 0.28.0: passing animals and speed wind (15 Jan 2027)
 
