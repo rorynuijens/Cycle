@@ -150,11 +150,14 @@ Gear presets moved out to 0.27.2 (rider, 2026-12-17), so 0.27.1 holds this one i
    drivetrain with an impossible tooth count, unordered cogs, a reference off the cassette, or a
    gear outside the trainer's factor range, with tests. Not done: the stored setting, the
    Preferences → Training rows, the player reading them, and the README line.
-   **Second ring, settled (rider, 2026-12-19):** the bike has a 50/34 crankset, usually on the
-   small ring on the trainer, and the front Ultegra shifter changes ring on the bike itself. So
-   the app never shifts the front: a preset names one chainring, the one ridden, and the
-   trainer feels a physical front shift through its own wheel speed (to be confirmed on a
-   ride). Still needed from the rider: the cassette and the trainer's Cog.
+   **Second ring, settled (rider, 2026-12-19):** the bike has a 50-tooth big ring and a small ring
+   of 34 (Ultegra's 50-34 pairing) or 36 (the rider's recollection; to read off the ring), usually
+   ridden on the small ring on the trainer, and the front Ultegra shifter changes ring on the
+   bike itself. So the app never shifts the front: a preset names one chainring, the one
+   ridden, and the trainer feels a physical front shift through its own wheel speed (to be
+   confirmed on a ride). The rear is a 34-tooth-largest cassette (the rider's "50-34" is the
+   big ring and the biggest cog). Still needed from the rider: the cassette's other cogs, the
+   small ring's tooth count as stamped, and the trainer's Cog.
 
 #### 0.28.0: passing animals and speed wind (15 Jan 2027)
 
