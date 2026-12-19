@@ -125,8 +125,8 @@ Traps already found while reviewing the brief:
 5. **README and metainfo: done** for 0.27.0.
 6. **Gear presets: moved to 0.27.1, then to 0.27.2** (rider, 2026-12-17), built as the brief asks: chainring
    and cassette presets in Preferences → Training, and the reference gear that matches the
-   real Cog. With two hood buttons there is no front shift, so a two-ring preset needs a
-   decision on how to reach the second ring.
+   real Cog. With two hood buttons there is no front shift; settled 2026-12-19: the front ring
+   is shifted on the bike (see 0.27.2's build status).
 
 #### 0.27.1: build status
 
@@ -149,9 +149,12 @@ Gear presets moved out to 0.27.2 (rider, 2026-12-17), so 0.27.1 holds this one i
    Done: `Gearing::new(chainring, cogs, reference_cog)` in `training/gearing.rs`, refusing any
    drivetrain with an impossible tooth count, unordered cogs, a reference off the cassette, or a
    gear outside the trainer's factor range, with tests. Not done: the stored setting, the
-   Preferences → Training rows, the player reading them, and the README line. Needs the
-   rider's decision on how a two-ring preset reaches the second ring, and the real chainring,
-   cassette and Cog of the rider's bike.
+   Preferences → Training rows, the player reading them, and the README line.
+   **Second ring, settled (rider, 2026-12-19):** the bike has a 50/34 crankset, usually on the
+   small ring on the trainer, and the front Ultegra shifter changes ring on the bike itself. So
+   the app never shifts the front: a preset names one chainring, the one ridden, and the
+   trainer feels a physical front shift through its own wheel speed (to be confirmed on a
+   ride). Still needed from the rider: the cassette and the trainer's Cog.
 
 #### 0.28.0: passing animals and speed wind (15 Jan 2027)
 
