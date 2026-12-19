@@ -63,6 +63,8 @@ pub mod keys {
     pub const INTERVALS_ATHLETE_ID: &str = "intervals.athlete_id";
     pub const INTERVALS_UPLOAD: &str = "intervals.upload";
     pub const INTERVALS_SYNC: &str = "intervals.sync";
+    /// Show the planned workouts on the rider's Intervals.icu calendar.
+    pub const INTERVALS_PUBLISH_PLAN: &str = "intervals.publish_plan";
     /// Set once every stream cached by the broken pre-0.12.0 fetch is gone.
     pub const INTERVALS_STREAMS_REFETCHED: &str = "intervals.streams_refetched";
     /// Set once the rides from before v9 have been linked to their routes.
@@ -361,6 +363,8 @@ pub struct IntervalsSettings {
     pub upload: bool,
     /// Pull activities and planned workouts back down.
     pub sync: bool,
+    /// Publish the planned workouts to the Intervals.icu calendar, to read on a phone.
+    pub publish_plan: bool,
 }
 
 pub async fn load_intervals(pool: &SqlitePool) -> Result<IntervalsSettings> {
@@ -374,6 +378,10 @@ pub async fn load_intervals(pool: &SqlitePool) -> Result<IntervalsSettings> {
             d.upload,
         ),
         sync: flag(db::get_setting(pool, keys::INTERVALS_SYNC).await?, d.sync),
+        publish_plan: flag(
+            db::get_setting(pool, keys::INTERVALS_PUBLISH_PLAN).await?,
+            d.publish_plan,
+        ),
     })
 }
 
@@ -387,6 +395,10 @@ pub async fn set_intervals_upload(pool: &SqlitePool, on: bool) -> Result<()> {
 
 pub async fn set_intervals_sync(pool: &SqlitePool, on: bool) -> Result<()> {
     db::set_setting(pool, keys::INTERVALS_SYNC, flag_value(on)).await
+}
+
+pub async fn set_intervals_publish_plan(pool: &SqlitePool, on: bool) -> Result<()> {
+    db::set_setting(pool, keys::INTERVALS_PUBLISH_PLAN, flag_value(on)).await
 }
 
 /// Whether the stream cache has been emptied of what the pre-0.12.0 fetch
@@ -962,6 +974,7 @@ mod tests {
         assert!(loaded.athlete_id.is_empty());
         assert!(!loaded.upload);
         assert!(!loaded.sync);
+        assert!(!loaded.publish_plan);
     }
 
     #[tokio::test]
@@ -970,11 +983,13 @@ mod tests {
         set_intervals_athlete_id(&pool, "i12345").await.unwrap();
         set_intervals_upload(&pool, true).await.unwrap();
         set_intervals_sync(&pool, true).await.unwrap();
+        set_intervals_publish_plan(&pool, true).await.unwrap();
 
         let loaded = load_intervals(&pool).await.unwrap();
         assert_eq!(loaded.athlete_id, "i12345");
         assert!(loaded.upload);
         assert!(loaded.sync);
+        assert!(loaded.publish_plan);
     }
 
     #[tokio::test]

@@ -826,6 +826,10 @@ impl CycleGtkWindow {
             sim_capable,
         );
 
+        // ── Planned workouts → Intervals.icu calendar ─────────────────────────
+        // Does nothing unless the rider turned it on in Preferences → Integrations.
+        rt_handle.spawn(crate::ai::plan_publish::run(pool.clone()));
+
         // ── Recover interrupted rides ─────────────────────────────────────────
         // Checkpointed rows whose ended_at is still NULL are rides the app never
         // got to finish. Runs through spawn_to_main, so the callback lands on the

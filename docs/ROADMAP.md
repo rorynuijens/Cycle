@@ -18,6 +18,9 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
   the trainer as the source of all data, both on 2026-12-17. 0.27.1 went out before its
   first ride on the D500 (rider, 2026-12-17); that ride is on 2026-12-18.
 - **Next:** 0.27.2, gear presets, by 8 Jan (rider, 2026-12-17).
+- **Awaiting review:** publishing planned workouts to the Intervals.icu calendar, to read
+  on a phone (branch `feat/publish-planned-workouts`; see
+  [decisions/integrations.md](decisions/integrations.md)). Not scheduled to a release yet.
 - **Hardware:** the Van Rysel D500 arrived on 2026-12-16 and is the live trainer, over
   Bluetooth. See [decisions/hardware.md](decisions/hardware.md).
 
