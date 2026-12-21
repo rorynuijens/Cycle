@@ -159,7 +159,11 @@ Gear presets moved out to 0.27.2 (rider, 2026-12-17), so 0.27.1 holds this one i
    The step text was checked by pasting a sample into Intervals.icu's own workout editor
    (rider, 2026-12-19): the chart draws, ramps and blocks right. Intervals.icu worked out
    its own load (72) for a sample the app scores 78, so the two figures can differ.
-   Check on the first run: that moving or deleting a planned day updates it there. Branch `feat/publish-planned-workouts`.
+   Fixed 2026-12-21, before its first run: finishing a workout deleted it from that day's
+   Intervals.icu calendar while missed ones stayed. The whole branch now compiles and passes
+   the gate locally, the switch and window hook included.
+   Check on the first run: that moving or deleting a planned day updates it there, and that a
+   ridden one stays. Branch `feat/publish-planned-workouts`.
 
 #### 0.28.0: passing animals and speed wind (15 Jan 2027)
 

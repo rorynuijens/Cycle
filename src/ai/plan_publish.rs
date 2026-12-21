@@ -19,7 +19,7 @@
 use anyhow::Result;
 use chrono::{Duration, NaiveDate};
 use sqlx::SqlitePool;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::time::{Duration as StdDuration, Instant};
 
@@ -239,8 +239,21 @@ pub fn events_for(
     events
 }
 
-/// Read the coming weeks from the database and build their events.
-pub async fn desired_events(pool: &SqlitePool, today: NaiveDate) -> Result<Vec<PlannedEvent>> {
+/// The external ids of the entries already ridden. What was published for them stays on
+/// Intervals.icu as it is — see [`plan_sync`].
+pub fn ridden_ids(entries: &[CalendarEntry]) -> HashSet<String> {
+    entries
+        .iter()
+        .filter(|e| e.completed)
+        .map(|e| external_id(e.id))
+        .collect()
+}
+
+/// Read the coming weeks from the database: the events to publish, and [`ridden_ids`].
+pub async fn desired_events(
+    pool: &SqlitePool,
+    today: NaiveDate,
+) -> Result<(Vec<PlannedEvent>, HashSet<String>)> {
     let first = today.format("%Y-%m-%d").to_string();
     let last = (today + Duration::days(PUBLISH_DAYS))
         .format("%Y-%m-%d")
@@ -251,7 +264,7 @@ pub async fn desired_events(pool: &SqlitePool, today: NaiveDate) -> Result<Vec<P
         .into_iter()
         .map(|w| (w.id, w))
         .collect();
-    Ok(events_for(&entries, &workouts, today))
+    Ok((events_for(&entries, &workouts, today), ridden_ids(&entries)))
 }
 
 /// A short value that changes when what would be published changes, so the caller can
@@ -277,11 +290,15 @@ pub fn fingerprint(events: &[PlannedEvent]) -> u64 {
 /// the same external id appears twice remotely (a leftover from an earlier failed
 /// pass), the first is kept and the others deleted.
 ///
+/// An event in `ridden` is no longer to be published, but it was done rather than dropped:
+/// it stays, so the calendar shows the workouts ridden as well as the ones missed.
+///
 /// A published event dated before `today` is history, not plan: it is left on the
 /// calendar even though the local plan no longer lists it. It can still be updated if
 /// its entry is moved to a later day.
 pub fn plan_sync(
     desired: &[PlannedEvent],
+    ridden: &HashSet<String>,
     remote: &[RemoteEvent],
     today: NaiveDate,
 ) -> Vec<Action> {
@@ -318,11 +335,11 @@ pub fn plan_sync(
         }
     }
 
-    // What is left was published earlier and is no longer planned.
+    // What is left was published earlier and is no longer to be ridden: done, or dropped.
     let mut stale: Vec<i64> = ours
-        .values()
-        .filter(|r| r.date.is_some_and(|d| d >= today))
-        .map(|r| r.id)
+        .iter()
+        .filter(|(ext, r)| !ridden.contains(**ext) && r.date.is_some_and(|d| d >= today))
+        .map(|(_, r)| r.id)
         .collect();
     stale.sort_unstable();
     actions.extend(
@@ -344,13 +361,14 @@ pub async fn publish(
     api_key: &str,
     today: NaiveDate,
     desired: &[PlannedEvent],
+    ridden: &HashSet<String>,
 ) -> Result<PublishReport> {
     // Back far enough to find an event whose entry has since been moved forward.
     let oldest = today - Duration::days(HISTORY_DAYS);
     let newest = today + Duration::days(PUBLISH_DAYS + 1);
     let remote = super::intervals::fetch_events(athlete_id, api_key, oldest, newest).await?;
     let mut report = PublishReport::default();
-    for action in plan_sync(desired, &remote, today) {
+    for action in plan_sync(desired, ridden, &remote, today) {
         match action {
             Action::Create(event) => {
                 super::intervals::create_event(athlete_id, api_key, &event).await?;
@@ -416,7 +434,7 @@ impl Publisher {
         }
 
         let today = chrono::Local::now().date_naive();
-        let desired = match desired_events(pool, today).await {
+        let (desired, ridden) = match desired_events(pool, today).await {
             Ok(d) => d,
             Err(e) => {
                 tracing::warn!("Planned-workout publishing could not read the calendar: {e}");
@@ -442,7 +460,7 @@ impl Publisher {
             return;
         }
 
-        match publish(link.athlete_id.trim(), &key, today, &desired).await {
+        match publish(link.athlete_id.trim(), &key, today, &desired, &ridden).await {
             Ok(r) => {
                 tracing::info!(
                     "Planned workouts published to Intervals.icu (created {}, updated {}, deleted {})",
@@ -635,7 +653,7 @@ mod tests {
 
     #[test]
     fn should_create_what_is_missing_remotely() {
-        let actions = plan_sync(&[planned(1, 20, "A")], &[], day(19));
+        let actions = plan_sync(&[planned(1, 20, "A")], &HashSet::new(), &[], day(19));
         assert_eq!(actions, vec![Action::Create(planned(1, 20, "A"))]);
     }
 
@@ -643,6 +661,7 @@ mod tests {
     fn should_do_nothing_when_remote_already_matches() {
         let actions = plan_sync(
             &[planned(1, 20, "A")],
+            &HashSet::new(),
             &[remote(50, Some("cycle-1"), 20, "A")],
             day(19),
         );
@@ -653,6 +672,7 @@ mod tests {
     fn should_update_when_the_day_or_name_changed() {
         let moved = plan_sync(
             &[planned(1, 21, "A")],
+            &HashSet::new(),
             &[remote(50, Some("cycle-1"), 20, "A")],
             day(19),
         );
@@ -665,6 +685,7 @@ mod tests {
         );
         let renamed = plan_sync(
             &[planned(1, 20, "B")],
+            &HashSet::new(),
             &[remote(50, Some("cycle-1"), 20, "A")],
             day(19),
         );
@@ -673,14 +694,99 @@ mod tests {
 
     #[test]
     fn should_delete_published_events_no_longer_planned() {
-        let actions = plan_sync(&[], &[remote(50, Some("cycle-1"), 20, "A")], day(19));
+        let actions = plan_sync(
+            &[],
+            &HashSet::new(),
+            &[remote(50, Some("cycle-1"), 20, "A")],
+            day(19),
+        );
         assert_eq!(actions, vec![Action::Delete { remote_id: 50 }]);
+    }
+
+    #[test]
+    fn should_keep_a_ridden_workout_on_the_calendar() {
+        // Finishing a workout takes it out of what is still to publish. That must not
+        // read as "no longer planned", or the done disappear while the missed stay.
+        let ridden = HashSet::from([external_id(1)]);
+        for d in [19, 20] {
+            // today, and one ridden ahead of its day
+            let on_calendar = [remote(50, Some("cycle-1"), d, "A")];
+            assert_eq!(plan_sync(&[], &ridden, &on_calendar, day(19)), vec![]);
+        }
+    }
+
+    #[tokio::test]
+    async fn should_leave_the_event_alone_from_planned_to_ridden_and_drop_it_when_unplanned() {
+        let pool = db::testing::test_pool().await;
+        let workout = db::save_workout(&pool, &db::testing::sample_workout())
+            .await
+            .unwrap();
+        let entry = db::schedule_workout(&pool, workout, "2026-12-19", None)
+            .await
+            .unwrap();
+        let (planned, ridden) = desired_events(&pool, day(19)).await.unwrap();
+        assert!(ridden.is_empty());
+        let Some(Action::Create(event)) = plan_sync(&planned, &ridden, &[], day(19)).pop() else {
+            panic!("a planned workout is published");
+        };
+        let on_calendar = [RemoteEvent {
+            id: 50,
+            external_id: Some(event.external_id),
+            date: Some(event.date),
+            name: event.name,
+            description: event.description,
+        }];
+
+        // The ride finishes.
+        db::complete_today_calendar_entry(&pool, workout, "2026-12-19")
+            .await
+            .unwrap();
+        let (planned, ridden) = desired_events(&pool, day(19)).await.unwrap();
+        assert!(planned.is_empty());
+        assert_eq!(ridden, HashSet::from([external_id(entry)]));
+        assert_eq!(plan_sync(&planned, &ridden, &on_calendar, day(19)), vec![]);
+
+        // Un-ticked, it is planned again and already there.
+        db::set_entry_completed(&pool, entry, false).await.unwrap();
+        let (planned, ridden) = desired_events(&pool, day(19)).await.unwrap();
+        assert_eq!(plan_sync(&planned, &ridden, &on_calendar, day(19)), vec![]);
+
+        // Taken off the calendar here, it goes there too.
+        db::delete_calendar_entry_by_id(&pool, entry).await.unwrap();
+        let (planned, ridden) = desired_events(&pool, day(19)).await.unwrap();
+        assert_eq!(
+            plan_sync(&planned, &ridden, &on_calendar, day(19)),
+            vec![Action::Delete { remote_id: 50 }]
+        );
+    }
+
+    #[test]
+    fn should_still_delete_what_was_unplanned_beside_a_ridden_workout() {
+        let ridden = HashSet::from([external_id(1)]);
+        let actions = plan_sync(
+            &[],
+            &ridden,
+            &[
+                remote(50, Some("cycle-1"), 19, "A"),
+                remote(51, Some("cycle-11"), 19, "B"),
+                remote(52, Some("cycle-1"), 19, "A"), // a duplicate of the ridden one
+            ],
+            day(19),
+        );
+        assert_eq!(
+            actions,
+            vec![
+                Action::Delete { remote_id: 52 },
+                Action::Delete { remote_id: 51 }
+            ]
+        );
     }
 
     #[test]
     fn should_never_touch_events_it_does_not_own() {
         let actions = plan_sync(
             &[],
+            &HashSet::new(),
             &[
                 remote(1, None, 20, "Hand-made"),
                 remote(2, Some("strava-9"), 20, "Other app"),
@@ -694,6 +800,7 @@ mod tests {
     fn should_delete_duplicates_of_one_external_id() {
         let actions = plan_sync(
             &[planned(1, 20, "A")],
+            &HashSet::new(),
             &[
                 remote(50, Some("cycle-1"), 20, "A"),
                 remote(51, Some("cycle-1"), 20, "A"),
@@ -707,7 +814,7 @@ mod tests {
     fn should_ignore_trailing_whitespace_in_remote_description() {
         let mut r = remote(50, Some("cycle-1"), 20, "A");
         r.description = "- 10m 55%\n".into();
-        assert!(plan_sync(&[planned(1, 20, "A")], &[r], day(19)).is_empty());
+        assert!(plan_sync(&[planned(1, 20, "A")], &HashSet::new(), &[r], day(19)).is_empty());
     }
 
     #[test]
@@ -721,11 +828,17 @@ mod tests {
     #[test]
     fn should_leave_past_events_alone_but_still_move_them_forward() {
         // Yesterday's published event is history once its entry is gone...
-        let gone = plan_sync(&[], &[remote(50, Some("cycle-1"), 18, "A")], day(19));
+        let gone = plan_sync(
+            &[],
+            &HashSet::new(),
+            &[remote(50, Some("cycle-1"), 18, "A")],
+            day(19),
+        );
         assert!(gone.is_empty());
         // ...but is updated if its entry has been moved to a later day.
         let moved = plan_sync(
             &[planned(1, 21, "A")],
+            &HashSet::new(),
             &[remote(50, Some("cycle-1"), 18, "A")],
             day(19),
         );
