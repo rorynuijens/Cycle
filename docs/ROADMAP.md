@@ -32,6 +32,8 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
 | 0.27.0 | 8 Jan 2027 | Virtual shifting with the Di2 hood buttons: `sim_parameters()`, gears, D-Fly, keyboard and clicker, HUD (**shipped** 17 Dec) |
 | 0.27.1 | 8 Jan 2027 | The trainer as the source of all data, with a steadied D500 cadence (**shipped** 17 Dec, before its first ride) |
 | 0.27.2 | 8 Jan 2027 | Gear presets: chainring, cassette and reference gear in Preferences → Training (moved from 0.27.0, then from 0.27.1, rider 2026-12-17) |
+| 0.27.3 | after 0.27.2 | The Fitness page's memory: read synced rides one at a time and hand the memory back (rider, 2026-12-21) |
+| 0.27.4 | after 0.27.3 | Smaller memory savings: the 3D world after a ride, silent sound loops, matching synced rides (rider, 2026-12-21) |
 | 0.28.0 | 15 Jan 2027 | Sounds of passing animals, with distance, pan and Doppler; wind that follows riding speed |
 | 0.29.0 | — | Folded into 0.27.0 (rider, 2026-12-16); later versions keep their numbers and dates |
 | 0.30.0 | 22 Jan 2027 | Spin-down (1c), FIT/TCX course import (3d); power match (1d) dropped (rider, 2026-12-17) |
@@ -147,6 +149,41 @@ Gear presets moved out to 0.27.2 (rider, 2026-12-17), so 0.27.1 holds this one i
 
 1. **Gear presets: not started.** See 0.27.0's item 6; needs the rider's decision on how a
    two-ring preset reaches the second ring.
+
+#### 0.27.3: build status
+
+Starts only once 0.27.2 is finished and released (rider, 2026-12-21).
+
+1. **The Fitness page's memory: not started.** Every visit loads the cached streams of all
+   synced rides and runs at once (`load_ride_activity_streams` and
+   `load_run_activity_streams` in `data/db/streams.rs`): about 344 MB of text for 982 rides
+   and 361 runs. Measured again on 2026-12-21, in a debug build and for the loading code
+   alone, without the window: 48 MB before, 766 MB after one load, 773 MB after two and
+   1,469 MB after three. An earlier measurement that day had it level off at about 1,150 MB
+   after two; it does not reliably level off there. `malloc_trim` brought it back to 78 MB,
+   so it is freed memory the allocator keeps, not a leak.
+   The fix: read one ride at a time, keep only the figures the page needs, then return the
+   memory. A trial of that peaked at 100 MB over three loads, but worked out only the power
+   curve; the real fix must cover zones, heart rate and run pace too. Reading one at a time
+   while keeping every ride's samples peaked at 217 MB. The page's numbers must not change,
+   with a test to prove it, and the memory is measured again afterwards.
+
+#### 0.27.4: build status
+
+Starts only once 0.27.3 is released. All three were found on 2026-12-21; none is started.
+
+1. **The 3D world after a ride.** `CourseView` keeps the last world until another ride is
+   opened, and the workout page and the route page each hold their own. Measured: about
+   76 MB for a 67 km route and 16 MB for an 18 km one, plus a copy on the graphics card.
+   The fix: clear it when the rider leaves the ride.
+2. **Silent sound loops.** Each decoded loop of the rider's own set takes 5 MB, and
+   `audio/player.rs` frees silent ones only once the whole mix has rested for a minute. A
+   ride through every biome could hold about 55 MB (worked out, not measured). The fix:
+   free each loop once it has itself been silent for a minute.
+3. **Matching synced rides.** `reconcile_icu_links_within` (`data/db/sessions.rs`) loads
+   every sample of every recorded ride, even when one needs matching: about 30 MB for a
+   moment with 31 rides, and more with each ride. The fix: load only the rides that are
+   still unmatched.
 
 #### 0.28.0: passing animals and speed wind (15 Jan 2027)
 
