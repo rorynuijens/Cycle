@@ -802,7 +802,7 @@ baseline: `grep -c unsafe`). The exception is `window.set_data("plan-card", card
 ### 11.11 `SECURITY.md`, SBOM and repository settings (0.43.0, no code risk)
 
 1. `SECURITY.md` with a contact and the supported versions, and GitHub private vulnerability
-   reporting turned on.
+   reporting turned on. **Done 2026-12-25**, ahead of the release; items 2 and 3 remain.
 2. An SBOM (`cargo-cyclonedx`) attached to each GitHub release, which is a `release.yml` change
    and goes with 11.9.
 3. Rider's own GitHub settings, which this plan cannot check: branch protection on `main`, secret
