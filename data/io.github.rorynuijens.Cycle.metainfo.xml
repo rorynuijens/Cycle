@@ -91,6 +91,19 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.27.3" date="2026-12-26">
+      <description>
+        <p>Less memory, and a steadier cadence:</p>
+        <ul>
+          <li>The Fitness page uses far less memory: with a few years of synced
+              rides, hundreds of megabytes less. Its numbers are the same.</li>
+          <li>When a Bluetooth trainer reconnects during a ride, its cadence no
+              longer stays stuck at a few rpm.</li>
+          <li>The cadence of a trainer that often misreads it, such as the Van
+              Rysel D500, is closer to what you ride.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.27.2" date="2026-12-26">
       <description>
         <p>Your own gears, and rides that survive a lost connection:</p>

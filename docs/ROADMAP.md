@@ -17,8 +17,9 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
   which just missed 0.26.0. 0.27.0, virtual shifting with the Di2 hood buttons, and 0.27.1,
   the trainer as the source of all data, both on 2026-12-17. 0.27.1 went out before its
   first ride on the D500 (rider, 2026-12-17). 0.27.2, gear presets, sensor choice and
-  Bluetooth recovery, on 2026-12-26.
-- **Next:** 0.27.3, the Fitness page's memory and the cadence after a reconnect.
+  Bluetooth recovery, on 2026-12-26. 0.27.3, the Fitness page's memory and the cadence
+  after a reconnect, on 2026-12-26, before a ride with it (rider, 2026-12-26).
+- **Next:** 0.27.4, the smaller memory savings.
 - **Hardware:** the Van Rysel D500 arrived on 2026-12-16 and is the live trainer, over
   Bluetooth. See [decisions/hardware.md](decisions/hardware.md).
 
@@ -33,7 +34,7 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
 | 0.27.0 | 8 Jan 2027 | Virtual shifting with the Di2 hood buttons: `sim_parameters()`, gears, D-Fly, keyboard and clicker, HUD (**shipped** 17 Dec) |
 | 0.27.1 | 8 Jan 2027 | The trainer as the source of all data, with a steadied D500 cadence (**shipped** 17 Dec, before its first ride) |
 | 0.27.2 | 8 Jan 2027 | Gear presets: chainring, cassette and reference gear in Preferences → Training (moved from 0.27.0, then from 0.27.1, rider 2026-12-17); publish planned workouts to the Intervals.icu calendar (rider, 2026-12-19); sensor choice and Bluetooth recovery (**shipped** 26 Dec) |
-| 0.27.3 | after 0.27.2 | The Fitness page's memory: read synced rides one at a time and hand the memory back (rider, 2026-12-21); the trainer's cadence after a reconnect (rider, 2026-12-26) |
+| 0.27.3 | after 0.27.2 | The Fitness page's memory: read synced rides one at a time and hand the memory back (rider, 2026-12-21); the trainer's cadence after a reconnect (rider, 2026-12-26) (**shipped** 26 Dec) |
 | 0.27.4 | after 0.27.3 | Smaller memory savings: the 3D world after a ride, silent sound loops, matching synced rides (rider, 2026-12-21) |
 | 0.28.0 | 15 Jan 2027 | Sounds of passing animals, with distance, pan and Doppler; wind that follows riding speed |
 | 0.29.0 | — | Folded into 0.27.0 (rider, 2026-12-16); later versions keep their numbers and dates |
@@ -205,10 +206,10 @@ Gear presets moved out to 0.27.2 (rider, 2026-12-17), so 0.27.1 holds this one i
 
 #### 0.27.3: build status
 
-0.27.2 is released, so this can start (rider, 2026-12-21).
+**Shipped 2026-12-26**, at the rider's call without a test ride first. A problem found on the next
+ride goes into 0.27.4.
 
-1. **The Fitness page's memory: built** (2026-12-26), on `perf/fitness-memory`, awaiting the
-   rider's look. Every visit loaded the cached streams of all synced rides and runs at
+1. **The Fitness page's memory: built** (2026-12-26). Every visit loaded the cached streams of all synced rides and runs at
    once: about 344 MB of text for 982 rides and 361 runs. Measured again on 2026-12-21, in a debug build and for the loading code
    alone, without the window: 48 MB before, 766 MB after one load, 773 MB after two and
    1,469 MB after three. An earlier measurement that day had it level off at about 1,150 MB
@@ -220,8 +221,8 @@ Gear presets moved out to 0.27.2 (rider, 2026-12-17), so 0.27.1 holds this one i
    the window, the page's data went from about 715 MB held after every visit to 94 MB after
    three. The zones, heart rate, power curve and pace curve came out identical to the old
    code's at every FTP, maximum heart rate and date tried. `malloc_trim` is not needed.
-2. **The trainer's cadence after a reconnect: built** (rider, 2026-12-26), awaiting a ride,
-   on `fix/cadence-after-reconnect`. Once the trainer was back mid-ride, its cadence could
+2. **The trainer's cadence after a reconnect: built** (rider, 2026-12-26). Still to check on
+   a ride: cut the trainer's power once. Once the trainer was back mid-ride, its cadence could
    be recorded far too low: on 2026-12-26 it read 0–4 rpm for about 15 seconds while the pedals read about 90. Power and ERG were not
    affected. The cause: `devices::ftms::TrainerCadence` counted packets as seconds, and the
    D500 sends four a second, so six seconds of a held 4 rpm passed for a change of gear. It
@@ -232,7 +233,7 @@ Gear presets moved out to 0.27.2 (rider, 2026-12-17), so 0.27.1 holds this one i
 
 #### 0.27.4: build status
 
-Starts only once 0.27.3 is released. All three were found on 2026-12-21; none is started.
+0.27.3 is released, so this can start. All three were found on 2026-12-21; none is started.
 
 1. **The 3D world after a ride.** `CourseView` keeps the last world until another ride is
    opened, and the workout page and the route page each hold their own. Measured: about
