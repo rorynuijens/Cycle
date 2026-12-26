@@ -31,11 +31,13 @@ pub async fn save_activity_streams(pool: &SqlitePool, icu_id: &str, json: &str) 
     Ok(())
 }
 
-/// Load cached streams JSON for all Intervals.icu running activities.
-/// Returns `(activity_date, streams_json)` pairs for pace-curve computation.
-pub async fn load_run_activity_streams(pool: &SqlitePool) -> Result<Vec<(NaiveDate, String)>> {
+/// The synced runs with cached streams, as `(icu_id, date)`.
+///
+/// Ids only: the streams of every run together are far too big to hold at once. Read them
+/// one by one with [`get_activity_streams`].
+pub async fn runs_with_streams(pool: &SqlitePool) -> Result<Vec<(String, NaiveDate)>> {
     let rows = sqlx::query(
-        "SELECT a.date, s.streams_json
+        "SELECT a.icu_id, a.date
          FROM activity_streams s
          JOIN intervals_activities a ON a.icu_id = s.icu_id
          WHERE LOWER(a.sport_type) IN
@@ -47,7 +49,7 @@ pub async fn load_run_activity_streams(pool: &SqlitePool) -> Result<Vec<(NaiveDa
         .into_iter()
         .filter_map(|r| {
             let date = NaiveDate::parse_from_str(r.get("date"), "%Y-%m-%d").ok()?;
-            Some((date, r.get::<String, _>("streams_json")))
+            Some((r.get("icu_id"), date))
         })
         .collect())
 }
@@ -149,14 +151,14 @@ pub async fn clear_activity_streams(pool: &SqlitePool) -> Result<()> {
     Ok(())
 }
 
-/// Cached streams for every synced cycling activity, as `(icu_id, json)`.
+/// The ids of every synced cycling activity with cached streams.
 ///
-/// Returns linked and duplicate copies too — the caller keeps only the ids it
+/// Ids only, for the reason given at [`runs_with_streams`]. Returns linked and duplicate copies too — the caller keeps only the ids it
 /// is showing, which is where the one-ride-once rule already lives
 /// ([`super::load_unlinked_intervals_activities`]).
-pub async fn load_ride_activity_streams(pool: &SqlitePool) -> Result<Vec<(String, String)>> {
+pub async fn rides_with_streams(pool: &SqlitePool) -> Result<Vec<String>> {
     let rows = sqlx::query(
-        "SELECT a.icu_id, a.sport_type, s.streams_json
+        "SELECT a.icu_id, a.sport_type
          FROM activity_streams s
          JOIN intervals_activities a ON a.icu_id = s.icu_id",
     )
@@ -165,7 +167,7 @@ pub async fn load_ride_activity_streams(pool: &SqlitePool) -> Result<Vec<(String
     Ok(rows
         .into_iter()
         .filter(|r| is_cycling(&r.get::<String, _>("sport_type")))
-        .map(|r| (r.get("icu_id"), r.get("streams_json")))
+        .map(|r| r.get("icu_id"))
         .collect())
 }
 
@@ -263,15 +265,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn should_load_only_cycling_streams() {
+    async fn should_tell_ride_streams_from_run_streams() {
         let pool = test_pool().await;
         activity(&pool, "ride", "2026-08-01", "GravelRide").await;
         activity(&pool, "run", "2026-08-02", "Run").await;
         save_activity_streams(&pool, "ride", "[1]").await.unwrap();
         save_activity_streams(&pool, "run", "[2]").await.unwrap();
         assert_eq!(
-            load_ride_activity_streams(&pool).await.unwrap(),
-            vec![("ride".to_string(), "[1]".to_string())]
+            rides_with_streams(&pool).await.unwrap(),
+            vec!["ride".to_string()]
+        );
+        assert_eq!(
+            runs_with_streams(&pool).await.unwrap(),
+            vec![(
+                "run".to_string(),
+                NaiveDate::from_ymd_opt(2026, 8, 2).unwrap()
+            )]
         );
     }
 }

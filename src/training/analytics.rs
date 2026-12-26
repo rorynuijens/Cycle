@@ -4,6 +4,8 @@
 //! could test them and nothing else could reuse them. Everything here takes
 //! plain domain types and returns plain data — no GTK (CLAUDE.md §2.6).
 
+use std::collections::BTreeMap;
+
 use chrono::{Datelike, Duration, Local, NaiveDate};
 
 use crate::data::athlete::power_zone_index;
@@ -98,7 +100,11 @@ pub fn format_average_pace(distance_m: f32, duration_secs: u32) -> String {
 /// Each sample counts as one second, as it does for a local session. A synced
 /// ride's 0 bpm is a strap dropout (Intervals.icu sends a gap as null), not a
 /// heart at rest, and is skipped.
-pub fn compute_hr_zones(records: &[SessionRecord], rides: &[SyncedRide], max_hr: u32) -> [u32; 5] {
+pub fn compute_hr_zones(
+    records: &[SessionRecord],
+    synced: &SyncedFigures,
+    max_hr: u32,
+) -> [u32; 5] {
     let mut zones = [0u32; 5];
     for record in records {
         for dp in &record.session.data_points {
@@ -107,10 +113,8 @@ pub fn compute_hr_zones(records: &[SessionRecord], rides: &[SyncedRide], max_hr:
             }
         }
     }
-    for ride in rides {
-        for &bpm in ride.heartrate.iter().filter(|&&b| b > 0) {
-            zones[hr_zone_index(bpm, max_hr)] += 1;
-        }
+    for (&bpm, &secs) in &synced.heart_rate_secs {
+        zones[hr_zone_index(bpm, max_hr)] += secs;
     }
     zones
 }
@@ -123,10 +127,10 @@ pub fn compute_hr_zones(records: &[SessionRecord], rides: &[SyncedRide], max_hr:
 /// applies only to rides with no FTP on record for their day.
 pub fn compute_zone_seconds(
     records: &[SessionRecord],
-    rides: &[SyncedRide],
+    synced: &SyncedFigures,
     fallback_ftp: u32,
 ) -> [u32; 7] {
-    let mut zone_secs = [0u32; 7];
+    let mut zone_secs = synced.zone_secs;
     for record in records {
         for (zone, secs) in record
             .session
@@ -137,11 +141,8 @@ pub fn compute_zone_seconds(
             zone_secs[zone] += secs;
         }
     }
-    for ride in rides {
-        let ftp = ride.ftp_watts.unwrap_or(fallback_ftp);
-        for &w in &ride.watts {
-            zone_secs[power_zone_index(w, ftp)] += 1;
-        }
+    for (&watts, &secs) in &synced.watts_secs_without_ftp {
+        zone_secs[power_zone_index(watts, fallback_ftp)] += secs;
     }
     zone_secs
 }
@@ -153,7 +154,7 @@ pub fn compute_zone_seconds(
 /// after `recent_cutoff`. A zero means no ride was long enough to fill that window.
 pub fn compute_power_curve(
     records: &[SessionRecord],
-    rides: &[SyncedRide],
+    synced: &SyncedFigures,
     recent_cutoff: NaiveDate,
 ) -> Vec<(u32, u32)> {
     let mut all_time = vec![0u32; CURVE_DURATIONS.len()];
@@ -172,12 +173,9 @@ pub fn compute_power_curve(
             }
         }
     }
-    for ride in rides {
-        let is_recent = ride.date >= recent_cutoff;
-        for (i, &dur) in CURVE_DURATIONS.iter().enumerate() {
-            if let Some(peak) = peak_average(&ride.watts_per_second, dur) {
-                offer(i, peak, is_recent);
-            }
+    for (date, peaks) in &synced.peaks {
+        for (i, &peak) in peaks.iter().enumerate() {
+            offer(i, peak, *date >= recent_cutoff);
         }
     }
     all_time.into_iter().zip(recent).collect()
@@ -202,7 +200,8 @@ pub fn peak_average(samples: &[u32], window: usize) -> Option<u32> {
     Some((best / window as u64) as u32)
 }
 
-/// A ride synced from Intervals.icu, reduced to what the Fitness page reads.
+/// One synced ride's samples, as far as the Fitness page needs them. Only ever held for
+/// one ride at a time: [`SyncedFigures`] is what is kept.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SyncedRide {
     pub date: NaiveDate,
@@ -228,71 +227,106 @@ pub fn ftp_on(history: &[(NaiveDate, u32)], date: NaiveDate) -> Option<u32> {
         .map(|&(_, watts)| watts)
 }
 
-/// Turn cached streams into [`SyncedRide`]s for the activities being shown.
+/// Read one synced ride out of its cached streams.
 ///
-/// `streams` holds `(icu_id, json)` and may include copies the Fitness page
-/// hides; only ids present in `activities` — already de-duplicated and with
-/// app-recorded rides removed — are kept, so a ride is never counted twice.
-/// Streams that will not parse, or carry neither power nor heart rate (a GPS
-/// track, or the `[]` stored for "none"), are skipped.
-pub fn synced_rides(
-    activities: &[IntervalsActivity],
-    streams: &[(String, String)],
+/// `None` for streams that will not parse, or that carry neither power nor heart rate (a
+/// GPS track, or the `[]` stored for "none").
+pub fn synced_ride(
+    date: NaiveDate,
+    json: &str,
     ftp_history: &[(NaiveDate, u32)],
-) -> Vec<SyncedRide> {
-    streams
-        .iter()
-        .filter_map(|(id, json)| {
-            let activity = activities.iter().find(|a| &a.icu_id == id)?;
-            let parsed = ActivityStreams::from_json(json)?;
-            if !parsed.has_power() && !parsed.has_hr() {
-                return None;
-            }
-            Some(SyncedRide {
-                date: activity.date,
-                ftp_watts: ftp_on(ftp_history, activity.date),
-                watts_per_second: parsed.watts_per_second(),
-                watts: parsed.watts,
-                heartrate: parsed.heartrate,
-            })
-        })
-        .collect()
+) -> Option<SyncedRide> {
+    let parsed = ActivityStreams::from_json(json)?;
+    if !parsed.has_power() && !parsed.has_hr() {
+        return None;
+    }
+    Some(SyncedRide {
+        date,
+        ftp_watts: ftp_on(ftp_history, date),
+        watts_per_second: parsed.watts_per_second(),
+        watts: parsed.watts,
+        heartrate: parsed.heartrate,
+    })
 }
 
-/// Best pace (seconds per kilometre) for each [`PACE_DISTANCES`] entry, from
-/// cached run streams.
+/// Everything the Fitness page shows of the synced rides, added up ride by ride.
 ///
-/// Returns `(all_time, recent)` per distance, where `recent` covers runs on or
-/// after `recent_cutoff`. A zero means no run covered that distance. Streams
-/// that fail to parse are skipped — the cache holds third-party JSON.
-pub fn compute_pace_curve(
-    run_streams: &[(NaiveDate, String)],
-    recent_cutoff: NaiveDate,
-) -> Vec<(u32, u32)> {
-    let mut all_time = vec![0u32; PACE_DISTANCES.len()];
-    let mut recent = vec![0u32; PACE_DISTANCES.len()];
-    for (date, json) in run_streams {
-        let is_recent = *date >= recent_cutoff;
-        let Some(streams) = ActivityStreams::from_json(json) else {
-            continue;
-        };
-        for (i, &dist) in PACE_DISTANCES.iter().enumerate() {
-            let Some(elapsed) = streams.best_time_for_distance(dist) else {
-                continue;
-            };
-            let pace = (elapsed as f32 * 1000.0 / dist).round() as u32;
-            if pace == 0 {
-                continue;
+/// A few years of rides is hundreds of megabytes of samples, and the page needs a few
+/// hundred numbers out of them. So each ride is added here and let go. What depends on the
+/// profile (max heart rate, and the FTP of rides from before the first one on record) is
+/// kept as seconds per value, since the profile can change after the load.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct SyncedFigures {
+    /// Seconds in each power zone, for rides with an FTP on record for their day.
+    zone_secs: [u32; 7],
+    /// Seconds at each wattage, for the rides with none.
+    watts_secs_without_ftp: BTreeMap<u32, u32>,
+    /// Seconds at each heart rate, dropouts left out.
+    heart_rate_secs: BTreeMap<u32, u32>,
+    /// Each ride's best average per [`CURVE_DURATIONS`] window; 0 when it was too short.
+    peaks: Vec<(NaiveDate, [u32; CURVE_DURATIONS.len()])>,
+}
+
+impl SyncedFigures {
+    /// Count `ride` in. Each ride must be added once only.
+    pub fn add(&mut self, ride: &SyncedRide) {
+        match ride.ftp_watts {
+            Some(ftp) => {
+                for &w in &ride.watts {
+                    self.zone_secs[power_zone_index(w, ftp)] += 1;
+                }
             }
-            if all_time[i] == 0 || pace < all_time[i] {
-                all_time[i] = pace;
-            }
-            if is_recent && (recent[i] == 0 || pace < recent[i]) {
-                recent[i] = pace;
+            None => {
+                for &w in &ride.watts {
+                    *self.watts_secs_without_ftp.entry(w).or_default() += 1;
+                }
             }
         }
+        // 0 bpm is a strap dropout, not a heart at rest.
+        for &bpm in ride.heartrate.iter().filter(|&&b| b > 0) {
+            *self.heart_rate_secs.entry(bpm).or_default() += 1;
+        }
+        let peaks = CURVE_DURATIONS.map(|d| peak_average(&ride.watts_per_second, d).unwrap_or(0));
+        self.peaks.push((ride.date, peaks));
     }
-    all_time.into_iter().zip(recent).collect()
+}
+
+/// One run's best pace (seconds per kilometre) for each [`PACE_DISTANCES`] entry; 0 when
+/// the run did not cover the distance.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunFigures {
+    pub date: NaiveDate,
+    paces: [u32; PACE_DISTANCES.len()],
+}
+
+/// Reduce one run's cached streams to its best paces. `None` when they will not parse: the
+/// cache holds third-party JSON.
+pub fn run_figures(date: NaiveDate, json: &str) -> Option<RunFigures> {
+    let streams = ActivityStreams::from_json(json)?;
+    let paces = PACE_DISTANCES.map(|dist| {
+        streams
+            .best_time_for_distance(dist)
+            .map_or(0, |elapsed| (elapsed as f32 * 1000.0 / dist).round() as u32)
+    });
+    Some(RunFigures { date, paces })
+}
+
+/// Best pace (seconds per kilometre) for each [`PACE_DISTANCES`] entry, over all `runs`.
+///
+/// Returns `(all_time, recent)` per distance, where `recent` covers runs on or
+/// after `recent_cutoff`. A zero means no run covered that distance.
+pub fn compute_pace_curve(runs: &[RunFigures], recent_cutoff: NaiveDate) -> Vec<(u32, u32)> {
+    let best = |i: usize, since: Option<NaiveDate>| {
+        runs.iter()
+            .filter(|run| since.is_none_or(|day| run.date >= day))
+            .map(|run| run.paces[i])
+            .filter(|&pace| pace > 0)
+            .min()
+            .unwrap_or(0)
+    };
+    (0..PACE_DISTANCES.len())
+        .map(|i| (best(i, None), best(i, Some(recent_cutoff))))
+        .collect()
 }
 
 /// Work and time totals for the current week and month.
@@ -628,13 +662,19 @@ mod tests {
     fn should_count_one_second_per_heart_rate_sample() {
         let records = vec![record_on(date(2026, 8, 3), &[], &[100, 100, 150, 190])];
         // 100/200 = 50 % → z1 ×2, 150/200 = 75 % → z3, 190/200 = 95 % → z5
-        assert_eq!(compute_hr_zones(&records, &[], 200), [2, 0, 1, 0, 1]);
+        assert_eq!(
+            compute_hr_zones(&records, &SyncedFigures::default(), 200),
+            [2, 0, 1, 0, 1]
+        );
     }
 
     #[test]
     fn should_report_no_hr_zone_time_when_sessions_have_no_hr() {
         let records = vec![record_on(date(2026, 8, 3), &[200, 200], &[])];
-        assert_eq!(compute_hr_zones(&records, &[], 200), [0; 5]);
+        assert_eq!(
+            compute_hr_zones(&records, &SyncedFigures::default(), 200),
+            [0; 5]
+        );
     }
 
     // ── format_pace_display ──────────────────────────────────────────────────
@@ -705,7 +745,7 @@ mod tests {
         // stamped with FTP 200 must stay in threshold after the rider improves.
         let mut old = record_on(date(2026, 6, 1), &[200; 10], &[]);
         old.session.ftp_watts = Some(200);
-        let zones = compute_zone_seconds(&[old], &[], 250);
+        let zones = compute_zone_seconds(&[old], &SyncedFigures::default(), 250);
         assert_eq!(zones.iter().sum::<u32>(), 10);
         assert_eq!(zones[3], 10, "expected 10 s at threshold, got {zones:?}");
     }
@@ -714,7 +754,7 @@ mod tests {
     fn should_fall_back_to_current_ftp_for_unstamped_rides() {
         let unstamped = record_on(date(2026, 6, 1), &[200; 10], &[]);
         assert!(unstamped.session.ftp_watts.is_none());
-        let zones = compute_zone_seconds(&[unstamped], &[], 200);
+        let zones = compute_zone_seconds(&[unstamped], &SyncedFigures::default(), 200);
         assert_eq!(zones[3], 10, "expected 10 s at threshold, got {zones:?}");
     }
 
@@ -727,7 +767,7 @@ mod tests {
             record_on(date(2026, 8, 5), &[300; 10], &[]),
             record_on(date(2026, 8, 6), &[250; 10], &[]),
         ];
-        let curve = compute_power_curve(&records, &[], cutoff);
+        let curve = compute_power_curve(&records, &SyncedFigures::default(), cutoff);
         assert_eq!(curve[0].0, 300); // 5 s all-time
         assert_eq!(curve[1].0, 300); // 10 s all-time
     }
@@ -739,7 +779,7 @@ mod tests {
             record_on(date(2026, 5, 1), &[400; 10], &[]), // old, stronger
             record_on(date(2026, 8, 5), &[250; 10], &[]), // recent, weaker
         ];
-        let curve = compute_power_curve(&records, &[], cutoff);
+        let curve = compute_power_curve(&records, &SyncedFigures::default(), cutoff);
         assert_eq!(curve[0].0, 400, "all-time keeps the old peak");
         assert_eq!(curve[0].1, 250, "recent must not inherit the old peak");
     }
@@ -748,13 +788,16 @@ mod tests {
     fn should_include_a_ride_on_the_cutoff_day_as_recent() {
         let cutoff = date(2026, 8, 1);
         let records = vec![record_on(cutoff, &[250; 10], &[])];
-        assert_eq!(compute_power_curve(&records, &[], cutoff)[0].1, 250);
+        assert_eq!(
+            compute_power_curve(&records, &SyncedFigures::default(), cutoff)[0].1,
+            250
+        );
     }
 
     #[test]
     fn should_report_zero_for_durations_no_ride_is_long_enough_to_fill() {
         let records = vec![record_on(date(2026, 8, 5), &[300; 10], &[])];
-        let curve = compute_power_curve(&records, &[], date(2026, 8, 1));
+        let curve = compute_power_curve(&records, &SyncedFigures::default(), date(2026, 8, 1));
         assert_eq!(curve[0].0, 300); // 5 s — filled
         assert_eq!(curve[1].0, 300); // 10 s — exactly filled
         assert_eq!(curve[2].0, 0); // 30 s — not enough data
@@ -763,12 +806,18 @@ mod tests {
 
     #[test]
     fn should_return_an_all_zero_curve_for_no_rides() {
-        let curve = compute_power_curve(&[], &[], date(2026, 8, 1));
+        let curve = compute_power_curve(&[], &SyncedFigures::default(), date(2026, 8, 1));
         assert_eq!(curve.len(), CURVE_DURATIONS.len());
         assert!(curve.iter().all(|&(a, r)| a == 0 && r == 0));
     }
 
     // ── synced rides ─────────────────────────────────────────────────────────
+
+    fn figures(rides: &[SyncedRide]) -> SyncedFigures {
+        let mut out = SyncedFigures::default();
+        rides.iter().for_each(|r| out.add(r));
+        out
+    }
 
     fn synced(day: NaiveDate, ftp: Option<u32>, watts: &[u32], hrs: &[u32]) -> SyncedRide {
         SyncedRide {
@@ -785,7 +834,7 @@ mod tests {
         // The rider's indoor 5 s best is 300 W; an outdoor sprint did 320.
         let records = vec![record_on(date(2026, 8, 5), &[300; 10], &[])];
         let rides = vec![synced(date(2026, 8, 6), None, &[320; 10], &[])];
-        let curve = compute_power_curve(&records, &rides, date(2026, 8, 1));
+        let curve = compute_power_curve(&records, &figures(&rides), date(2026, 8, 1));
         assert_eq!(curve[0], (320, 320));
     }
 
@@ -796,7 +845,10 @@ mod tests {
             synced(cutoff.pred_opt().unwrap(), None, &[400; 5], &[]),
             synced(cutoff, None, &[250; 5], &[]),
         ];
-        assert_eq!(compute_power_curve(&[], &rides, cutoff)[0], (400, 250));
+        assert_eq!(
+            compute_power_curve(&[], &figures(&rides), cutoff)[0],
+            (400, 250)
+        );
     }
 
     #[test]
@@ -810,7 +862,7 @@ mod tests {
             watts_per_second: per_sec,
             ..synced(date(2026, 8, 6), None, &[300; 120], &[])
         };
-        let curve = compute_power_curve(&[], &[ride], date(2026, 8, 1));
+        let curve = compute_power_curve(&[], &figures(&[ride]), date(2026, 8, 1));
         assert_eq!(curve[3].0, 300, "1 min fits inside one effort");
         assert_eq!(curve[4].0, 225, "2 min must include the stop");
     }
@@ -819,14 +871,14 @@ mod tests {
     fn should_bucket_a_synced_ride_against_its_own_ftp() {
         // 200 W: threshold (Z4) at FTP 200, tempo (Z3) at the current 250.
         let rides = vec![synced(date(2026, 6, 1), Some(200), &[200; 7], &[])];
-        let zones = compute_zone_seconds(&[], &rides, 250);
+        let zones = compute_zone_seconds(&[], &figures(&rides), 250);
         assert_eq!(zones, [0, 0, 0, 7, 0, 0, 0]);
     }
 
     #[test]
     fn should_bucket_a_synced_ride_with_no_ftp_on_record_against_the_fallback() {
         let rides = vec![synced(date(2026, 6, 1), None, &[200; 7], &[])];
-        let zones = compute_zone_seconds(&[], &rides, 250);
+        let zones = compute_zone_seconds(&[], &figures(&rides), 250);
         assert_eq!(zones, [0, 0, 7, 0, 0, 0, 0]);
     }
 
@@ -834,14 +886,17 @@ mod tests {
     fn should_add_synced_zone_time_to_local_zone_time() {
         let records = vec![record_on(date(2026, 6, 1), &[200; 3], &[])];
         let rides = vec![synced(date(2026, 6, 2), None, &[200; 4], &[])];
-        assert_eq!(compute_zone_seconds(&records, &rides, 200)[3], 7);
+        assert_eq!(compute_zone_seconds(&records, &figures(&rides), 200)[3], 7);
     }
 
     #[test]
     fn should_count_synced_heart_rate_but_not_its_dropouts() {
         let rides = vec![synced(date(2026, 8, 3), None, &[], &[0, 100, 0, 150, 190])];
         let records = vec![record_on(date(2026, 8, 3), &[], &[100])];
-        assert_eq!(compute_hr_zones(&records, &rides, 200), [2, 0, 1, 0, 1]);
+        assert_eq!(
+            compute_hr_zones(&records, &figures(&rides), 200),
+            [2, 0, 1, 0, 1]
+        );
     }
 
     // ── peak_average ─────────────────────────────────────────────────────────
@@ -899,67 +954,35 @@ mod tests {
         assert_eq!(ftp_on(&history, date(2026, 8, 7)), Some(200));
     }
 
-    // ── synced_rides ─────────────────────────────────────────────────────────
-
-    fn icu_ride(id: &str, day: NaiveDate) -> IntervalsActivity {
-        IntervalsActivity {
-            icu_id: id.into(),
-            ..icu(day, Some(150), Some(3600))
-        }
-    }
+    // ── synced_ride ──────────────────────────────────────────────────────────
 
     const POWER_JSON: &str = r#"[{"type":"time","data":[0,1,3]},{"type":"watts","data":[100,200,300]},
         {"type":"heartrate","data":[120,0,140]}]"#;
 
     #[test]
     fn should_build_a_synced_ride_from_its_streams() {
-        let activities = vec![icu_ride("i1", date(2026, 8, 23))];
-        let streams = vec![("i1".to_string(), POWER_JSON.to_string())];
         let history = [(date(2026, 8, 11), 200)];
         assert_eq!(
-            synced_rides(&activities, &streams, &history),
-            vec![SyncedRide {
+            synced_ride(date(2026, 8, 23), POWER_JSON, &history),
+            Some(SyncedRide {
                 date: date(2026, 8, 23),
                 ftp_watts: Some(200),
                 watts: vec![100, 200, 300],
                 watts_per_second: vec![100, 200, 0, 300],
                 heartrate: vec![120, 0, 140],
-            }]
+            })
         );
     }
 
     #[test]
-    fn should_skip_streams_for_an_activity_that_is_not_shown() {
-        // A linked copy of an app-recorded ride: counting it would count the
-        // ride twice.
-        let activities = vec![icu_ride("shown", date(2026, 8, 23))];
-        let streams = vec![("linked".to_string(), POWER_JSON.to_string())];
-        assert!(synced_rides(&activities, &streams, &[]).is_empty());
-    }
-
-    #[test]
     fn should_skip_streams_with_neither_power_nor_heart_rate() {
-        let activities = vec![
-            icu_ride("gps", date(2026, 8, 23)),
-            icu_ride("none", date(2026, 8, 23)),
-            icu_ride("junk", date(2026, 8, 23)),
-            icu_ride("hr", date(2026, 8, 23)),
-        ];
-        let streams = vec![
-            (
-                "gps".to_string(),
-                r#"[{"type":"latlng","data":[[1.0,2.0],[1.1,2.1]]}]"#.to_string(),
-            ),
-            ("none".to_string(), "[]".to_string()),
-            ("junk".to_string(), "not json".to_string()),
-            (
-                "hr".to_string(),
-                r#"[{"type":"heartrate","data":[130]}]"#.to_string(),
-            ),
-        ];
-        let rides = synced_rides(&activities, &streams, &[]);
-        assert_eq!(rides.len(), 1);
-        assert_eq!(rides[0].heartrate, vec![130]);
+        let read = |json| synced_ride(date(2026, 8, 23), json, &[]);
+        let gps = r#"[{"type":"latlng","data":[[1.0,2.0],[1.1,2.1]]}]"#;
+        for json in [gps, "[]", "not json"] {
+            assert_eq!(read(json), None, "{json}");
+        }
+        let hr = read(r#"[{"type":"heartrate","data":[130]}]"#).expect("has heart rate");
+        assert_eq!(hr.heartrate, vec![130]);
     }
 
     // ── compute_pace_curve ───────────────────────────────────────────────────
@@ -968,8 +991,8 @@ mod tests {
     fn should_skip_run_streams_that_fail_to_parse() {
         // The stream cache holds third-party JSON — malformed entries must not
         // take the whole curve down.
-        let streams = vec![(date(2026, 8, 5), "not json at all".to_string())];
-        let curve = compute_pace_curve(&streams, date(2026, 8, 1));
+        assert_eq!(run_figures(date(2026, 8, 5), "not json at all"), None);
+        let curve = compute_pace_curve(&[], date(2026, 8, 1));
         assert_eq!(curve.len(), PACE_DISTANCES.len());
         assert!(curve.iter().all(|&(a, r)| a == 0 && r == 0));
     }
@@ -1179,6 +1202,13 @@ mod tests {
     }
 
     /// A run at a constant `speed_ms` for `secs`, as the cached stream JSON.
+    /// The figures of one run a day, from its streams.
+    fn runs(of: &[(NaiveDate, String)]) -> Vec<RunFigures> {
+        of.iter()
+            .filter_map(|(day, json)| run_figures(*day, json))
+            .collect()
+    }
+
     fn run_stream(speed_ms: f32, secs: u32) -> String {
         let times: Vec<String> = (0..=secs).map(|t| t.to_string()).collect();
         let dists: Vec<String> = (0..=secs)
@@ -1225,15 +1255,15 @@ mod tests {
             record_on(date(2026, 8, 10), &[200; 60], &[]),
             record_on(date(2026, 6, 1), &[300; 60], &[]),
         ];
-        let curve = compute_power_curve(&records, &[], cutoff);
+        let curve = compute_power_curve(&records, &SyncedFigures::default(), cutoff);
         assert_eq!(curve[0], (300, 200), "all-time 300 W, recent 200 W");
     }
 
     #[test]
     fn should_report_a_pace_in_seconds_per_kilometre() {
         // 5 m/s covers the 400 m in 80 s, which is 200 s/km.
-        let runs = [(date(2026, 8, 10), run_stream(5.0, 200))];
-        let curve = compute_pace_curve(&runs, date(2026, 8, 1));
+        let of = [(date(2026, 8, 10), run_stream(5.0, 200))];
+        let curve = compute_pace_curve(&runs(&of), date(2026, 8, 1));
         assert_eq!(curve[0].0, 200, "400 m at 5 m/s is a 200 s/km pace");
     }
 
@@ -1244,8 +1274,8 @@ mod tests {
         let fast = (date(2026, 8, 11), run_stream(8.0, 200)); // 125 s/km
                                                               // Lower is better here, which is the whole reason this comparison is
                                                               // easy to get backwards.
-        let a = compute_pace_curve(&[slow.clone(), fast.clone()], cutoff);
-        let b = compute_pace_curve(&[fast, slow], cutoff);
+        let a = compute_pace_curve(&runs(&[slow.clone(), fast.clone()]), cutoff);
+        let b = compute_pace_curve(&runs(&[fast, slow]), cutoff);
         assert_eq!(a[0].0, 125);
         assert_eq!(
             b[0].0, 125,
@@ -1256,18 +1286,18 @@ mod tests {
     #[test]
     fn should_keep_the_recent_pace_best_separate_from_the_all_time_best() {
         let cutoff = date(2026, 8, 1);
-        let runs = [
+        let of = [
             (date(2026, 6, 1), run_stream(8.0, 200)), // 125 s/km, too old
             (date(2026, 8, 10), run_stream(5.0, 200)), // 200 s/km, recent
         ];
-        let curve = compute_pace_curve(&runs, cutoff);
+        let curve = compute_pace_curve(&runs(&of), cutoff);
         assert_eq!(curve[0], (125, 200));
     }
 
     #[test]
     fn should_leave_a_distance_no_run_covered_at_zero() {
-        let runs = [(date(2026, 8, 10), run_stream(5.0, 200))]; // 1000 m
-        let curve = compute_pace_curve(&runs, date(2026, 8, 1));
+        let of = [(date(2026, 8, 10), run_stream(5.0, 200))]; // 1000 m
+        let curve = compute_pace_curve(&runs(&of), date(2026, 8, 1));
         // The marathon entry: nothing has covered it.
         assert_eq!(curve[PACE_DISTANCES.len() - 1], (0, 0));
     }

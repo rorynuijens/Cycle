@@ -14,13 +14,14 @@
   which equalled the ERG target most seconds, as the trainer's smoothing rather than a lie.
   That smoothing is now turned off on the trainer (2026-12-17).
 - **The D500's cadence is steadied, not trusted raw.** Its own cadence runs to about
-  double for up to twenty seconds at a time (90 ridden, 186 reported). With a single cog
-  the flywheel turns at a fixed ratio to the cranks (3.2–3.3 rpm per km/h on sessions 27
-  and 28), so `devices::ftms::TrainerCadence` learns that ratio from the trainer's own
-  readings, as a two-minute median, and passes on ratio × speed. It trusts the ratio after
-  45 pedalling readings (twice the longest doubled stretch), or sooner once 20 in a row
-  agree. Twenty that agree on a new ratio are a change of chainring, followed at once; a
-  doubled stretch is too ragged to pass for one.
+  double (90 ridden, 186 reported), for minutes on end on session 32. With a single cog
+  the flywheel turns at a fixed ratio to the cranks (3.2–3.3 rpm per km/h on every ride so
+  far), so `devices::ftms::TrainerCadence` learns that ratio from the trainer's own readings
+  and passes on ratio × speed. It takes the ratio most readings of the last five minutes
+  agree on, one reading a second, and trusts it once 12 agree. The median used before
+  0.27.3 failed when most readings were wrong. Twenty in a row that agree on a new ratio
+  are a change of chainring, followed at once. What it learnt is kept when the trainer
+  reconnects.
 - **No power while the D500's cranks are stopped** (rider, 2026-12-18). It reports
   30–55 W at 0 rpm while the flywheel spins down, which is not the rider's effort.
   `devices::ftms::CoastingPower` zeroes it once the trainer's cadence has read 0 for
