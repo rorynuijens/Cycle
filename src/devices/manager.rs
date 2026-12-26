@@ -1,7 +1,7 @@
 use anyhow::Result;
 use async_channel::{Receiver, Sender};
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 use tokio::task::JoinHandle;
 
@@ -240,15 +240,18 @@ impl Readers {
 ///
 /// The stream is open by the time this returns, so a command written afterwards
 /// cannot be answered before anyone is listening.
+///
+/// `cadence` outlives the reader: what it has learnt about this trainer still holds after
+/// a reconnect.
 async fn spawn_trainer_reader(
     p: Peripheral,
     event_tx: Sender<DeviceEvent>,
     control_tx: tokio::sync::mpsc::Sender<ControlMessage>,
+    cadence: Arc<Mutex<TrainerCadence>>,
 ) -> JoinHandle<()> {
     let stream = p.notifications().await;
     tokio::spawn(async move {
         let mut crank = CrankCadence::default();
-        let mut cadence = TrainerCadence::default();
         let mut coasting = CoastingPower::default();
         match stream {
             Ok(mut stream) => {
@@ -278,7 +281,10 @@ async fn spawn_trainer_reader(
                                     now,
                                 ),
                                 heart_rate_bpm: data.heart_rate_bpm,
-                                cadence_rpm: cadence.update(data.cadence_rpm, data.speed_kmh, now),
+                                cadence_rpm: cadence
+                                    .lock()
+                                    .unwrap_or_else(PoisonError::into_inner)
+                                    .update(data.cadence_rpm, data.speed_kmh, now),
                                 speed_kmh: data.speed_kmh,
                                 source: ReadingSource::Ble,
                                 from_trainer: true,
@@ -737,6 +743,8 @@ impl DeviceManager {
         let mut control = ControlMonitor::default();
         // One notification reader per connected address — see [`Readers`].
         let mut readers = Readers::default();
+        // By address, kept across reconnects: see `TrainerCadence`.
+        let mut trainer_cadence: HashMap<String, Arc<Mutex<TrainerCadence>>> = HashMap::new();
 
         // ── ANT+ trainer support ──────────────────────────────────────────────
         // The ANT stick is driven by blocking libusb I/O, so it lives on its own
@@ -1149,6 +1157,7 @@ impl DeviceManager {
                                 peripheral.clone(),
                                 self.event_tx.clone(),
                                 control_tx.clone(),
+                                Arc::clone(trainer_cadence.entry(address.clone()).or_default()),
                             )
                             .await;
                             readers.insert(&address, reader);

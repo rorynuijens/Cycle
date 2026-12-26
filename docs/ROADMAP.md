@@ -220,11 +220,16 @@ Gear presets moved out to 0.27.2 (rider, 2026-12-17), so 0.27.1 holds this one i
    curve; the real fix must cover zones, heart rate and run pace too. Reading one at a time
    while keeping every ride's samples peaked at 217 MB. The page's numbers must not change,
    with a test to prove it, and the memory is measured again afterwards.
-2. **The trainer's cadence after a reconnect: not started** (rider, 2026-12-26). Once the
+2. **The trainer's cadence after a reconnect: built** (rider, 2026-12-26), awaiting a ride,
+   on `fix/cadence-after-reconnect`. Once the
    trainer is back mid-ride, its cadence can be recorded far too low: on 2026-12-26 it read
-   0–4 rpm for about 15 seconds while the pedals read about 90. The likely cause, not yet
-   proven, is `devices::ftms::TrainerCadence` learning its ratio from the first readings
-   after the reconnect. Power and ERG were not affected.
+   0–4 rpm for about 15 seconds while the pedals read about 90. Power and ERG were not
+   affected. The cause: `devices::ftms::TrainerCadence` counted packets as seconds, and the
+   D500 sends four a second, so six seconds of a held 4 rpm passed for a change of gear. It
+   now counts one reading a second, keeps what it learnt when the trainer reconnects, and
+   takes the ratio most readings agree on instead of their median. Replayed on the four
+   logs with a crank cadence beside the trainer's, the average error went from 2.9, 6.3,
+   1.8 and 2.3 rpm to 1.8, 3.2, 1.6 and 1.6.
 
 #### 0.27.4: build status
 
