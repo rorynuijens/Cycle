@@ -22,6 +22,7 @@ use super::atmosphere::{Conditions, TimeOfDay, Weather};
 use super::biome::{Scenery, WorldLook};
 use super::db;
 use super::rider::{Part, RiderLook};
+use super::session::{DataSource, SensorChoice};
 use super::training_profile::TrainingProfile;
 use crate::devices::peripheral::Transport;
 use crate::training::ftp_detect::Snooze;
@@ -38,6 +39,9 @@ pub mod keys {
     pub const SIM_MAX_GRADIENT: &str = "training.sim_max_gradient";
     pub const INTERVAL_CUES: &str = "training.interval_cues";
     pub const AUTO_PAUSE: &str = "training.auto_pause";
+    /// Where power and cadence come from: `data::session::DataSource`.
+    pub const POWER_SOURCE: &str = "training.power_source";
+    pub const CADENCE_SOURCE: &str = "training.cadence_source";
     /// Animals in the 3D world: herds, birds and encounters.
     pub const ANIMALS_3D: &str = "view3d.animals";
     /// The scenery every workout is ridden through in 3D.
@@ -129,6 +133,8 @@ pub struct TrainingSettings {
     /// default — the rider asked for it, and a pause that never comes is the
     /// failure they reported.
     pub auto_pause: bool,
+    /// Where power and cadence come from. The trainer until the rider picks otherwise.
+    pub sensors: SensorChoice,
 }
 
 impl Default for TrainingSettings {
@@ -139,8 +145,16 @@ impl Default for TrainingSettings {
             sim_max_gradient_pct: 20.0,
             interval_cues: true,
             auto_pause: true,
+            sensors: SensorChoice::default(),
         }
     }
+}
+
+/// A stored source. The trainer for anything unset or unknown.
+fn data_source(raw: Option<String>) -> DataSource {
+    raw.as_deref()
+        .and_then(DataSource::from_key)
+        .unwrap_or_default()
 }
 
 /// Read the training settings in one pass. Fails only if the database does.
@@ -164,6 +178,10 @@ pub async fn load_training(pool: &SqlitePool) -> Result<TrainingSettings> {
             d.interval_cues,
         ),
         auto_pause: flag(db::get_setting(pool, keys::AUTO_PAUSE).await?, d.auto_pause),
+        sensors: SensorChoice {
+            power: data_source(db::get_setting(pool, keys::POWER_SOURCE).await?),
+            cadence: data_source(db::get_setting(pool, keys::CADENCE_SOURCE).await?),
+        },
     })
 }
 
@@ -185,6 +203,14 @@ pub async fn set_interval_cues(pool: &SqlitePool, on: bool) -> Result<()> {
 
 pub async fn set_auto_pause(pool: &SqlitePool, on: bool) -> Result<()> {
     db::set_setting(pool, keys::AUTO_PAUSE, flag_value(on)).await
+}
+
+pub async fn set_power_source(pool: &SqlitePool, source: DataSource) -> Result<()> {
+    db::set_setting(pool, keys::POWER_SOURCE, source.key()).await
+}
+
+pub async fn set_cadence_source(pool: &SqlitePool, source: DataSource) -> Result<()> {
+    db::set_setting(pool, keys::CADENCE_SOURCE, source.key()).await
 }
 
 // ── The 3D world ─────────────────────────────────────────────────────────────
@@ -721,6 +747,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn should_take_power_and_cadence_from_the_trainer_until_chosen() {
+        let pool = test_pool().await;
+        let sensors = load_training(&pool).await.unwrap().sensors;
+        assert_eq!(sensors.power, DataSource::Trainer);
+        assert_eq!(sensors.cadence, DataSource::Trainer);
+
+        // Each has a key of its own.
+        set_power_source(&pool, DataSource::Sensor).await.unwrap();
+        let sensors = load_training(&pool).await.unwrap().sensors;
+        assert_eq!(sensors.power, DataSource::Sensor);
+        assert_eq!(sensors.cadence, DataSource::Trainer);
+        set_cadence_source(&pool, DataSource::Sensor).await.unwrap();
+        let sensors = load_training(&pool).await.unwrap().sensors;
+        assert_eq!(sensors.cadence, DataSource::Sensor);
+
+        db::set_setting(&pool, keys::POWER_SOURCE, "Sensor")
+            .await
+            .unwrap();
+        let sensors = load_training(&pool).await.unwrap().sensors;
+        assert_eq!(sensors.power, DataSource::Trainer, "unknown value");
+    }
+
+    #[tokio::test]
     async fn should_play_ambient_sound_by_default_and_remember_the_rider_s_choice() {
         let pool = test_pool().await;
         let fresh = ambient_sound(&pool).await.unwrap();
@@ -1131,6 +1180,8 @@ mod tests {
             keys::SIM_MAX_GRADIENT,
             keys::INTERVAL_CUES,
             keys::AUTO_PAUSE,
+            keys::POWER_SOURCE,
+            keys::CADENCE_SOURCE,
             keys::INTERVALS_ATHLETE_ID,
             keys::INTERVALS_UPLOAD,
             keys::INTERVALS_SYNC,

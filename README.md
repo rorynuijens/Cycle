@@ -148,7 +148,7 @@ Tour du Salon communicates with BLE devices using standard GATT profiles:
 - **Cadence sensors** — Cycling Speed and Cadence Service (CSC), crank revolution data.
 - **Shimano Di2 shifters** — the hood buttons, read from the rear derailleur's own Bluetooth (D-Fly), shift the virtual gears. Pair the derailleur in GNOME Settings → Bluetooth first, and assign the hood buttons to D-Fly channels 1 (left) and 2 (right) in Shimano's E-TUBE app.
 
-The trainer is the source of record. While it reports power or cadence, those readings are used, and a power meter or cadence sensor only fills in what the trainer doesn't send, such as heart rate from a strap, or stands in if the trainer goes quiet. A Bluetooth trainer's cadence is worked out from its speed, because some trainers (the Van Rysel D500) misread it for seconds at a time. Over ANT+, a cadence sensor's cadence is still used instead of the trainer's.
+The trainer is the source of record unless you choose otherwise: Preferences → Training → Sensors can take power, cadence or both from your own sensors, with the trainer standing in if they go quiet. By default, while the trainer reports power or cadence, those readings are used, and a power meter or cadence sensor only fills in what the trainer doesn't send, such as heart rate from a strap, or stands in if the trainer goes quiet. A Bluetooth trainer's cadence is worked out from its speed, because some trainers (the Van Rysel D500) misread it for seconds at a time. Over ANT+, a cadence sensor's cadence is still used instead of the trainer's.
 
 Trainers that expose no usable BLE interface are supported over **ANT+**: with a USB ANT+ stick, Tour du Salon drives FE-C trainers with full ERG and SIM control plus power and speed readings.
 

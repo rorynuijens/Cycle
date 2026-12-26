@@ -110,6 +110,7 @@ pub fn install(
     let sim_max_grade_for_prefs = Rc::clone(&sim_max_grade);
     let player_for_prefs = Rc::clone(&player_rc);
     let auto_pause_for_prefs = Rc::clone(&auto_pause);
+    let route_for_sources = Rc::clone(&route_player);
     let prefs_action = gio::SimpleAction::new("preferences", None);
     prefs_action.connect_activate(move |_, _| {
         let current_athlete = athlete_for_prefs.borrow().clone();
@@ -119,6 +120,8 @@ pub fn install(
         let sim_max_grade_prefs = Rc::clone(&sim_max_grade_for_prefs);
         let player_for_cues = Rc::clone(&player_for_prefs);
         let auto_pause_prefs = Rc::clone(&auto_pause_for_prefs);
+        let player_for_sources = Rc::clone(&player_for_prefs);
+        let route_for_sources = Rc::clone(&route_for_sources);
         crate::ui::preferences::show(
             &window_for_prefs,
             current_athlete,
@@ -142,6 +145,11 @@ pub fn install(
             // Both ride pages read this cell every tick, so a change applies
             // to a ride already under way.
             move |on| auto_pause_prefs.set(on),
+            // Likewise: the next reading comes from the source chosen.
+            move |choice| {
+                player_for_sources.borrow().set_sensor_choice(choice);
+                route_for_sources.set_sensor_choice(choice);
+            },
         );
     });
     app.add_action(&prefs_action);

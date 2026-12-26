@@ -8,7 +8,7 @@ use crate::data::athlete::AthleteProfile;
 use crate::data::biome::WorldLook;
 use crate::data::ghost::{self, Ghost, NewBest};
 use crate::data::route::Route;
-use crate::data::session::{DataPoint, LiveReadings, ReadingsTracker, Session};
+use crate::data::session::{DataPoint, LiveReadings, ReadingsTracker, SensorChoice, Session};
 use crate::devices::dfly::Shift;
 use crate::devices::ftms::SimParameters;
 use crate::devices::manager::DeviceCommand;
@@ -1012,6 +1012,11 @@ impl RoutePlayerPage {
             .map(|s| s.borrow().clone())
     }
 
+    /// Take power and cadence from where the rider wants them, a ride under way included.
+    pub fn set_sensor_choice(&self, choice: SensorChoice) {
+        self.last_readings.borrow_mut().set_choice(choice);
+    }
+
     pub fn set_readings(&self, readings: LiveReadings) {
         self.last_readings
             .borrow_mut()
@@ -1418,6 +1423,7 @@ impl RoutePlayerPage {
                     power_watts: Some(watts),
                     heart_rate_bpm: Some(140),
                     cadence_rpm: Some(88),
+                    averaged_power_watts: None,
                     ..readings
                 },
                 None => readings,
@@ -1598,7 +1604,7 @@ impl RoutePlayerPage {
             // its digits and nothing else.
             page.power_label.set_label(
                 &readings
-                    .power_watts
+                    .shown_power()
                     .map(|w| w.to_string())
                     .unwrap_or_else(|| "—".into()),
             );
@@ -1646,14 +1652,14 @@ impl RoutePlayerPage {
 
             page.playhead_dist.set(distance_m);
             page.lookahead_chart.queue_draw();
-            page.zone_meter.set_power(readings.power_watts);
+            page.zone_meter.set_power(readings.shown_power());
 
             // The overlay rides this tick rather than one of its own, so the two
             // windows can never show different seconds of the same ride.
             if let Some(overlay) = page.overlay.borrow().as_ref() {
                 overlay.update_course(
                     &CourseReadings {
-                        power_watts: readings.power_watts,
+                        power_watts: readings.shown_power(),
                         heart_rate_bpm: readings.heart_rate_bpm,
                         gradient_pct,
                         remaining_km,
@@ -1714,7 +1720,7 @@ impl RoutePlayerPage {
             }
             page.course_view.set_hud(HudReadings {
                 route_name: engine.borrow().route.name.clone(),
-                power_watts: readings.power_watts,
+                power_watts: readings.shown_power(),
                 ftp_watts: session.borrow().ftp_watts.unwrap_or(0),
                 speed_kmh: speed_ms * 3.6,
                 to_go_m: (total_dist - distance_m).max(0.0),
