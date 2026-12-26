@@ -36,7 +36,7 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
 | 0.27.2 | 8 Jan 2027 | Gear presets: chainring, cassette and reference gear in Preferences → Training (moved from 0.27.0, then from 0.27.1, rider 2026-12-17); publish planned workouts to the Intervals.icu calendar (rider, 2026-12-19); sensor choice and Bluetooth recovery (**shipped** 26 Dec) |
 | 0.27.3 | after 0.27.2 | The Fitness page's memory: read synced rides one at a time and hand the memory back (rider, 2026-12-21); the trainer's cadence after a reconnect (rider, 2026-12-26) (**shipped** 26 Dec) |
 | 0.27.4 | after 0.27.3 | Smaller memory savings: the 3D world after a ride, silent sound loops, matching synced rides (rider, 2026-12-21) |
-| 0.28.0 | 15 Jan 2027 | Sounds of passing animals, with distance, pan and Doppler; wind that follows riding speed |
+| 0.28.0 | 15 Jan 2027 | Sounds of passing animals, with distance, pan and Doppler; wind that follows riding speed; the FTP check-in says what it is waiting for (rider, 2026-12-26) |
 | 0.29.0 | — | Folded into 0.27.0 (rider, 2026-12-16); later versions keep their numbers and dates |
 | 0.30.0 | 22 Jan 2027 | Spin-down (1c), FIT/TCX course import (3d); power match (1d) dropped (rider, 2026-12-17) |
 | 0.31.0 | 29 Jan 2027 | W′ balance |
@@ -248,14 +248,20 @@ ride goes into 0.27.4.
    moment with 31 rides, and more with each ride. The fix: load only the rides that are
    still unmatched.
 
-#### 0.28.0: passing animals and speed wind (15 Jan 2027)
+#### 0.28.0: passing animals, speed wind and the FTP check-in (15 Jan 2027)
 
-Two items, in this order. If the week gets tight, the wind is the one to drop.
+Three items. If the week gets tight, the wind is the one to drop.
 
 1. **Passing animals:** each encounter has its own sound, placed by distance and direction,
    with Doppler as the rider passes. `DOPPLER_SCALE` starts at 1.0 (real physics); the rider
    tunes it by ear. The takes are made, but must be softened like the other sounds first.
 2. **Wind that follows riding speed.** It must not work against the calm the sounds are for.
+3. **Say why the FTP check-in is quiet** (rider, 2026-12-26). The card on the Fitness page
+   is hidden until three rides in 28 days have at least 10 minutes at 91 % of FTP or more,
+   and no rise is offered within 21 days of an FTP change. Nothing tells the rider either
+   rule is what they are waiting on. Show the progress instead, along the lines of "2 of 3
+   hard rides, next increase possible from 7 January". Only the display changes, not the
+   rules (`training/ftp_detect.rs`); update `docs/ftp-detection.md` with it.
 
 ### Re-sweep (8–12 Feb 2027)
 
