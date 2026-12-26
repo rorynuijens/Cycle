@@ -63,6 +63,10 @@
   cassette in Preferences → Training, and the reference gear. Until then the drivetrain is a
   fixed 50 × 11–34 with the 17 as reference. Page Up / Page Down from a presentation clicker
   shift too: Page Down, the clicker's "next", is harder.
+- **The front ring is shifted on the bike, never by the app** (2026-12-19). The bike has a
+  50-tooth big ring and a 36-tooth small ring (the rider, 2026-12-19), usually ridden on
+  the small ring on the trainer, and the front Ultegra shifter moves the chain. A gear preset therefore holds one chainring, the one ridden. No button, key or
+  setting reaches a second ring.
 - **The derailleur must be paired** in GNOME Settings → Bluetooth. Unpaired, it drops the link
   a second after connecting. The app says so when that happens; it does not pair it itself.
 - **Power match (1d) is dropped** (2026-12-17), since the trainer is the source of all

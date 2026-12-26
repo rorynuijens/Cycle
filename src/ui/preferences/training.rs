@@ -14,6 +14,7 @@ use crate::data::biome::{Scenery, WorldLook};
 use crate::data::rider::Part;
 use crate::data::session::{DataSource, SensorChoice};
 use crate::data::settings::{self, AmbientSound, TrainingSettings};
+use crate::training::gearing::{Cassette, Drivetrain, CHAINRING_TEETH, COG_TEETH};
 use crate::ui::spawn_write;
 use crate::ui::widgets::rider_preview::RiderPreview;
 
@@ -23,6 +24,7 @@ pub fn build(
     settings: &TrainingSettings,
     workout_look: WorldLook,
     ambient: AmbientSound,
+    drivetrain: Drivetrain,
     pool: SqlitePool,
     rt_handle: tokio::runtime::Handle,
     on_erg_rate_changed: impl Fn(u32) + 'static,
@@ -30,6 +32,7 @@ pub fn build(
     on_cues_changed: impl Fn(bool) + 'static,
     on_auto_pause_changed: impl Fn(bool) + 'static,
     on_sensors_changed: impl Fn(SensorChoice) + 'static,
+    on_drivetrain_changed: impl Fn(Drivetrain) + 'static,
 ) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::builder()
         .title("Training")
@@ -110,6 +113,13 @@ pub fn build(
     max_grade_row.set_subtitle("Climbs steeper than this are capped (%)");
     sim_group.add(&max_grade_row);
     page.add(&sim_group);
+
+    page.add(&drivetrain_group(
+        drivetrain,
+        pool.clone(),
+        rt_handle.clone(),
+        on_drivetrain_changed,
+    ));
 
     // Read when each workout opens, so a change here waits for the next one:
     // the world is built once, as the ride starts.
@@ -540,6 +550,140 @@ fn sensors_group(
             move |pool| async move { settings::set_cadence_source(&pool, cadence).await },
         );
     });
+
+    group
+}
+
+/// What the Trainer Cog row says when it has nothing to complain about.
+const TRAINER_COG_SUBTITLE: &str = "Teeth on your trainer's own cog; a Zwift Cog has 14";
+
+/// The drivetrain the virtual gears are cut from. Stored as a row changes, and read when the
+/// next ride starts. A combination the trainer cannot be told about is not stored: the Trainer
+/// Cog row says why, and the rows keep what was typed so it can be put right.
+fn drivetrain_group(
+    drivetrain: Drivetrain,
+    pool: SqlitePool,
+    rt_handle: tokio::runtime::Handle,
+    on_changed: impl Fn(Drivetrain) + 'static,
+) -> adw::PreferencesGroup {
+    let group = adw::PreferencesGroup::builder()
+        .title("Drivetrain")
+        .description(
+            "The gears you shift through with the Di2 buttons are cut from these. The front \
+             ring is shifted on the bike and the app never touches it, so enter the one you \
+             ride. From your next ride on.",
+        )
+        .build();
+
+    let chainring_adj = gtk::Adjustment::new(
+        drivetrain.chainring as f64,
+        *CHAINRING_TEETH.start() as f64,
+        *CHAINRING_TEETH.end() as f64,
+        1.0,
+        5.0,
+        0.0,
+    );
+    let chainring_row = adw::SpinRow::new(Some(&chainring_adj), 1.0, 0);
+    chainring_row.set_title("Chainring");
+    chainring_row.set_subtitle("Teeth on the ring you ride");
+    group.add(&chainring_row);
+
+    let cassette_labels: Vec<&str> = Cassette::CHOICES.iter().map(|c| c.label()).collect();
+    let cassette_row = adw::ComboRow::builder()
+        .title("Cassette")
+        .model(&gtk::StringList::new(&cassette_labels))
+        .selected(
+            Cassette::CHOICES
+                .iter()
+                .position(|c| *c == drivetrain.cassette)
+                .unwrap_or(0) as u32,
+        )
+        .build();
+    group.add(&cassette_row);
+
+    let cog_adj = gtk::Adjustment::new(
+        drivetrain.reference_cog as f64,
+        *COG_TEETH.start() as f64,
+        *COG_TEETH.end() as f64,
+        1.0,
+        5.0,
+        0.0,
+    );
+    let cog_row = adw::SpinRow::new(Some(&cog_adj), 1.0, 0);
+    cog_row.set_title("Trainer Cog");
+    cog_row.set_subtitle(TRAINER_COG_SUBTITLE);
+    group.add(&cog_row);
+
+    // What the rows show, and what was last stored: they differ while the rows hold a
+    // drivetrain that was refused.
+    let shown = Rc::new(Cell::new(drivetrain));
+    let saved = Rc::new(Cell::new(drivetrain));
+    // Weak, since the handlers below hang on the rows: a strong copy would be a cycle.
+    let cog_row_weak = cog_row.downgrade();
+    let on_changed = Rc::new(on_changed);
+    let apply = Rc::new(move |next: Drivetrain| {
+        let Some(cog_row) = cog_row_weak.upgrade() else {
+            return;
+        };
+        match next.gearing() {
+            Ok(_) => {
+                cog_row.set_subtitle(TRAINER_COG_SUBTITLE);
+                cog_row.remove_css_class("error");
+                if next == saved.get() {
+                    return;
+                }
+                saved.set(next);
+                on_changed(next);
+                spawn_write(
+                    &rt_handle,
+                    &pool,
+                    "your drivetrain",
+                    move |pool| async move { settings::set_drivetrain(&pool, &next).await },
+                );
+            }
+            Err(e) => {
+                cog_row.set_subtitle(&e.to_string());
+                cog_row.add_css_class("error");
+            }
+        }
+    });
+
+    {
+        let shown = Rc::clone(&shown);
+        let apply = Rc::clone(&apply);
+        chainring_row.connect_value_notify(move |row| {
+            shown.set(Drivetrain {
+                chainring: row.value() as u8,
+                ..shown.get()
+            });
+            apply(shown.get());
+        });
+    }
+    {
+        let shown = Rc::clone(&shown);
+        let apply = Rc::clone(&apply);
+        cassette_row.connect_selected_notify(move |row| {
+            let Some(cassette) = Cassette::CHOICES.get(row.selected() as usize) else {
+                return;
+            };
+            shown.set(Drivetrain {
+                cassette: *cassette,
+                ..shown.get()
+            });
+            apply(shown.get());
+        });
+    }
+    {
+        let shown = Rc::clone(&shown);
+        let apply = Rc::clone(&apply);
+        cog_row.connect_value_notify(move |row| {
+            shown.set(Drivetrain {
+                reference_cog: row.value() as u8,
+                ..shown.get()
+            });
+            apply(shown.get());
+        });
+    }
 
     group
 }

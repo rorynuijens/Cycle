@@ -127,8 +127,8 @@ Traps already found while reviewing the brief:
 5. **README and metainfo: done** for 0.27.0.
 6. **Gear presets: moved to 0.27.1, then to 0.27.2** (rider, 2026-12-17), built as the brief asks: chainring
    and cassette presets in Preferences → Training, and the reference gear that matches the
-   real Cog. With two hood buttons there is no front shift, so a two-ring preset needs a
-   decision on how to reach the second ring.
+   real Cog. With two hood buttons there is no front shift; settled 2026-12-19: the front ring
+   is shifted on the bike (see 0.27.2's build status).
 
 #### 0.27.1: build status
 
@@ -148,7 +148,10 @@ Gear presets moved out to 0.27.2 (rider, 2026-12-17), so 0.27.1 holds this one i
 #### 0.27.2: build status
 
 1. **Gear presets: built**, on `feat/gear-presets`. The rider rode a route with them on
-   2026-12-21: they worked.
+   2026-12-21: they worked. Preferences → Training → Drivetrain holds the chainring ridden,
+   the cassette (Ultegra 11–34 or 11–30) and the trainer's cog. A combination the trainer
+   cannot take is not stored, and the row says why. The rider's bike is the default; its
+   front ring is shifted on the bike, never by the app (`docs/decisions/hardware.md`).
 2. **No power while coasting: built**, on `fix/coasting-power` (from the 18 Dec ride).
    The D500 works its power out from the flywheel, so at 0 rpm it went on reporting
    30–55 W while the flywheel spun down: 168 coasting seconds, 2 % of the ride's work

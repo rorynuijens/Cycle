@@ -491,6 +491,15 @@ impl CycleGtkWindow {
         // Where power and cadence come from; Preferences updates both pages from then on.
         player_rc.borrow().set_sensor_choice(training.sensors);
         route_player_rc.set_sensor_choice(training.sensors);
+        // The rider's drivetrain, read once here: Preferences updates it from then on.
+        route_player_rc.set_drivetrain(
+            rt_handle
+                .block_on(settings::drivetrain(&pool))
+                .unwrap_or_else(|e| {
+                    tracing::error!("Could not read your drivetrain: {e}");
+                    crate::training::gearing::Drivetrain::default()
+                }),
+        );
         // Keeps the route cockpit's controls on screen on a short window.
         self.window
             .add_breakpoint(route_player_rc.compact_breakpoint());
