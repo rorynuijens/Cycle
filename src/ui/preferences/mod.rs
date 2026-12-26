@@ -11,6 +11,7 @@ use std::rc::Rc;
 
 use crate::data::athlete::AthleteProfile;
 use crate::data::biome::WorldLook;
+use crate::data::session::SensorChoice;
 use crate::data::settings::{self, IntervalsSettings, TrainingSettings};
 
 /// Create and present the modal preferences window.
@@ -19,7 +20,8 @@ use crate::data::settings::{self, IntervalsSettings, TrainingSettings};
 /// athlete profile changes; `on_erg_rate_changed` whenever the ERG ramp rate
 /// changes; `on_sim_changed` with `(difficulty_percent, max_gradient_percent)`
 /// whenever either SIM setting changes; `on_cues_changed` whenever the interval
-/// cues are switched on or off; `on_auto_pause_changed` likewise for auto-pause.
+/// cues are switched on or off; `on_auto_pause_changed` likewise for auto-pause;
+/// `on_sensors_changed` whenever power or cadence is to come from another source.
 ///
 /// The stored settings are read before the window is built, off the GTK main
 /// thread (CLAUDE.md §2.3). They used to be read with `block_on` partway through
@@ -40,6 +42,7 @@ pub fn show(
     on_sim_changed: impl Fn(u32, u32) + 'static,
     on_cues_changed: impl Fn(bool) + 'static,
     on_auto_pause_changed: impl Fn(bool) + 'static,
+    on_sensors_changed: impl Fn(SensorChoice) + 'static,
 ) {
     let parent = parent.clone();
     let pool_load = pool.clone();
@@ -70,6 +73,7 @@ pub fn show(
                     on_sim_changed,
                     on_cues_changed,
                     on_auto_pause_changed,
+                    on_sensors_changed,
                 )
             }
             Err(e) => {
@@ -104,6 +108,7 @@ fn build_and_present(
     on_sim_changed: impl Fn(u32, u32) + 'static,
     on_cues_changed: impl Fn(bool) + 'static,
     on_auto_pause_changed: impl Fn(bool) + 'static,
+    on_sensors_changed: impl Fn(SensorChoice) + 'static,
 ) {
     let win = adw::PreferencesWindow::builder()
         .transient_for(parent)
@@ -129,6 +134,7 @@ fn build_and_present(
         on_sim_changed,
         on_cues_changed,
         on_auto_pause_changed,
+        on_sensors_changed,
     ));
     win.add(&integrations::build(
         &win,

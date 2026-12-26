@@ -360,6 +360,84 @@ impl CrankCadence {
     }
 }
 
+/// How long the trainer's cadence must have read 0 before its power is taken as coasting.
+/// The D500 sends one packet a second, so this is its second zero in a row (jitter
+/// allowed); a trainer sending four a second needs five zeros, so its one-second glitch
+/// is not caught either.
+pub const COAST_CONFIRM: Duration = Duration::from_millis(800);
+
+/// How far speed must climb during a coast to mean the rider is pushing again. In the
+/// D500's coasts it never rose at all; a push adds this much within half a second.
+const PUSH_SPEED_RISE_KMH: f32 = 0.5;
+
+/// Zeroes a trainer's power once its cranks have stopped.
+///
+/// The Van Rysel D500 works its power out from the flywheel, so while the rider coasts and
+/// the flywheel spins down it goes on reporting 30–55 W at 0 rpm (session 29, 18 December
+/// 2026: 168 coasting seconds, 2 % of the ride's work). Its cadence also drops to 0 for a
+/// single second now and then mid-effort, with real power alongside, so one zero is not
+/// enough: the power is zeroed only once cadence has read 0 for [`COAST_CONFIRM`].
+///
+/// Only the trainer's own reported cadence counts, before [`TrainerCadence`] steadies it.
+/// A trainer that reports no cadence has its power passed on untouched, and so does one that
+/// has only ever reported 0 on this connection: that 0 is a placeholder, not a reading.
+///
+/// The D500 is slow to notice the rider pedalling again: it goes on saying 0 rpm for up to
+/// six seconds with real power alongside (session 30, 21 December 2026: 25 seconds of the
+/// ride). Its speed tells the two apart. A flywheel nobody drives only slows down, so once
+/// speed has risen by [`PUSH_SPEED_RISE_KMH`] the power is real and is passed on, until a
+/// cadence arrives or the power falls to 0, which is how the D500 opens every coast.
+#[derive(Debug, Default)]
+pub struct CoastingPower {
+    /// The trainer has reported a cadence above 0, so its zeros mean stopped cranks.
+    cadence_is_real: bool,
+    /// When the current run of zero-cadence packets began.
+    stopped_since: Option<Instant>,
+    /// The lowest speed of this coast, which a push has to rise from.
+    lowest_speed_kmh: Option<f32>,
+    /// The flywheel has sped up since: the rider is pushing, whatever the cadence says.
+    pushing: bool,
+}
+
+impl CoastingPower {
+    /// The power to pass on for one packet, given the trainer's `reported_cadence`,
+    /// `power_watts` and `speed_kmh`, arriving at `now`. Never invents a reading: `None` stays `None`.
+    pub fn update(
+        &mut self,
+        reported_cadence: Option<u32>,
+        power_watts: Option<u32>,
+        speed_kmh: Option<f32>,
+        now: Instant,
+    ) -> Option<u32> {
+        if reported_cadence.is_some_and(|rpm| rpm > 0) {
+            self.cadence_is_real = true;
+        }
+        if reported_cadence != Some(0) || !self.cadence_is_real {
+            self.stopped_since = None;
+            self.lowest_speed_kmh = None;
+            self.pushing = false;
+            return power_watts;
+        }
+        let since = *self.stopped_since.get_or_insert(now);
+        if power_watts == Some(0) {
+            self.pushing = false;
+            self.lowest_speed_kmh = speed_kmh;
+        } else if let Some(speed) = speed_kmh {
+            let lowest = self.lowest_speed_kmh.map_or(speed, |low| low.min(speed));
+            self.lowest_speed_kmh = Some(lowest);
+            self.pushing |= speed - lowest >= PUSH_SPEED_RISE_KMH;
+        }
+        if self.pushing {
+            return power_watts;
+        }
+        if now.saturating_duration_since(since) >= COAST_CONFIRM {
+            power_watts.map(|_| 0)
+        } else {
+            power_watts
+        }
+    }
+}
+
 /// How far back [`TrainerCadence`] looks to learn the trainer's drivetrain ratio.
 pub const RATIO_WINDOW: Duration = Duration::from_secs(120);
 /// Pedalling readings needed before the learnt ratio is trusted, unless a steady run
@@ -716,6 +794,245 @@ mod tests {
             parse_indoor_bike_data(data).unwrap().heart_rate_bpm,
             Some(1)
         );
+    }
+
+    /// Feed `CoastingPower` (cadence, power) packets `step_ms` apart, from `start`.
+    fn coast(
+        cp: &mut CoastingPower,
+        start: Instant,
+        step_ms: u64,
+        rows: &[(u32, u32)],
+    ) -> Vec<u32> {
+        rows.iter()
+            .enumerate()
+            .map(|(i, &(cad, power))| {
+                let at = start + Duration::from_millis(step_ms * i as u64);
+                cp.update(Some(cad), Some(power), None, at).unwrap()
+            })
+            .collect()
+    }
+
+    /// A `CoastingPower` whose trainer has already shown that its cadence is real.
+    fn pedalled(at: Instant) -> CoastingPower {
+        let mut cp = CoastingPower::default();
+        cp.update(Some(90), Some(150), None, at);
+        cp
+    }
+
+    #[test]
+    fn should_keep_the_power_of_a_trainer_whose_cadence_is_always_zero() {
+        // Such a 0 is a placeholder, as the Drivo's is over ANT+. Taken as a reading it
+        // would zero the power of the whole ride.
+        let mut cp = CoastingPower::default();
+        let rows = [(0, 200); 60];
+        assert_eq!(coast(&mut cp, Instant::now(), 1000, &rows), vec![200; 60]);
+    }
+
+    #[test]
+    fn should_trust_a_zero_once_the_trainer_has_reported_one_rpm() {
+        // The boundary: the smallest cadence that proves the field is measured.
+        let mut cp = CoastingPower::default();
+        let rows = [(0, 200), (0, 200), (1, 50), (0, 45), (0, 40)];
+        assert_eq!(
+            coast(&mut cp, Instant::now(), 1000, &rows),
+            vec![200, 200, 50, 45, 0]
+        );
+    }
+
+    #[test]
+    fn should_zero_the_d500s_power_from_the_second_second_of_a_coast() {
+        // Session 29, seconds 1231–1242: the rider stopped pedalling for nine seconds and
+        // the D500 went on reporting up to 53 W.
+        let ride = [
+            (100, 129),
+            (0, 0),
+            (0, 31),
+            (0, 46),
+            (0, 51),
+            (0, 50),
+            (0, 0),
+            (0, 37),
+            (0, 37),
+            (0, 53),
+            (72, 84),
+            (75, 90),
+        ];
+        let mut cp = CoastingPower::default();
+        assert_eq!(
+            coast(&mut cp, Instant::now(), 1000, &ride),
+            vec![129, 0, 0, 0, 0, 0, 0, 0, 0, 0, 84, 90]
+        );
+    }
+
+    #[test]
+    fn should_keep_the_power_of_a_single_second_cadence_drop() {
+        // Session 29, seconds 257–259: cadence read 0 for one second at 109 rpm, with
+        // 115 W of real effort in it.
+        let mut cp = CoastingPower::default();
+        assert_eq!(
+            coast(
+                &mut cp,
+                Instant::now(),
+                1000,
+                &[(104, 32), (0, 115), (109, 61)]
+            ),
+            vec![32, 115, 61]
+        );
+    }
+
+    #[test]
+    fn should_keep_a_one_second_drop_on_a_trainer_sending_four_packets_a_second() {
+        let mut rows = vec![(90, 200)];
+        rows.extend([(0, 200); 4]);
+        rows.push((90, 200));
+        let mut cp = CoastingPower::default();
+        assert_eq!(coast(&mut cp, Instant::now(), 250, &rows), vec![200; 6]);
+    }
+
+    #[test]
+    fn should_zero_power_on_the_packet_that_reaches_the_confirm_time() {
+        // The boundary: 799 ms of zeros is still a glitch, 800 ms is a coast.
+        let start = Instant::now();
+        let mut cp = pedalled(start);
+        assert_eq!(cp.update(Some(0), Some(40), None, start), Some(40));
+        let just_short = start + COAST_CONFIRM - Duration::from_millis(1);
+        assert_eq!(cp.update(Some(0), Some(40), None, just_short), Some(40));
+        assert_eq!(
+            cp.update(Some(0), Some(40), None, start + COAST_CONFIRM),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn should_restart_the_coast_clock_after_the_rider_pedals_again() {
+        let start = Instant::now();
+        let mut cp = pedalled(start);
+        let rows = [(0, 0), (0, 40), (85, 90), (0, 70), (0, 40)];
+        assert_eq!(coast(&mut cp, start, 1000, &rows), vec![0, 0, 90, 70, 0]);
+    }
+
+    #[test]
+    fn should_pass_power_untouched_when_the_trainer_reports_no_cadence() {
+        let start = Instant::now();
+        let mut cp = pedalled(start);
+        for s in 0..5 {
+            let at = start + Duration::from_secs(s);
+            assert_eq!(cp.update(None, Some(150), None, at), Some(150));
+        }
+        // And a missing cadence breaks a run of zeros.
+        cp.update(Some(0), Some(40), None, start + Duration::from_secs(5));
+        cp.update(None, Some(40), None, start + Duration::from_secs(6));
+        assert_eq!(
+            cp.update(Some(0), Some(40), None, start + Duration::from_secs(7)),
+            Some(40)
+        );
+    }
+
+    #[test]
+    fn should_not_invent_a_power_reading_while_coasting() {
+        let start = Instant::now();
+        let mut cp = pedalled(start);
+        cp.update(Some(0), None, None, start);
+        assert_eq!(
+            cp.update(Some(0), None, None, start + Duration::from_secs(1)),
+            None
+        );
+    }
+
+    /// One second of the D500's packets as logged on 21 December 2026 (session 30), four a
+    /// second: (power, speed), every one of them at 0 rpm.
+    fn coast_with_speed(cp: &mut CoastingPower, start: Instant, rows: &[(u32, f32)]) -> Vec<u32> {
+        rows.iter()
+            .enumerate()
+            .map(|(i, &(power, speed))| {
+                let at = start + Duration::from_millis(250 * i as u64);
+                cp.update(Some(0), Some(power), Some(speed), at).unwrap()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn should_pass_power_once_the_flywheel_speeds_up_before_cadence_returns() {
+        // The rider pushes off again; the trainer goes on saying 0 rpm for four seconds.
+        let start = Instant::now();
+        let mut cp = pedalled(start);
+        let rows = [
+            (0, 23.65),
+            (0, 23.44),
+            (0, 23.23),
+            (0, 23.02),
+            (0, 22.80),
+            (12, 22.70),
+            (24, 22.97),
+            (66, 23.99),
+            (103, 24.73),
+            (141, 25.48),
+        ];
+        assert_eq!(
+            coast_with_speed(&mut cp, start, &rows),
+            vec![0, 0, 0, 0, 0, 0, 0, 66, 103, 141]
+        );
+    }
+
+    #[test]
+    fn should_keep_passing_power_while_erg_slows_a_rider_whose_cadence_still_reads_zero() {
+        // After the reconnect: speed falls from 25 to 22.6 km/h as ERG loads up, with the
+        // rider pedalling at 170 W and the trainer still at 0 rpm.
+        let start = Instant::now();
+        let mut cp = pedalled(start);
+        let rows = [
+            (0, 3.85),
+            (0, 3.85),
+            (0, 3.85),
+            (0, 4.89),
+            (11, 7.73),
+            (307, 20.25),
+            (261, 25.29),
+            (19, 23.70),
+            (113, 23.57),
+            (175, 22.55),
+        ];
+        assert_eq!(
+            coast_with_speed(&mut cp, start, &rows),
+            vec![0, 0, 0, 0, 11, 307, 261, 19, 113, 175]
+        );
+    }
+
+    #[test]
+    fn should_zero_phantom_power_again_when_a_short_push_ends_in_another_coast() {
+        let start = Instant::now();
+        let mut cp = pedalled(start);
+        let rows = [
+            (0, 22.95),
+            (36, 22.58),
+            (36, 22.40),
+            (36, 22.27),
+            (36, 22.08),
+            (87, 24.35),
+            (240, 26.87),
+            (27, 24.68),
+            (0, 24.27),
+            (36, 23.88),
+            (36, 23.61),
+        ];
+        assert_eq!(
+            coast_with_speed(&mut cp, start, &rows),
+            vec![0, 36, 36, 36, 0, 87, 240, 27, 0, 0, 0]
+        );
+    }
+
+    #[test]
+    fn should_take_the_rider_as_pushing_at_exactly_the_speed_rise() {
+        // The boundary, in values f32 holds exactly.
+        for (rise, expected) in [(PUSH_SPEED_RISE_KMH - 0.0625, 0), (PUSH_SPEED_RISE_KMH, 40)] {
+            let start = Instant::now();
+            let mut cp = pedalled(start);
+            cp.update(Some(0), Some(0), Some(20.0), start);
+            assert_eq!(
+                cp.update(Some(0), Some(40), Some(20.0 + rise), start + COAST_CONFIRM),
+                Some(expected)
+            );
+        }
     }
 
     #[test]

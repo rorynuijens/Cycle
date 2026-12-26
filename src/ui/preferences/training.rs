@@ -12,6 +12,7 @@ use std::rc::Rc;
 use crate::data::atmosphere::{TimeOfDay, Weather};
 use crate::data::biome::{Scenery, WorldLook};
 use crate::data::rider::Part;
+use crate::data::session::{DataSource, SensorChoice};
 use crate::data::settings::{self, AmbientSound, TrainingSettings};
 use crate::ui::spawn_write;
 use crate::ui::widgets::rider_preview::RiderPreview;
@@ -28,6 +29,7 @@ pub fn build(
     on_sim_changed: impl Fn(u32, u32) + 'static,
     on_cues_changed: impl Fn(bool) + 'static,
     on_auto_pause_changed: impl Fn(bool) + 'static,
+    on_sensors_changed: impl Fn(SensorChoice) + 'static,
 ) -> adw::PreferencesPage {
     let page = adw::PreferencesPage::builder()
         .title("Training")
@@ -53,6 +55,13 @@ pub fn build(
         .build();
     cues_group.add(&auto_pause_row);
     page.add(&cues_group);
+
+    page.add(&sensors_group(
+        settings.sensors,
+        pool.clone(),
+        rt_handle.clone(),
+        on_sensors_changed,
+    ));
 
     let erg_group = adw::PreferencesGroup::builder()
         .title("ERG Mode")
@@ -445,4 +454,92 @@ pub fn build(
     }
 
     page
+}
+
+/// Where power and cadence come from, when both the trainer and a sensor send them. Applies
+/// to a ride already under way.
+fn sensors_group(
+    sensors: SensorChoice,
+    pool: SqlitePool,
+    rt_handle: tokio::runtime::Handle,
+    on_changed: impl Fn(SensorChoice) + 'static,
+) -> adw::PreferencesGroup {
+    let group = adw::PreferencesGroup::builder()
+        .title("Sensors")
+        .description(
+            "Which device each reading comes from. If it goes quiet, the other takes over \
+             until it is back. The trainer always sets the resistance.",
+        )
+        .build();
+
+    // The labels follow the order of `DataSource::CHOICES`.
+    let row = |title: &str, subtitle: &str, sensor: &str, chosen: DataSource| {
+        adw::ComboRow::builder()
+            .title(title)
+            .subtitle(subtitle)
+            .model(&gtk::StringList::new(&["Trainer", sensor]))
+            .selected(
+                DataSource::CHOICES
+                    .iter()
+                    .position(|c| *c == chosen)
+                    .unwrap_or(0) as u32,
+            )
+            .build()
+    };
+    let power_row = row(
+        "Power",
+        "A power meter shows a 3-second average",
+        "Power Meter",
+        sensors.power,
+    );
+    let cadence_row = row(
+        "Cadence",
+        "The sensor is your pedals or a cadence sensor",
+        "Sensor",
+        sensors.cadence,
+    );
+    group.add(&power_row);
+    group.add(&cadence_row);
+
+    let chosen = Rc::new(Cell::new(sensors));
+    let on_changed = Rc::new(on_changed);
+    {
+        let chosen = Rc::clone(&chosen);
+        let on_changed = Rc::clone(&on_changed);
+        let (pool, rt_handle) = (pool.clone(), rt_handle.clone());
+        power_row.connect_selected_notify(move |row| {
+            let Some(&power) = DataSource::CHOICES.get(row.selected() as usize) else {
+                return;
+            };
+            chosen.set(SensorChoice {
+                power,
+                ..chosen.get()
+            });
+            on_changed(chosen.get());
+            spawn_write(
+                &rt_handle,
+                &pool,
+                "the power source",
+                move |pool| async move { settings::set_power_source(&pool, power).await },
+            );
+        });
+    }
+    cadence_row.connect_selected_notify(move |row| {
+        let Some(&cadence) = DataSource::CHOICES.get(row.selected() as usize) else {
+            return;
+        };
+        chosen.set(SensorChoice {
+            cadence,
+            ..chosen.get()
+        });
+        on_changed(chosen.get());
+        spawn_write(
+            &rt_handle,
+            &pool,
+            "the cadence source",
+            move |pool| async move { settings::set_cadence_source(&pool, cadence).await },
+        );
+    });
+
+    group
 }
