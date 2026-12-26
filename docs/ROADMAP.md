@@ -18,6 +18,10 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
   the trainer as the source of all data, both on 2026-12-17. 0.27.1 went out before its
   first ride on the D500 (rider, 2026-12-17); that ride is on 2026-12-18.
 - **Next:** 0.27.2, gear presets, by 8 Jan (rider, 2026-12-17).
+- **Awaiting review:** publishing planned workouts to the Intervals.icu calendar, to read
+  on a phone, for 0.27.2 (rider, 2026-12-19). Built on branch
+  `feat/publish-planned-workouts`, no PR yet: the settings switch and the window hook were
+  not compiled in the cloud session. See [decisions/integrations.md](decisions/integrations.md).
 - **Hardware:** the Van Rysel D500 arrived on 2026-12-16 and is the live trainer, over
   Bluetooth. See [decisions/hardware.md](decisions/hardware.md).
 
@@ -31,7 +35,7 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
 | 0.26.0 | 11 Dec 2026 | FTMS Control Point responses and status (1a, 1b); Claude model move; GNOME 51 runtime (**shipped** 16 Dec, plus 0.26.1: the rider's own sounds and night sounds) |
 | 0.27.0 | 8 Jan 2027 | Virtual shifting with the Di2 hood buttons: `sim_parameters()`, gears, D-Fly, keyboard and clicker, HUD (**shipped** 17 Dec) |
 | 0.27.1 | 8 Jan 2027 | The trainer as the source of all data, with a steadied D500 cadence (**shipped** 17 Dec, before its first ride) |
-| 0.27.2 | 8 Jan 2027 | Gear presets: chainring, cassette and reference gear in Preferences → Training (moved from 0.27.0, then from 0.27.1, rider 2026-12-17) |
+| 0.27.2 | 8 Jan 2027 | Gear presets: chainring, cassette and reference gear in Preferences → Training (moved from 0.27.0, then from 0.27.1, rider 2026-12-17); publish planned workouts to the Intervals.icu calendar (rider, 2026-12-19); sensor choice and Bluetooth recovery |
 | 0.27.3 | after 0.27.2 | The Fitness page's memory: read synced rides one at a time and hand the memory back (rider, 2026-12-21) |
 | 0.27.4 | after 0.27.3 | Smaller memory savings: the 3D world after a ride, silent sound loops, matching synced rides (rider, 2026-12-21) |
 | 0.28.0 | 15 Jan 2027 | Sounds of passing animals, with distance, pan and Doppler; wind that follows riding speed |
@@ -196,7 +200,11 @@ Gear presets moved out to 0.27.2 (rider, 2026-12-17), so 0.27.1 holds this one i
    the last hardware check for 0.27.2.
 6. **Planned workouts on Intervals.icu: built**, on `feat/publish-planned-workouts`. The
    rider checked it on 2026-12-22: planned workouts show up in their calendar, and so does a
-   workout moved to another date.
+   workout moved to another date. One way and off by default, with a switch in Preferences →
+   Integrations → Intervals.icu. A ridden workout stays on that calendar. Intervals.icu works
+   out its own load, so its figure can differ from the app's (72 against 78 for a sample).
+
+All six are together on the local branch `release/0.27.2` (2026-12-26), not yet released.
 
 #### 0.27.3: build status
 

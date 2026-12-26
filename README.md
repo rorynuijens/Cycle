@@ -201,7 +201,7 @@ These metrics are derived from both locally recorded sessions and activities syn
 
 ### Intervals.icu integration
 
-Connecting an Intervals.icu account enables syncing activity history (training load, power, HR, cadence, distance), syncing wellness data (HRV, resting HR, sleep, steps, calories), uploading locally recorded sessions as FIT files, and importing structured workouts from the Intervals.icu workout library. Credentials are stored in the GNOME Secret Service keyring.
+Connecting an Intervals.icu account enables syncing activity history (training load, power, HR, cadence, distance), syncing wellness data (HRV, resting HR, sleep, steps, calories), uploading locally recorded sessions as FIT files, importing structured workouts from the Intervals.icu workout library, and, if you turn it on, publishing your planned workouts to your Intervals.icu calendar so you can read them on your phone (one way: the calendar in this app stays the plan). Credentials are stored in the GNOME Secret Service keyring.
 
 ### Garmin Connect integration
 
