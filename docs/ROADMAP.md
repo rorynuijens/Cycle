@@ -11,13 +11,14 @@ there will be a 1.0 has not been decided.
 The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled on
 2026-12-01.
 
-## Status (2026-12-17)
+## Status (2026-12-26)
 
 - **Shipped:** 0.26.0 and 0.26.1, both on 2026-12-16. 0.26.1 holds the rider's own sounds,
   which just missed 0.26.0. 0.27.0, virtual shifting with the Di2 hood buttons, and 0.27.1,
   the trainer as the source of all data, both on 2026-12-17. 0.27.1 went out before its
-  first ride on the D500 (rider, 2026-12-17); that ride is on 2026-12-18.
-- **Next:** 0.27.2, gear presets, by 8 Jan (rider, 2026-12-17).
+  first ride on the D500 (rider, 2026-12-17).
+- **Next:** 0.27.2, prepared on `release/0.27.2` and awaiting the rider's look at the
+  build. All its hardware checks are done. Then 0.27.3, the Fitness page's memory.
 - **Hardware:** the Van Rysel D500 arrived on 2026-12-16 and is the live trainer, over
   Bluetooth. See [decisions/hardware.md](decisions/hardware.md).
 
@@ -31,7 +32,9 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
 | 0.26.0 | 11 Dec 2026 | FTMS Control Point responses and status (1a, 1b); Claude model move; GNOME 51 runtime (**shipped** 16 Dec, plus 0.26.1: the rider's own sounds and night sounds) |
 | 0.27.0 | 8 Jan 2027 | Virtual shifting with the Di2 hood buttons: `sim_parameters()`, gears, D-Fly, keyboard and clicker, HUD (**shipped** 17 Dec) |
 | 0.27.1 | 8 Jan 2027 | The trainer as the source of all data, with a steadied D500 cadence (**shipped** 17 Dec, before its first ride) |
-| 0.27.2 | 8 Jan 2027 | Gear presets: chainring, cassette and reference gear in Preferences → Training (moved from 0.27.0, then from 0.27.1, rider 2026-12-17) |
+| 0.27.2 | 8 Jan 2027 | Gear presets: chainring, cassette and reference gear in Preferences → Training (moved from 0.27.0, then from 0.27.1, rider 2026-12-17); publish planned workouts to the Intervals.icu calendar (rider, 2026-12-19); sensor choice and Bluetooth recovery |
+| 0.27.3 | after 0.27.2 | The Fitness page's memory: read synced rides one at a time and hand the memory back (rider, 2026-12-21) |
+| 0.27.4 | after 0.27.3 | Smaller memory savings: the 3D world after a ride, silent sound loops, matching synced rides (rider, 2026-12-21) |
 | 0.28.0 | 15 Jan 2027 | Sounds of passing animals, with distance, pan and Doppler; wind that follows riding speed |
 | 0.29.0 | — | Folded into 0.27.0 (rider, 2026-12-16); later versions keep their numbers and dates |
 | 0.30.0 | 22 Jan 2027 | Spin-down (1c), FIT/TCX course import (3d); power match (1d) dropped (rider, 2026-12-17) |
@@ -125,8 +128,8 @@ Traps already found while reviewing the brief:
 5. **README and metainfo: done** for 0.27.0.
 6. **Gear presets: moved to 0.27.1, then to 0.27.2** (rider, 2026-12-17), built as the brief asks: chainring
    and cassette presets in Preferences → Training, and the reference gear that matches the
-   real Cog. With two hood buttons there is no front shift, so a two-ring preset needs a
-   decision on how to reach the second ring.
+   real Cog. With two hood buttons there is no front shift; settled 2026-12-19: the front ring
+   is shifted on the bike (see 0.27.2's build status).
 
 #### 0.27.1: build status
 
@@ -145,8 +148,95 @@ Gear presets moved out to 0.27.2 (rider, 2026-12-17), so 0.27.1 holds this one i
 
 #### 0.27.2: build status
 
-1. **Gear presets: not started.** See 0.27.0's item 6; needs the rider's decision on how a
-   two-ring preset reaches the second ring.
+1. **Gear presets: built**, on `feat/gear-presets`. The rider rode a route with them on
+   2026-12-21: they worked. Preferences → Training → Drivetrain holds the chainring ridden,
+   the cassette (Ultegra 11–34 or 11–30) and the trainer's cog. A combination the trainer
+   cannot take is not stored, and the row says why. The rider's bike is the default; its
+   front ring is shifted on the bike, never by the app (`docs/decisions/hardware.md`).
+2. **No power while coasting: built**, on `fix/coasting-power` (from the 18 Dec ride).
+   The D500 works its power out from the flywheel, so at 0 rpm it went on reporting
+   30–55 W while the flywheel spun down: 168 coasting seconds, 2 % of the ride's work
+   (session 29). `devices::ftms::CoastingPower` zeroes the trainer's power once its cadence
+   has read 0 for 0.8 s, which on the D500 is the second zero in a row. One zero is not
+   enough: its cadence also drops to 0 for a single second mid-effort, with real power in
+   it, and that power is kept. Replayed on session 29: 125 seconds zeroed, average power
+   121.4 → 119.0 W. A trainer whose cadence has only ever read 0 on the connection keeps its
+   power: that 0 is a placeholder. Ridden on 21 December (session 30): it worked, but the
+   D500 went on saying 0 rpm for up to six seconds after the rider pushed off again, and
+   real power was zeroed in about 25 seconds of the ride. A rise in speed of 0.5 km/h now
+   counts as pushing. Confirmed on session 32 (2026-12-22).
+3. **Choose where power and cadence come from: built**, on `fix/coasting-power` (rider,
+   2026-12-18). Preferences → Training → Sensors: Power is the trainer's or the power
+   meter's, Cadence the trainer's or a sensor's, the trainer by default for both. The other
+   source stands in while the chosen one is quiet. A power meter shows as a 3-second average
+   and is recorded every second, with a lone 0 W between two readings carried over. The rider
+   approved the setting on 2026-12-22; its wording is part of the plain-language work in
+   0.41.0. On session 30 the pedals read 1–4 % under the trainer at 175 W.
+4. **A lost Bluetooth link: built**, on `fix/coasting-power` (rider, 2026-12-21). On
+   session 30 the D500's link dropped in the second sweet spot block. The app never noticed:
+   the trainer held 175 W into the recovery, and the banner said only that speed had dropped
+   out. The device manager now acts on BlueZ's disconnect for every Bluetooth device, so the
+   toast, the reconnect scans and the row on the Devices page follow, and the trainer is
+   given its last target again when it returns. The banner names the trainer. Why the link
+   dropped is not known. Tested on 2026-12-26 (session 33): the rider cut the trainer's
+   power twice in an ERG ride. It was connected again 14 s and 11 s after the loss was
+   noticed, and held its target afterwards.
+5. **A Bluetooth adapter that crashes: built**, on `fix/coasting-power` (rider, 2026-12-22).
+   On session 32 the laptop's own Bluetooth failed four times. Once it came back as `hci1`
+   while the app went on asking `hci0`, so nothing reconnected until a restart, and every
+   sensor was then saved a second time under the new name. The device manager now checks the
+   adapter every two seconds, moves to the one that is there and says so in a toast. Devices
+   keep one address on any adapter, and the doubled rows are folded together at launch. In a
+   ride, a device that was connected is searched for until it is back; the shifters and
+   devices not seen that session get five scans. A first forced reset failed: the adapter
+   came back as `hci0`, and a reconnect already under way was cancelled without the Devices
+   page hearing of it. Fixed, with connections now dropped the moment the adapter goes and
+   only devices the scan has heard connected. A second forced reset on
+   2026-12-22 passed: trainer, pedals and cadence sensor were all back 9 s after the
+   adapter. The full ERG ride on 2026-12-26 had no adapter error, with Wi-Fi off. That was
+   the last hardware check for 0.27.2.
+6. **Planned workouts on Intervals.icu: built**, on `feat/publish-planned-workouts`. The
+   rider checked it on 2026-12-22: planned workouts show up in their calendar, and so does a
+   workout moved to another date. One way and off by default, with a switch in Preferences →
+   Integrations → Intervals.icu. A ridden workout stays on that calendar. Intervals.icu works
+   out its own load, so its figure can differ from the app's (72 against 78 for a sample).
+
+All six are together on the local branch `release/0.27.2` (2026-12-26), not yet released.
+
+#### 0.27.3: build status
+
+Starts only once 0.27.2 is finished and released (rider, 2026-12-21).
+
+1. **The Fitness page's memory: not started.** Every visit loads the cached streams of all
+   synced rides and runs at once (`load_ride_activity_streams` and
+   `load_run_activity_streams` in `data/db/streams.rs`): about 344 MB of text for 982 rides
+   and 361 runs. Measured again on 2026-12-21, in a debug build and for the loading code
+   alone, without the window: 48 MB before, 766 MB after one load, 773 MB after two and
+   1,469 MB after three. An earlier measurement that day had it level off at about 1,150 MB
+   after two; it does not reliably level off there. `malloc_trim` brought it back to 78 MB,
+   so it is freed memory the allocator keeps, not a leak.
+   The fix: read one ride at a time, keep only the figures the page needs, then return the
+   memory. A trial of that peaked at 100 MB over three loads, but worked out only the power
+   curve; the real fix must cover zones, heart rate and run pace too. Reading one at a time
+   while keeping every ride's samples peaked at 217 MB. The page's numbers must not change,
+   with a test to prove it, and the memory is measured again afterwards.
+
+#### 0.27.4: build status
+
+Starts only once 0.27.3 is released. All three were found on 2026-12-21; none is started.
+
+1. **The 3D world after a ride.** `CourseView` keeps the last world until another ride is
+   opened, and the workout page and the route page each hold their own. Measured: about
+   76 MB for a 67 km route and 16 MB for an 18 km one, plus a copy on the graphics card.
+   The fix: clear it when the rider leaves the ride.
+2. **Silent sound loops.** Each decoded loop of the rider's own set takes 5 MB, and
+   `audio/player.rs` frees silent ones only once the whole mix has rested for a minute. A
+   ride through every biome could hold about 55 MB (worked out, not measured). The fix:
+   free each loop once it has itself been silent for a minute.
+3. **Matching synced rides.** `reconcile_icu_links_within` (`data/db/sessions.rs`) loads
+   every sample of every recorded ride, even when one needs matching: about 30 MB for a
+   moment with 31 rides, and more with each ride. The fix: load only the rides that are
+   still unmatched.
 
 #### 0.28.0: passing animals and speed wind (15 Jan 2027)
 
@@ -184,7 +274,7 @@ in it. Refactor steps from `docs/REFACTOR_PLAN.md` ride along in the matching te
 | 0.38.0 | 26 Mar | Files we're handed (import, fit, route, transfer) | FIT fixtures |
 | 0.39.0 | 2 Apr | Calendar | Phase 3 (calendar) |
 | 0.40.0 | 9 Apr | `ai/*` | ai fixtures, rename proposal |
-| 0.41.0 | 16 Apr | Library, preferences, onboarding | Garmin-first onboarding |
+| 0.41.0 | 16 Apr | Library, preferences, onboarding; plain language in the last two | Garmin-first onboarding |
 | 0.42.0 | 23 Apr | Dashboard, fitness, coaching, summary | Blueprint pilot on SummaryPage |
 | 0.43.0 | 30 Apr | Cross-cutting, including the string sweep i18n needs | Wrap-up; decide on Blueprint rollout |
 
@@ -205,6 +295,15 @@ Item 10.1, the licence, is done (see
 
 Bugs already known to be open: `fs_exit_btn` is shown only when its header is hidden
 (`ui/window/chrome.rs`), and `main.rs` sets `cycle=debug` logging unconditionally.
+After the trainer reconnects mid-ride, its cadence can be recorded far too low: on
+2026-12-26 it read 0–4 rpm for about 15 seconds while the pedals read about 90. The likely
+cause is `devices::ftms::TrainerCadence` learning its ratio from the first readings after
+the reconnect. Power and ERG were not affected. Found too late for 0.27.2; no release chosen.
+
+**Plain language, in 0.41.0** (rider, 2026-12-22). The wording in Preferences and the
+first-run setup assumes a rider who already knows the terms. Rewrite both for a novice:
+design the wording first, for the rider to review, then build it. It has to land before
+translation starts (0.47.0), or the same strings are extracted twice.
 
 ### Route segment records (0.44.0 – 0.46.0, 7 → 21 May 2027)
 

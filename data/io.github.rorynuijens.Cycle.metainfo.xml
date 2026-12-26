@@ -91,6 +91,30 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.27.2" date="2026-12-26">
+      <description>
+        <p>Your own gears, and rides that survive a lost connection:</p>
+        <ul>
+          <li>Set your chainring, cassette and trainer cog in Preferences, under
+              Training, and the virtual gears follow them from your next ride.
+              The default is now a 36-tooth ring, an 11–34 cassette and a
+              14-tooth cog, so gears feel lighter than before.</li>
+          <li>Choose whether power and cadence come from the trainer or from
+              your own sensors. The other one takes over if your choice goes
+              quiet.</li>
+          <li>When a Bluetooth trainer or sensor drops out, the app now notices,
+              says so and reconnects it. The trainer then gets its target
+              back.</li>
+          <li>If the computer's Bluetooth adapter fails and comes back, your
+              devices are reconnected without restarting the app.</li>
+          <li>A trainer that keeps reporting power while you coast, such as the
+              Van Rysel D500, now counts as 0 W.</li>
+          <li>Planned workouts can be shown in your Intervals.icu calendar, to
+              read on your phone. Turn it on in Preferences, under
+              Integrations.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.27.1" date="2026-12-17">
       <description>
         <p>The trainer is the source of all data:</p>

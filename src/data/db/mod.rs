@@ -71,6 +71,7 @@ async fn migrate(pool: &SqlitePool) -> Result<()> {
     crate::data::migrate::run(pool).await?;
     backfill_session_metrics(pool).await?;
     backfill_session_integrity(pool).await?;
+    devices::merge_renamed_adapters(pool).await?;
     // Once: the rides from before rides knew their route. A failure is
     // logged and tried again next launch — never a reason not to start.
     if !crate::data::settings::route_rides_linked(pool).await? {

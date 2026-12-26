@@ -8,7 +8,7 @@ use crate::data::athlete::AthleteProfile;
 use crate::data::biome::WorldLook;
 use crate::data::ghost::{self, Ghost, NewBest};
 use crate::data::route::Route;
-use crate::data::session::{DataPoint, LiveReadings, ReadingsTracker, Session};
+use crate::data::session::{DataPoint, LiveReadings, ReadingsTracker, SensorChoice, Session};
 use crate::devices::dfly::Shift;
 use crate::devices::ftms::SimParameters;
 use crate::devices::manager::DeviceCommand;
@@ -18,7 +18,7 @@ use crate::training::engine::{
     is_pedalling, PausedTime, INTENSITY_STEP_PCT, MAX_INTENSITY_PCT, MIN_INTENSITY_PCT,
     PRE_START_SECS,
 };
-use crate::training::gearing::Gearing;
+use crate::training::gearing::{Drivetrain, Gearing};
 use crate::training::route_engine::{self, RouteEngine};
 use crate::ui::overlay::{CourseReadings, RideOverlay};
 use crate::ui::pages::route_immersion::{Immersion, Parts};
@@ -305,6 +305,9 @@ pub struct RoutePlayerPage {
     intensity_label: gtk::Label,
     /// The virtual gears. Per ride: every ride starts in the reference gear.
     gearing: Rc<RefCell<Gearing>>,
+    /// The drivetrain the next ride is geared with, set from Preferences. A ride keeps the
+    /// one it started with.
+    drivetrain: Cell<Drivetrain>,
     /// Reads the gear in use, e.g. "7/12", in the readings row.
     gear_label: gtk::Label,
     /// Sends the road again at once after a shift, rather than at the next tick;
@@ -811,6 +814,7 @@ impl RoutePlayerPage {
             intensity_pct,
             intensity_label,
             gearing,
+            drivetrain: Cell::new(Drivetrain::default()),
             gear_label,
             shift_cb,
             last_readings: Rc::new(RefCell::new(ReadingsTracker::default())),
@@ -886,6 +890,11 @@ impl RoutePlayerPage {
         if let Some(overlay) = overlay {
             overlay.close();
         }
+    }
+
+    /// Gear the next ride with `drivetrain`. A ride already under way keeps its own gears.
+    pub fn set_drivetrain(&self, drivetrain: Drivetrain) {
+        self.drivetrain.set(drivetrain);
     }
 
     /// Lay the cockpit out for the room fullscreen gives it.
@@ -1010,6 +1019,11 @@ impl RoutePlayerPage {
             .borrow()
             .as_ref()
             .map(|s| s.borrow().clone())
+    }
+
+    /// Take power and cadence from where the rider wants them, a ride under way included.
+    pub fn set_sensor_choice(&self, choice: SensorChoice) {
+        self.last_readings.borrow_mut().set_choice(choice);
     }
 
     pub fn set_readings(&self, readings: LiveReadings) {
@@ -1240,8 +1254,12 @@ impl RoutePlayerPage {
         // The road last sent to the trainer — SIM commands go out only on a real
         // change (or as a periodic keepalive), not every tick.
         let last_sent_sim: Rc<Cell<Option<SimParameters>>> = Rc::new(Cell::new(None));
-        // Every ride starts in the reference gear, whatever the last one ended in.
-        *page.gearing.borrow_mut() = Gearing::default();
+        // Every ride starts in the reference gear of the rider's drivetrain, whatever the last
+        // one ended in. Preferences only stores drivetrains the trainer can be told about.
+        *page.gearing.borrow_mut() = page.drivetrain.get().gearing().unwrap_or_else(|e| {
+            tracing::error!("The stored drivetrain was refused: {e}");
+            Gearing::default()
+        });
         show_gear(&page.gear_label, &page.gearing.borrow());
 
         // ── "Start Now" — skip the pre-start wait ────────────────────────────
@@ -1418,6 +1436,7 @@ impl RoutePlayerPage {
                     power_watts: Some(watts),
                     heart_rate_bpm: Some(140),
                     cadence_rpm: Some(88),
+                    averaged_power_watts: None,
                     ..readings
                 },
                 None => readings,
@@ -1598,7 +1617,7 @@ impl RoutePlayerPage {
             // its digits and nothing else.
             page.power_label.set_label(
                 &readings
-                    .power_watts
+                    .shown_power()
                     .map(|w| w.to_string())
                     .unwrap_or_else(|| "—".into()),
             );
@@ -1646,14 +1665,14 @@ impl RoutePlayerPage {
 
             page.playhead_dist.set(distance_m);
             page.lookahead_chart.queue_draw();
-            page.zone_meter.set_power(readings.power_watts);
+            page.zone_meter.set_power(readings.shown_power());
 
             // The overlay rides this tick rather than one of its own, so the two
             // windows can never show different seconds of the same ride.
             if let Some(overlay) = page.overlay.borrow().as_ref() {
                 overlay.update_course(
                     &CourseReadings {
-                        power_watts: readings.power_watts,
+                        power_watts: readings.shown_power(),
                         heart_rate_bpm: readings.heart_rate_bpm,
                         gradient_pct,
                         remaining_km,
@@ -1714,7 +1733,7 @@ impl RoutePlayerPage {
             }
             page.course_view.set_hud(HudReadings {
                 route_name: engine.borrow().route.name.clone(),
-                power_watts: readings.power_watts,
+                power_watts: readings.shown_power(),
                 ftp_watts: session.borrow().ftp_watts.unwrap_or(0),
                 speed_kmh: speed_ms * 3.6,
                 to_go_m: (total_dist - distance_m).max(0.0),

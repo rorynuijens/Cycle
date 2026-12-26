@@ -197,9 +197,10 @@ pub fn build(
     let icu_group = adw::PreferencesGroup::builder()
         .title("Intervals.icu")
         .description(
-            "Your workout library, offered to the AI Coach, and an optional upload of each \
-             ride. The API key is stored locally and sent only to intervals.icu. Find your \
-             key at intervals.icu → Settings → API.",
+            "Your workout library, offered to the AI Coach, an optional upload of each \
+             ride, and an optional copy of your planned workouts to its calendar. The API \
+             key is stored locally and sent only to intervals.icu. Find your key at \
+             intervals.icu → Settings → API.",
         )
         .build();
 
@@ -219,6 +220,15 @@ pub fn build(
         .active(intervals.upload)
         .build();
     icu_group.add(&upload_row);
+
+    let publish_row = adw::SwitchRow::builder()
+        .title("Publish planned workouts")
+        .subtitle(
+            "Show your upcoming workouts in your Intervals.icu calendar, to read on your phone",
+        )
+        .active(intervals.publish_plan)
+        .build();
+    icu_group.add(&publish_row);
 
     // The AI Coach offers synced workouts alongside the built-in library.
     let lib_row = adw::ActionRow::builder()
@@ -276,6 +286,19 @@ pub fn build(
                 &pool,
                 "the upload setting",
                 move |pool| async move { settings::set_intervals_upload(&pool, on).await },
+            );
+        });
+    }
+    {
+        let pool = pool.clone();
+        let rt_handle = rt_handle.clone();
+        publish_row.connect_active_notify(move |row| {
+            let on = row.is_active();
+            spawn_write(
+                &rt_handle,
+                &pool,
+                "the publish-planned-workouts setting",
+                move |pool| async move { settings::set_intervals_publish_plan(&pool, on).await },
             );
         });
     }
