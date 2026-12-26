@@ -16,9 +16,9 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
 - **Shipped:** 0.26.0 and 0.26.1, both on 2026-12-16. 0.26.1 holds the rider's own sounds,
   which just missed 0.26.0. 0.27.0, virtual shifting with the Di2 hood buttons, and 0.27.1,
   the trainer as the source of all data, both on 2026-12-17. 0.27.1 went out before its
-  first ride on the D500 (rider, 2026-12-17).
-- **Next:** 0.27.2, prepared on `release/0.27.2` and awaiting the rider's look at the
-  build. All its hardware checks are done. Then 0.27.3, the Fitness page's memory.
+  first ride on the D500 (rider, 2026-12-17). 0.27.2, gear presets, sensor choice and
+  Bluetooth recovery, on 2026-12-26.
+- **Next:** 0.27.3, the Fitness page's memory and the cadence after a reconnect.
 - **Hardware:** the Van Rysel D500 arrived on 2026-12-16 and is the live trainer, over
   Bluetooth. See [decisions/hardware.md](decisions/hardware.md).
 
@@ -32,8 +32,8 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
 | 0.26.0 | 11 Dec 2026 | FTMS Control Point responses and status (1a, 1b); Claude model move; GNOME 51 runtime (**shipped** 16 Dec, plus 0.26.1: the rider's own sounds and night sounds) |
 | 0.27.0 | 8 Jan 2027 | Virtual shifting with the Di2 hood buttons: `sim_parameters()`, gears, D-Fly, keyboard and clicker, HUD (**shipped** 17 Dec) |
 | 0.27.1 | 8 Jan 2027 | The trainer as the source of all data, with a steadied D500 cadence (**shipped** 17 Dec, before its first ride) |
-| 0.27.2 | 8 Jan 2027 | Gear presets: chainring, cassette and reference gear in Preferences → Training (moved from 0.27.0, then from 0.27.1, rider 2026-12-17); publish planned workouts to the Intervals.icu calendar (rider, 2026-12-19); sensor choice and Bluetooth recovery |
-| 0.27.3 | after 0.27.2 | The Fitness page's memory: read synced rides one at a time and hand the memory back (rider, 2026-12-21) |
+| 0.27.2 | 8 Jan 2027 | Gear presets: chainring, cassette and reference gear in Preferences → Training (moved from 0.27.0, then from 0.27.1, rider 2026-12-17); publish planned workouts to the Intervals.icu calendar (rider, 2026-12-19); sensor choice and Bluetooth recovery (**shipped** 26 Dec) |
+| 0.27.3 | after 0.27.2 | The Fitness page's memory: read synced rides one at a time and hand the memory back (rider, 2026-12-21); the trainer's cadence after a reconnect (rider, 2026-12-26) |
 | 0.27.4 | after 0.27.3 | Smaller memory savings: the 3D world after a ride, silent sound loops, matching synced rides (rider, 2026-12-21) |
 | 0.28.0 | 15 Jan 2027 | Sounds of passing animals, with distance, pan and Doppler; wind that follows riding speed |
 | 0.29.0 | — | Folded into 0.27.0 (rider, 2026-12-16); later versions keep their numbers and dates |
@@ -201,11 +201,11 @@ Gear presets moved out to 0.27.2 (rider, 2026-12-17), so 0.27.1 holds this one i
    Integrations → Intervals.icu. A ridden workout stays on that calendar. Intervals.icu works
    out its own load, so its figure can differ from the app's (72 against 78 for a sample).
 
-All six are together on the local branch `release/0.27.2` (2026-12-26), not yet released.
+**Shipped 2026-12-26**, all six together (PR #17).
 
 #### 0.27.3: build status
 
-Starts only once 0.27.2 is finished and released (rider, 2026-12-21).
+0.27.2 is released, so this can start (rider, 2026-12-21).
 
 1. **The Fitness page's memory: not started.** Every visit loads the cached streams of all
    synced rides and runs at once (`load_ride_activity_streams` and
@@ -220,6 +220,11 @@ Starts only once 0.27.2 is finished and released (rider, 2026-12-21).
    curve; the real fix must cover zones, heart rate and run pace too. Reading one at a time
    while keeping every ride's samples peaked at 217 MB. The page's numbers must not change,
    with a test to prove it, and the memory is measured again afterwards.
+2. **The trainer's cadence after a reconnect: not started** (rider, 2026-12-26). Once the
+   trainer is back mid-ride, its cadence can be recorded far too low: on 2026-12-26 it read
+   0–4 rpm for about 15 seconds while the pedals read about 90. The likely cause, not yet
+   proven, is `devices::ftms::TrainerCadence` learning its ratio from the first readings
+   after the reconnect. Power and ERG were not affected.
 
 #### 0.27.4: build status
 
@@ -295,10 +300,6 @@ Item 10.1, the licence, is done (see
 
 Bugs already known to be open: `fs_exit_btn` is shown only when its header is hidden
 (`ui/window/chrome.rs`), and `main.rs` sets `cycle=debug` logging unconditionally.
-After the trainer reconnects mid-ride, its cadence can be recorded far too low: on
-2026-12-26 it read 0–4 rpm for about 15 seconds while the pedals read about 90. The likely
-cause is `devices::ftms::TrainerCadence` learning its ratio from the first readings after
-the reconnect. Power and ERG were not affected. Found too late for 0.27.2; no release chosen.
 
 **Plain language, in 0.41.0** (rider, 2026-12-22). The wording in Preferences and the
 first-run setup assumes a rider who already knows the terms. Rewrite both for a novice:
