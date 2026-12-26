@@ -88,3 +88,52 @@ impl PeripheralInfo {
         }
     }
 }
+
+/// The address the app knows a Bluetooth device by, whichever adapter heard it.
+///
+/// BlueZ puts the adapter's name in front (`hci0/dev_…`), and an adapter that crashes can
+/// come back as `hci1` (22 December 2026). Kept as it is, every saved sensor would turn
+/// into a stranger. `hci0` is what the saved devices already say.
+pub fn stable_address(id: &str) -> String {
+    match id.split_once('/') {
+        Some((adapter, device))
+            if adapter
+                .strip_prefix("hci")
+                .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) =>
+        {
+            format!("hci0/{device}")
+        }
+        _ => id.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn should_know_a_device_by_the_same_address_on_any_adapter() {
+        let saved = "hci0/dev_D3_0A_16_3B_5B_BD";
+        for id in [
+            saved,
+            "hci1/dev_D3_0A_16_3B_5B_BD",
+            "hci12/dev_D3_0A_16_3B_5B_BD",
+        ] {
+            assert_eq!(stable_address(id), saved);
+        }
+    }
+
+    #[test]
+    fn should_leave_any_other_address_alone() {
+        for id in [
+            "ant:12345",
+            "",
+            "hci/dev_AA",
+            "hciX/dev_AA",
+            "usb1/dev_AA",
+            "hci1",
+        ] {
+            assert_eq!(stable_address(id), id);
+        }
+    }
+}

@@ -12,7 +12,7 @@ use async_channel::Sender;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use sqlx::SqlitePool;
 
@@ -45,6 +45,8 @@ struct DeviceEntry {
     /// alone until they press Connect: a disconnect that a dropout rescan
     /// quietly undoes a few seconds later is not a disconnect.
     held_off: bool,
+    /// Connected at least once since the app started.
+    was_connected: bool,
     row: adw::ActionRow,
     /// Status label on saved rows ("Connected" / "Searching…" / "Not connected").
     status_label: Option<gtk::Label>,
@@ -79,9 +81,13 @@ struct PageCtx {
     scanning: Rc<Cell<bool>>,
     scan_generation: Rc<Cell<u32>>,
     auto_reconnect: Rc<Cell<bool>>,
-    /// Auto-reconnect scans since the last successful connection. Drives the
-    /// backoff in [`reconnect_delay`] and is reset whenever anything connects.
+    /// Auto-reconnect scans since the last dropout or, outside a ride, the last
+    /// successful connection. Drives the backoff in [`reconnect_delay`].
     reconnect_attempts: Rc<Cell<u32>>,
+    /// The same for the devices a ride cannot do without — see [`is_urgent`].
+    urgent_attempts: Rc<Cell<u32>>,
+    /// When the next auto-reconnect scan starts, if one is planned.
+    reconnect_at: Rc<Cell<Option<Instant>>>,
     /// The one radio devices are found and connected over.
     radio: Rc<Cell<Transport>>,
     radio_row: adw::ComboRow,
@@ -182,6 +188,8 @@ impl DevicesPage {
             scan_generation: Rc::new(Cell::new(0)),
             auto_reconnect,
             reconnect_attempts: Rc::new(Cell::new(0)),
+            urgent_attempts: Rc::new(Cell::new(0)),
+            reconnect_at: Rc::new(Cell::new(None)),
             radio: Rc::new(Cell::new(radio)),
             radio_row: radio_row.clone(),
             riding: Rc::new(Cell::new(false)),
@@ -229,6 +237,7 @@ impl DevicesPage {
                     seen: false,
                     erg_enabled: saved.erg_enabled,
                     held_off: false,
+                    was_connected: false,
                     row,
                     status_label: Some(status_label),
                 },
@@ -251,13 +260,19 @@ impl DevicesPage {
     }
 
     /// Lock the radio while a ride is under way, so a stray tap cannot drop
-    /// the trainer mid-interval. Cheap to call every second.
+    /// the trainer mid-interval, and hunt for a device it lost until it is back.
+    /// Cheap to call every second.
     pub fn set_riding(&self, riding: bool) {
         if self.ctx.riding.replace(riding) == riding {
             return;
         }
         self.ctx.radio_row.set_sensitive(!riding);
         refresh_radio_subtitle(&self.ctx);
+        self.ctx.reconnect_attempts.set(0);
+        self.ctx.urgent_attempts.set(0);
+        if has_urgent(&self.ctx) {
+            schedule_reconnect_scan(&self.ctx);
+        }
     }
 
     pub fn on_discovered(
@@ -316,6 +331,7 @@ impl DevicesPage {
                         seen: true,
                         erg_enabled: true,
                         held_off: false,
+                        was_connected: false,
                         row,
                         status_label: None,
                     },
@@ -343,6 +359,7 @@ impl DevicesPage {
             };
             entry.connecting = false;
             entry.connected = connected;
+            entry.was_connected |= connected;
             if let Some(t) = device_type {
                 if t != DeviceType::Unknown {
                     entry.kind = t;
@@ -365,8 +382,12 @@ impl DevicesPage {
 
         if connected {
             // Something came back, so the next dropout starts from a short delay
-            // rather than inheriting a backoff grown during an earlier outage.
-            self.ctx.reconnect_attempts.set(0);
+            // rather than inheriting a backoff grown during an earlier outage. During
+            // a ride that is not a reason to look again for what is switched off.
+            self.ctx.urgent_attempts.set(0);
+            if !self.ctx.riding.get() {
+                self.ctx.reconnect_attempts.set(0);
+            }
 
             let (display_name, transport, kind, erg_enabled) = {
                 let entries = self.ctx.entries.borrow();
@@ -424,6 +445,7 @@ impl DevicesPage {
                 )
             });
             if went_missing {
+                self.ctx.reconnect_attempts.set(0);
                 schedule_reconnect_scan(&self.ctx);
             }
         }
@@ -663,19 +685,40 @@ fn saved_status(
     }
 }
 
+/// Whether a missing device is one the ride is losing data or resistance to, so that the
+/// hunt for it goes on until it is back. One that never connected this session is more
+/// likely off for the day, and the derailleur drops out whenever it falls asleep: those
+/// are not worth keeping the radio busy for.
+fn is_urgent(riding: bool, missing: bool, was_connected: bool, kind: DeviceType) -> bool {
+    riding && missing && was_connected && kind != DeviceType::Shifters
+}
+
 /// How long to wait before the `attempt`-th consecutive auto-reconnect scan.
 ///
 /// The first is immediate — a trainer that browned out is usually back within
 /// seconds — and later ones back off so a device that is off for the evening is
 /// not hunted continuously. Returns `None` once we give up, which keeps a radio
 /// scan from running for the rest of a long ride; the banner stays up and the
-/// Scan button still works.
-fn reconnect_delay(attempt: u32) -> Option<Duration> {
+/// Scan button still works. For an `urgent` device it never does: the rider is on
+/// the bike and cannot press Scan.
+fn reconnect_delay(attempt: u32, urgent: bool) -> Option<Duration> {
     const SCHEDULE_SECS: [u64; 5] = [0, 30, 60, 120, 300];
-    SCHEDULE_SECS
-        .get(attempt as usize)
-        .copied()
-        .map(Duration::from_secs)
+    const URGENT_SECS: [u64; 5] = [0, 5, 15, 30, 60];
+    let attempt = attempt as usize;
+    let secs = if urgent {
+        Some(URGENT_SECS[attempt.min(URGENT_SECS.len() - 1)])
+    } else {
+        SCHEDULE_SECS.get(attempt).copied()
+    };
+    secs.map(Duration::from_secs)
+}
+
+/// Whether a scan at `wanted` should replace the one already planned.
+///
+/// Five devices that drop out together ask for five scans. One serves them all; counting
+/// five would use up every attempt at once (22 December 2026, 16:10).
+fn replaces_planned(planned: Option<Instant>, wanted: Instant) -> bool {
+    planned.is_none_or(|at| at > wanted)
 }
 
 /// Queue the next auto-reconnect scan, if there is one left to run.
@@ -683,15 +726,30 @@ fn schedule_reconnect_scan(ctx: &PageCtx) {
     if !ctx.auto_reconnect.get() || ctx.scanning.get() {
         return;
     }
-    let attempt = ctx.reconnect_attempts.get();
-    let Some(delay) = reconnect_delay(attempt) else {
+    let urgent = has_urgent(ctx);
+    let attempts = if urgent {
+        &ctx.urgent_attempts
+    } else {
+        &ctx.reconnect_attempts
+    };
+    let attempt = attempts.get();
+    let Some(delay) = reconnect_delay(attempt, urgent) else {
         tracing::info!("auto-reconnect gave up after {attempt} scans — use Scan to retry");
         return;
     };
-    ctx.reconnect_attempts.set(attempt + 1);
+    let at = Instant::now() + delay;
+    if !replaces_planned(ctx.reconnect_at.get(), at) {
+        return;
+    }
+    attempts.set(attempt.saturating_add(1));
+    ctx.reconnect_at.set(Some(at));
 
     let ctx = ctx.clone();
     glib::timeout_add_local_once(delay, move || {
+        if ctx.reconnect_at.get() != Some(at) {
+            return; // an earlier scan took its place
+        }
+        ctx.reconnect_at.set(None);
         // Conditions are rechecked at fire time: the device may have come back
         // on its own, or the rider may have switched auto-reconnect off.
         if ctx.auto_reconnect.get() && has_missing_saved(&ctx) {
@@ -748,6 +806,15 @@ fn finish_scan(ctx: &PageCtx) {
     ctx.add_group.set_description(Some(ADD_DESC_IDLE));
     update_saved_statuses(ctx);
     refresh_strip(ctx);
+}
+
+/// Whether a device the ride cannot do without is missing — see [`is_urgent`].
+fn has_urgent(ctx: &PageCtx) -> bool {
+    let radio = ctx.radio.get();
+    ctx.entries.borrow().values().any(|e| {
+        let missing = is_missing(e.saved, e.connected, e.held_off, e.transport == radio);
+        is_urgent(ctx.riding.get(), missing, e.was_connected, e.kind)
+    })
 }
 
 fn has_missing_saved(ctx: &PageCtx) -> bool {
@@ -1546,14 +1613,15 @@ mod tests {
     #[test]
     fn should_retry_immediately_on_the_first_dropout() {
         // A trainer that browned out is usually back within seconds.
-        assert_eq!(reconnect_delay(0), Some(Duration::ZERO));
+        assert_eq!(reconnect_delay(0, false), Some(Duration::ZERO));
+        assert_eq!(reconnect_delay(0, true), Some(Duration::ZERO));
     }
 
     #[test]
     fn should_back_off_between_successive_reconnect_scans() {
         let delays: Vec<u64> = (0..5)
             .map(|a| {
-                reconnect_delay(a)
+                reconnect_delay(a, false)
                     .expect("first five attempts are scheduled")
                     .as_secs()
             })
@@ -1566,14 +1634,53 @@ mod tests {
 
     #[test]
     fn should_give_up_after_the_last_scheduled_attempt() {
-        assert_eq!(reconnect_delay(5), None);
-        assert_eq!(reconnect_delay(99), None);
+        assert_eq!(reconnect_delay(5, false), None);
+        assert_eq!(reconnect_delay(99, false), None);
+    }
+
+    #[test]
+    fn should_never_give_up_on_a_device_the_ride_lost() {
+        let delays: Vec<u64> = (0..6)
+            .filter_map(|a| reconnect_delay(a, true))
+            .map(|d| d.as_secs())
+            .collect();
+        assert_eq!(delays, [0, 5, 15, 30, 60, 60]);
+        assert_eq!(
+            reconnect_delay(u32::MAX, true),
+            Some(Duration::from_secs(60))
+        );
+    }
+
+    #[test]
+    fn should_hunt_on_only_for_what_the_ride_lost() {
+        use DeviceType::*;
+        assert!(is_urgent(true, true, true, FtmsTrainer));
+        assert!(is_urgent(true, true, true, HeartRateMonitor));
+        // Not riding, not missing, never there today, and the sleeping derailleur.
+        assert!(!is_urgent(false, true, true, FtmsTrainer));
+        assert!(!is_urgent(true, false, true, FtmsTrainer));
+        assert!(!is_urgent(true, true, false, HeartRateMonitor));
+        assert!(!is_urgent(true, true, true, Shifters));
+    }
+
+    #[test]
+    fn should_plan_one_scan_for_devices_that_drop_out_together() {
+        let now = Instant::now();
+        let later = now + Duration::from_secs(30);
+        assert!(replaces_planned(None, now));
+        assert!(!replaces_planned(Some(now), now));
+        assert!(!replaces_planned(Some(now), later));
+        // A trainer lost while the watch is hunted for must not wait for its turn.
+        assert!(replaces_planned(Some(later), now));
     }
 
     #[test]
     fn should_keep_total_reconnect_effort_under_ten_minutes() {
         // Bounded so a radio scan cannot run for the rest of a long ride.
-        let total: u64 = (0..).map_while(reconnect_delay).map(|d| d.as_secs()).sum();
+        let total: u64 = (0..)
+            .map_while(|a| reconnect_delay(a, false))
+            .map(|d| d.as_secs())
+            .sum();
         assert_eq!(total, 510);
     }
 }

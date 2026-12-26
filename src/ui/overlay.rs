@@ -334,7 +334,7 @@ impl RideOverlay {
         // The units live in the captions (see `metric_column`), so a reading is
         // its digits and nothing else.
         self.power_label
-            .set_label(&reading(snap.readings.power_watts));
+            .set_label(&reading(snap.readings.shown_power()));
         self.hr_label
             .set_label(&reading(snap.readings.heart_rate_bpm));
         cadence_label.set_label(&reading(snap.readings.cadence_rpm));

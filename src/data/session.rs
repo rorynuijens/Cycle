@@ -1,5 +1,6 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use super::workout::Segment;
@@ -459,6 +460,55 @@ pub struct LiveReadings {
     /// the source of record (the rider's choice, 2026-12-17): pedals beside it made the
     /// power jump, and its own cadence is steadied in `devices::ftms::TrainerCadence`.
     pub from_trainer: bool,
+    /// The power meter's last few seconds averaged, for the screen only. Set by
+    /// [`ReadingsTracker::current`] while the rider's own power meter is the source;
+    /// recordings always take `power_watts`. Read it through [`Self::shown_power`].
+    pub averaged_power_watts: Option<u32>,
+}
+
+impl LiveReadings {
+    /// The power to put on screen: the average where there is one, else the reading.
+    pub fn shown_power(&self) -> Option<u32> {
+        self.averaged_power_watts.or(self.power_watts)
+    }
+}
+
+/// Where the rider wants one reading to come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DataSource {
+    /// The trainer's own figure (the rider's choice, 2026-12-17).
+    #[default]
+    Trainer,
+    /// A sensor of the rider's own: the power meter, or whichever crank sensor is connected.
+    Sensor,
+}
+
+impl DataSource {
+    /// Every choice, in the order Preferences lists them.
+    pub const CHOICES: [DataSource; 2] = [DataSource::Trainer, DataSource::Sensor];
+
+    /// The name stored in the settings table.
+    pub fn key(self) -> &'static str {
+        match self {
+            DataSource::Trainer => "trainer",
+            DataSource::Sensor => "sensor",
+        }
+    }
+
+    /// The choice stored as `key`; `None` for anything else.
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::CHOICES.into_iter().find(|c| c.key() == key)
+    }
+}
+
+/// The rider's choice of source for the two readings a trainer and a sensor both send.
+///
+/// Speed is only ever the trainer's, and a strap's heart rate fills in by itself, so
+/// neither has a choice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SensorChoice {
+    pub power: DataSource,
+    pub cadence: DataSource,
 }
 
 /// Which radio a reading arrived over.
@@ -481,6 +531,18 @@ pub enum ReadingSource {
 /// been perfectly constant.
 pub const SENSOR_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// How much of the power meter's past the on-screen figure averages, as a head unit does.
+pub const SHOWN_POWER_WINDOW: Duration = Duration::from_secs(3);
+
+/// How long the power meter must have said 0 W before a further 0 is believed. The Assiomas
+/// drop to 0 for a single packet mid-effort, one packet a second, so this is the second zero
+/// in a row, with jitter allowed.
+pub const METER_ZERO_CONFIRM: Duration = Duration::from_millis(800);
+
+/// How long a lone 0 W is carried over when no packet follows to settle it. More than a
+/// packet's interval, so that a tick landing between two packets does not record the drop.
+pub const METER_ZERO_SILENCE: Duration = Duration::from_secs(2);
+
 /// The latest value from each sensor, with the time it arrived.
 ///
 /// Sensors report independently and at different rates, so readings have to be
@@ -491,6 +553,13 @@ pub const SENSOR_TIMEOUT: Duration = Duration::from_secs(10);
 /// with its arrival time and expires after [`SENSOR_TIMEOUT`].
 #[derive(Debug, Default, Clone)]
 pub struct ReadingsTracker {
+    choice: SensorChoice,
+    /// When the trainer last sent anything at all.
+    trainer_heard: Option<Instant>,
+    /// When the power meter's current, not yet believed, run of zeros began.
+    meter_zero_since: Option<Instant>,
+    /// The power meter's readings of the last [`SHOWN_POWER_WINDOW`], while it is the source.
+    meter_recent: VecDeque<(Instant, u32)>,
     power: Option<Sample<u32>>,
     heart_rate: Option<Sample<u32>>,
     cadence: Option<Sample<u32>>,
@@ -515,10 +584,11 @@ impl<T: Copy> Sample<T> {
 
 /// Should an incoming reading replace what is already held for a field?
 ///
-/// The trainer outranks a sensor of its own, on whatever radio either is, for as
-/// long as it is live: its power over the pedals', its cadence over a crank sensor's.
-/// A sensor fills only what the trainer does not send, such as heart rate on the D500
-/// or cadence on the Drivo, and takes over if the trainer goes quiet.
+/// The source the rider prefers for the field outranks the other, on whatever radio either
+/// is, for as long as it is live. That is the trainer unless Preferences says otherwise:
+/// its power over the pedals', its cadence over a crank sensor's. The other source fills
+/// only what the preferred one does not send, such as heart rate on the D500 or cadence on
+/// the Drivo, and takes over if it goes quiet.
 ///
 /// One exception sits upstream of this: on ANT+, the FE-C reader (`devices/ant.rs`) drops
 /// the trainer's cadence once a crank sensor reports, so there the sensor's cadence wins.
@@ -533,73 +603,155 @@ fn should_replace<T: Copy>(
     held: &Option<Sample<T>>,
     incoming: ReadingSource,
     from_trainer: bool,
+    preferred: DataSource,
     now: Instant,
 ) -> bool {
     let Some(held) = held.filter(|held| held.is_fresh(now)) else {
         return true;
     };
     if held.from_trainer != from_trainer {
-        return from_trainer;
+        return from_trainer == (preferred == DataSource::Trainer);
     }
     held.source != ReadingSource::Ant || incoming == ReadingSource::Ant
 }
 
+/// Store `value` in `field` if [`should_replace`] lets it. Says whether it did.
+fn merge_field<T: Copy>(
+    field: &mut Option<Sample<T>>,
+    value: Option<T>,
+    source: ReadingSource,
+    from_trainer: bool,
+    preferred: DataSource,
+    now: Instant,
+) -> bool {
+    let Some(value) = value else {
+        return false;
+    };
+    if !should_replace(field, source, from_trainer, preferred, now) {
+        return false;
+    }
+    *field = Some(Sample {
+        value,
+        at: now,
+        source,
+        from_trainer,
+    });
+    true
+}
+
 impl ReadingsTracker {
+    /// Take power and cadence from where the rider wants them, from the next reading on.
+    /// Applies to a ride already under way.
+    pub fn set_choice(&mut self, choice: SensorChoice) {
+        self.choice = choice;
+        self.meter_zero_since = None;
+        self.meter_recent.clear();
+    }
+
     /// Record whichever fields `incoming` carries, stamped with `now`, subject to
-    /// the ANT+-first preference in [`should_replace`].
+    /// the preferences in [`should_replace`].
     pub fn merge(&mut self, incoming: LiveReadings, now: Instant) {
         let source = incoming.source;
         let from_trainer = incoming.from_trainer;
-        if let Some(v) = incoming.power_watts {
-            if should_replace(&self.power, source, from_trainer, now) {
-                self.power = Some(Sample {
-                    value: v,
-                    at: now,
-                    source,
-                    from_trainer,
-                });
-            }
+        if from_trainer {
+            self.trainer_heard = Some(now);
         }
-        if let Some(v) = incoming.heart_rate_bpm {
-            if should_replace(&self.heart_rate, source, from_trainer, now) {
-                self.heart_rate = Some(Sample {
-                    value: v,
-                    at: now,
-                    source,
-                    from_trainer,
-                });
-            }
+        let choice = self.choice;
+        let trainer = DataSource::Trainer;
+
+        let before = self.power;
+        if merge_field(
+            &mut self.power,
+            incoming.power_watts,
+            source,
+            from_trainer,
+            choice.power,
+            now,
+        ) {
+            self.settle_meter_power(before, now);
         }
-        if let Some(v) = incoming.cadence_rpm {
-            if should_replace(&self.cadence, source, from_trainer, now) {
-                self.cadence = Some(Sample {
-                    value: v,
-                    at: now,
-                    source,
-                    from_trainer,
-                });
-            }
+        merge_field(
+            &mut self.heart_rate,
+            incoming.heart_rate_bpm,
+            source,
+            from_trainer,
+            trainer,
+            now,
+        );
+        merge_field(
+            &mut self.cadence,
+            incoming.cadence_rpm,
+            source,
+            from_trainer,
+            choice.cadence,
+            now,
+        );
+        merge_field(
+            &mut self.speed,
+            incoming.speed_kmh,
+            source,
+            from_trainer,
+            trainer,
+            now,
+        );
+        merge_field(
+            &mut self.resistance_target,
+            incoming.resistance_target_watts,
+            source,
+            from_trainer,
+            trainer,
+            now,
+        );
+    }
+
+    /// Carry the last power over a lone 0 W from the power meter, and keep its recent
+    /// readings for the on-screen average. Does nothing unless the meter is both the
+    /// rider's choice and where the power just stored came from. `before` is what was held
+    /// until then.
+    fn settle_meter_power(&mut self, before: Option<Sample<u32>>, now: Instant) {
+        let Some(held) = self.power.as_mut() else {
+            return;
+        };
+        if self.choice.power == DataSource::Trainer || held.from_trainer {
+            self.meter_zero_since = None;
+            self.meter_recent.clear();
+            return;
         }
-        if let Some(v) = incoming.speed_kmh {
-            if should_replace(&self.speed, source, from_trainer, now) {
-                self.speed = Some(Sample {
-                    value: v,
-                    at: now,
-                    source,
-                    from_trainer,
-                });
+        let last = before
+            .filter(|b| !b.from_trainer && b.is_fresh(now) && b.value > 0)
+            .map(|b| b.value);
+        match last {
+            Some(last) if held.value == 0 => {
+                let since = *self.meter_zero_since.get_or_insert(now);
+                if now.saturating_duration_since(since) < METER_ZERO_CONFIRM {
+                    held.value = last;
+                } else {
+                    self.meter_zero_since = None;
+                }
             }
+            _ => self.meter_zero_since = None,
         }
-        if let Some(v) = incoming.resistance_target_watts {
-            if should_replace(&self.resistance_target, source, from_trainer, now) {
-                self.resistance_target = Some(Sample {
-                    value: v,
-                    at: now,
-                    source,
-                    from_trainer,
-                });
-            }
+        self.meter_recent.push_back((now, held.value));
+        while self
+            .meter_recent
+            .front()
+            .is_some_and(|(at, _)| now.saturating_duration_since(*at) >= SHOWN_POWER_WINDOW)
+        {
+            self.meter_recent.pop_front();
         }
+    }
+
+    /// The mean of the power meter's readings still inside [`SHOWN_POWER_WINDOW`].
+    fn meter_average(&self, now: Instant) -> Option<u32> {
+        let (sum, count) = self
+            .meter_recent
+            .iter()
+            .filter(|(at, _)| now.saturating_duration_since(*at) < SHOWN_POWER_WINDOW)
+            .fold((0u64, 0u64), |(sum, n), (_, w)| {
+                (sum + u64::from(*w), n + 1)
+            });
+        // Rounded to the nearest watt; a mean of u32s fits a u32.
+        (count > 0).then(|| ((sum + count / 2) / count) as u32)
     }
 
     /// The readings still considered live at `now`. Fields whose sensor has gone
@@ -608,8 +760,19 @@ impl ReadingsTracker {
         fn fresh<T: Copy>(field: Option<Sample<T>>, now: Instant) -> Option<T> {
             field.filter(|s| s.is_fresh(now)).map(|s| s.value)
         }
+        // A lone 0 W that nothing followed: the meter stopped with the rider.
+        let gone_quiet_on_zero = self
+            .meter_zero_since
+            .is_some_and(|since| now.saturating_duration_since(since) >= METER_ZERO_SILENCE);
+        let power = fresh(self.power, now);
+        let (power_watts, averaged_power_watts) = if gone_quiet_on_zero {
+            (power.map(|_| 0), None)
+        } else {
+            (power, power.and_then(|_| self.meter_average(now)))
+        };
         LiveReadings {
-            power_watts: fresh(self.power, now),
+            power_watts,
+            averaged_power_watts,
             heart_rate_bpm: fresh(self.heart_rate, now),
             cadence_rpm: fresh(self.cadence, now),
             speed_kmh: fresh(self.speed, now),
@@ -623,22 +786,30 @@ impl ReadingsTracker {
 
     /// Names of the sensors that have a value but have gone quiet — for logging a
     /// dropout once, rather than silently showing a dash.
+    ///
+    /// A silent trainer is named as such, in place of the values it supplied: with pedals
+    /// and a cadence sensor filling in, "speed" alone would hide that nothing controls the
+    /// resistance any more.
     pub fn stale_sensors(&self, now: Instant) -> Vec<&'static str> {
-        fn expired<T: Copy>(field: Option<Sample<T>>, now: Instant) -> bool {
-            field.is_some_and(|s| !s.is_fresh(now))
+        let trainer_lost = self
+            .trainer_heard
+            .is_some_and(|at| now.saturating_duration_since(at) >= SENSOR_TIMEOUT);
+        fn state<T: Copy>(field: Option<Sample<T>>, now: Instant) -> (bool, bool) {
+            field.map_or((false, false), |s| (!s.is_fresh(now), s.from_trainer))
         }
         let mut names = Vec::new();
-        if expired(self.power, now) {
-            names.push("power");
+        if trainer_lost {
+            names.push("trainer");
         }
-        if expired(self.heart_rate, now) {
-            names.push("heart rate");
-        }
-        if expired(self.cadence, now) {
-            names.push("cadence");
-        }
-        if expired(self.speed, now) {
-            names.push("speed");
+        for (name, (stale, from_trainer)) in [
+            ("power", state(self.power, now)),
+            ("heart rate", state(self.heart_rate, now)),
+            ("cadence", state(self.cadence, now)),
+            ("speed", state(self.speed, now)),
+        ] {
+            if stale && !(trainer_lost && from_trainer) {
+                names.push(name);
+            }
         }
         names
     }
@@ -647,6 +818,52 @@ impl ReadingsTracker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ── A lost trainer ──────────────────────────────────────────────────────
+
+    fn trainer_row() -> LiveReadings {
+        LiveReadings {
+            power_watts: Some(175),
+            cadence_rpm: Some(92),
+            speed_kmh: Some(28.0),
+            from_trainer: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn should_name_the_trainer_when_pedals_and_a_cadence_sensor_fill_in_for_it() {
+        // Session 30, 21 December 2026: the banner said only that speed had dropped out.
+        let start = Instant::now();
+        let mut t = ReadingsTracker::default();
+        t.merge(trainer_row(), start);
+        let just_short = start + SENSOR_TIMEOUT - Duration::from_millis(1);
+        assert!(t.stale_sensors(just_short).is_empty());
+        let lost = start + SENSOR_TIMEOUT;
+        t.merge(
+            LiveReadings {
+                power_watts: Some(170),
+                cadence_rpm: Some(92),
+                ..Default::default()
+            },
+            lost,
+        );
+        assert_eq!(t.stale_sensors(lost), vec!["trainer"]);
+        t.merge(trainer_row(), lost);
+        assert!(t.stale_sensors(lost).is_empty());
+    }
+
+    #[test]
+    fn should_name_a_lost_strap_beside_a_lost_trainer() {
+        let start = Instant::now();
+        let mut t = ReadingsTracker::default();
+        t.merge(hr_only(140), start);
+        t.merge(trainer_row(), start);
+        assert_eq!(
+            t.stale_sensors(start + SENSOR_TIMEOUT),
+            vec!["trainer", "heart rate"]
+        );
+    }
 
     // ── Sensor staleness ────────────────────────────────────────────────────
     // Regression cover for a ride that recorded 94 bpm in all 5086 data points
@@ -805,6 +1022,191 @@ mod tests {
         let after = start + SENSOR_TIMEOUT;
         t.merge(power_from(171, false), after);
         assert_eq!(t.current(after).power_watts, Some(171));
+    }
+
+    // ── The rider's choice of source ────────────────────────────────────────
+
+    fn power_from(watts: u32, from_trainer: bool) -> LiveReadings {
+        LiveReadings {
+            power_watts: Some(watts),
+            from_trainer,
+            ..Default::default()
+        }
+    }
+
+    /// A tracker taking power and cadence from the rider's own sensors.
+    fn sensors_first() -> ReadingsTracker {
+        let mut t = ReadingsTracker::default();
+        t.set_choice(SensorChoice {
+            power: DataSource::Sensor,
+            cadence: DataSource::Sensor,
+        });
+        t
+    }
+
+    #[test]
+    fn should_take_each_reading_from_the_source_chosen_for_it() {
+        use DataSource::{Sensor, Trainer};
+        let now = Instant::now();
+        for (power, cadence, watts, rpm) in [
+            (Trainer, Trainer, 170, 92),
+            (Trainer, Sensor, 170, 80),
+            (Sensor, Trainer, 158, 92),
+            (Sensor, Sensor, 158, 80),
+        ] {
+            let trainer = LiveReadings {
+                cadence_rpm: Some(92),
+                ..power_from(170, true)
+            };
+            let pedals = LiveReadings {
+                cadence_rpm: Some(80),
+                ..power_from(158, false)
+            };
+            // Whichever speaks last, the choice holds.
+            for order in [[&trainer, &pedals], [&pedals, &trainer]] {
+                let mut t = ReadingsTracker::default();
+                t.set_choice(SensorChoice { power, cadence });
+                for r in order {
+                    t.merge(r.clone(), now);
+                }
+                let live = t.current(now);
+                assert_eq!(live.power_watts, Some(watts), "{power:?}/{cadence:?}");
+                assert_eq!(live.cadence_rpm, Some(rpm), "{power:?}/{cadence:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn should_stand_the_trainer_in_only_while_the_chosen_meter_is_quiet() {
+        let start = Instant::now();
+        let mut t = sensors_first();
+        t.merge(power_from(158, false), start);
+        let before = start + SENSOR_TIMEOUT - Duration::from_millis(1);
+        t.merge(power_from(170, true), before);
+        assert_eq!(t.current(before).power_watts, Some(158));
+        let after = start + SENSOR_TIMEOUT;
+        t.merge(power_from(171, true), after);
+        assert_eq!(t.current(after).power_watts, Some(171));
+        // The trainer's own figure is shown as it is.
+        assert_eq!(t.current(after).shown_power(), Some(171));
+        // And the meter has it back with its first reading.
+        t.merge(power_from(160, false), after);
+        assert_eq!(t.current(after).power_watts, Some(160));
+    }
+
+    #[test]
+    fn should_leave_heart_rate_and_speed_out_of_the_choice() {
+        let now = Instant::now();
+        let mut t = sensors_first();
+        let reading = |bpm, kmh, from_trainer| LiveReadings {
+            heart_rate_bpm: Some(bpm),
+            speed_kmh: Some(kmh),
+            from_trainer,
+            ..Default::default()
+        };
+        t.merge(reading(140, 30.0, true), now);
+        t.merge(reading(150, 40.0, false), now);
+        assert_eq!(t.current(now).heart_rate_bpm, Some(140));
+        assert_eq!(t.current(now).speed_kmh, Some(30.0));
+    }
+
+    #[test]
+    fn should_carry_the_last_power_over_a_lone_zero_from_the_meter() {
+        let start = Instant::now();
+        let mut t = sensors_first();
+        let mut recorded = Vec::new();
+        for (s, watts) in [200, 0, 210, 0, 190].into_iter().enumerate() {
+            let at = start + Duration::from_secs(s as u64);
+            t.merge(power_from(watts, false), at);
+            recorded.push(t.current(at).power_watts.unwrap());
+        }
+        assert_eq!(recorded, vec![200, 200, 210, 210, 190]);
+    }
+
+    #[test]
+    fn should_believe_the_meters_zero_at_the_confirm_time_and_not_before() {
+        let start = Instant::now();
+        let mut t = sensors_first();
+        t.merge(power_from(200, false), start);
+        t.merge(power_from(0, false), start);
+        let short = start + METER_ZERO_CONFIRM - Duration::from_millis(1);
+        t.merge(power_from(0, false), short);
+        assert_eq!(t.current(short).power_watts, Some(200));
+        let confirmed = start + METER_ZERO_CONFIRM;
+        t.merge(power_from(0, false), confirmed);
+        assert_eq!(t.current(confirmed).power_watts, Some(0));
+        // Once stopped, every further zero is a zero at once.
+        let later = confirmed + Duration::from_secs(1);
+        t.merge(power_from(0, false), later);
+        assert_eq!(t.current(later).power_watts, Some(0));
+    }
+
+    #[test]
+    fn should_read_zero_when_the_meter_goes_quiet_on_a_zero() {
+        let start = Instant::now();
+        let mut t = sensors_first();
+        t.merge(power_from(200, false), start);
+        t.merge(power_from(0, false), start);
+        let before = start + METER_ZERO_SILENCE - Duration::from_millis(1);
+        assert_eq!(t.current(before).power_watts, Some(200));
+        let live = t.current(start + METER_ZERO_SILENCE);
+        assert_eq!(live.power_watts, Some(0));
+        assert_eq!(live.shown_power(), Some(0));
+    }
+
+    #[test]
+    fn should_pass_a_lone_zero_through_while_the_trainer_is_the_choice() {
+        let now = Instant::now();
+        for from_trainer in [true, false] {
+            let mut t = ReadingsTracker::default();
+            t.merge(power_from(200, from_trainer), now);
+            t.merge(power_from(0, from_trainer), now);
+            assert_eq!(t.current(now).power_watts, Some(0));
+            assert_eq!(t.current(now).averaged_power_watts, None);
+        }
+    }
+
+    #[test]
+    fn should_show_the_meters_three_second_average_and_record_each_second() {
+        let start = Instant::now();
+        let mut t = sensors_first();
+        let at = |s| start + Duration::from_secs(s);
+        for (s, watts) in [(0, 900), (1, 200), (2, 210), (3, 221)] {
+            t.merge(power_from(watts, false), at(s));
+        }
+        // The 900 W is exactly three seconds old, so it no longer counts.
+        let live = t.current(at(3));
+        assert_eq!(live.power_watts, Some(221));
+        assert_eq!(live.shown_power(), Some(210)); // 631 / 3 = 210.33
+        t.merge(power_from(222, false), at(4));
+        assert_eq!(t.current(at(4)).shown_power(), Some(218)); // 653 / 3 = 217.67
+    }
+
+    #[test]
+    fn should_not_overflow_the_average_on_absurd_readings() {
+        let now = Instant::now();
+        let mut t = sensors_first();
+        for _ in 0..3 {
+            t.merge(power_from(u32::MAX, false), now);
+        }
+        assert_eq!(t.current(now).shown_power(), Some(u32::MAX));
+    }
+
+    #[test]
+    fn should_switch_source_mid_ride_with_the_next_reading() {
+        let now = Instant::now();
+        let mut t = ReadingsTracker::default();
+        t.merge(power_from(170, true), now);
+        t.set_choice(SensorChoice {
+            power: DataSource::Sensor,
+            ..Default::default()
+        });
+        assert_eq!(t.current(now).power_watts, Some(170));
+        t.merge(power_from(158, false), now);
+        assert_eq!(t.current(now).power_watts, Some(158));
+        t.set_choice(SensorChoice::default());
+        t.merge(power_from(171, true), now);
+        assert_eq!(t.current(now).shown_power(), Some(171));
     }
 
     #[test]

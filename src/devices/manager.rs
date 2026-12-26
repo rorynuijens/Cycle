@@ -17,17 +17,17 @@ use crate::devices::ant::{AntCommand, AntDevice};
 use crate::devices::dfly::{DflyButtons, Shift, DFLY_BUTTONS_UUID, SHIMANO_SERVICE_UUID};
 use crate::devices::ftms::{
     parse_csc_measurement, parse_cycling_power_measurement, parse_hr_measurement,
-    parse_indoor_bike_data, set_simulation_command, set_target_power_command, CrankCadence,
-    SimParameters, TrainerCadence, CONTROL_POINT_UUID, CSC_MEASUREMENT_UUID, CSC_SERVICE_UUID,
-    CYCLING_POWER_MEASUREMENT_UUID, CYCLING_POWER_SERVICE_UUID, FTMS_SERVICE_UUID,
-    HR_MEASUREMENT_UUID, HR_SERVICE_UUID, INDOOR_BIKE_DATA_UUID, MAX_ERG_TARGET_W,
-    MAX_PLAUSIBLE_POWER_W,
+    parse_indoor_bike_data, set_simulation_command, set_target_power_command, CoastingPower,
+    CrankCadence, SimParameters, TrainerCadence, CONTROL_POINT_UUID, CSC_MEASUREMENT_UUID,
+    CSC_SERVICE_UUID, CYCLING_POWER_MEASUREMENT_UUID, CYCLING_POWER_SERVICE_UUID,
+    FTMS_SERVICE_UUID, HR_MEASUREMENT_UUID, HR_SERVICE_UUID, INDOOR_BIKE_DATA_UUID,
+    MAX_ERG_TARGET_W, MAX_PLAUSIBLE_POWER_W,
 };
 use crate::devices::ftms_control::{
     parse_control_response, parse_machine_status, take_control, ControlAction, ControlMessage,
     ControlMonitor, Handshake, MachineStatus, MACHINE_STATUS_UUID, REPLY_TIMEOUT,
 };
-use crate::devices::peripheral::Transport;
+use crate::devices::peripheral::{stable_address, Transport};
 
 /// Commands sent from the UI thread to the Device Manager.
 #[derive(Debug)]
@@ -169,6 +169,14 @@ fn uses_radio(radio: Transport, address: &str) -> bool {
     is_ant == (radio == Transport::AntPlus)
 }
 
+/// Whether a Bluetooth disconnect of `address` is a device in use being lost.
+///
+/// Not when the app let go of it itself, for by then no role holds it, and not while it is
+/// being connected again: that attempt reports its own outcome.
+fn link_lost(address: &str, held: &[&Option<String>], linking: bool) -> bool {
+    !linking && held.iter().any(|h| h.as_deref() == Some(address))
+}
+
 fn ant_command_for(device: AntDevice, connect: bool) -> Option<AntCommand> {
     match (device, connect) {
         (AntDevice::Trainer, true) => Some(AntCommand::ConnectTrainer),
@@ -209,10 +217,9 @@ impl Readers {
 
     /// Stop the reader for `address`, if one is running.
     ///
-    /// A reader normally ends on its own when the peripheral disconnects and the
-    /// stream closes. This is for when it does not: without it the task, its
-    /// `Peripheral` and its channel handle stay alive for the life of the
-    /// process, and nothing here would ever notice.
+    /// On BlueZ a reader does not end when its peripheral disconnects: the stream just
+    /// goes quiet. Without this the task, its `Peripheral` and its channel handle would
+    /// stay alive for the life of the process.
     fn remove(&mut self, address: &str) {
         if let Some(handle) = self.0.remove(address) {
             handle.abort();
@@ -242,6 +249,7 @@ async fn spawn_trainer_reader(
     tokio::spawn(async move {
         let mut crank = CrankCadence::default();
         let mut cadence = TrainerCadence::default();
+        let mut coasting = CoastingPower::default();
         match stream {
             Ok(mut stream) => {
                 while let Some(n) = stream.next().await {
@@ -261,18 +269,20 @@ async fn spawn_trainer_reader(
                     }
                     if uuid == INDOOR_BIKE_DATA_UUID {
                         if let Some(data) = parse_indoor_bike_data(&n.value) {
+                            let now = std::time::Instant::now();
                             let readings = LiveReadings {
-                                power_watts: data.power_watts,
-                                heart_rate_bpm: data.heart_rate_bpm,
-                                cadence_rpm: cadence.update(
+                                power_watts: coasting.update(
                                     data.cadence_rpm,
+                                    data.power_watts,
                                     data.speed_kmh,
-                                    std::time::Instant::now(),
+                                    now,
                                 ),
+                                heart_rate_bpm: data.heart_rate_bpm,
+                                cadence_rpm: cadence.update(data.cadence_rpm, data.speed_kmh, now),
                                 speed_kmh: data.speed_kmh,
-                                resistance_target_watts: None,
                                 source: ReadingSource::Ble,
                                 from_trainer: true,
+                                ..Default::default()
                             };
                             if event_tx
                                 .send(DeviceEvent::Readings(readings))
@@ -517,6 +527,142 @@ fn spawn_shifter_reader(
 const PAIR_SHIFTERS_FIRST: &str =
     "Shifters keep dropping the connection: pair them in Settings → Bluetooth first";
 
+/// What the rider is told when the computer's Bluetooth crashed and is back.
+const BLUETOOTH_RESTARTED: &str =
+    "Bluetooth on this computer restarted — reconnecting your devices";
+
+/// What the rider is told when it does not come back.
+const BLUETOOTH_GONE: &str = "Bluetooth on this computer has stopped working";
+
+/// How often the adapter is checked. One that crashes is back within about 3 s.
+const ADAPTER_CHECK: Duration = Duration::from_secs(2);
+
+/// Checks without any adapter before the rider is told it is gone: 10 s.
+const ADAPTER_GONE_AFTER: u32 = 5;
+
+/// What became of the Bluetooth adapter.
+enum AdapterNews {
+    /// The one in use just went, and every connection on it.
+    Lost,
+    /// There has been none for a while. The watch goes on.
+    Gone,
+    /// This one is there now, in place of the one in use or of none. With the `same_name`,
+    /// whatever was started on it since it returned is good.
+    Found { adapter: Adapter, same_name: bool },
+}
+
+/// What one check of the adapter means.
+#[derive(Debug, PartialEq, Eq)]
+enum AdapterCheck {
+    Same,
+    Lost,
+    Missing,
+    Gone,
+    New,
+}
+
+/// Judge a check: `held` is the adapter in use, `present` the one BlueZ lists now, and
+/// `absent` how many checks in a row found none before this one.
+///
+/// BlueZ failing to answer once is not a crash: the same adapter, never seen gone, stays,
+/// for replacing it would drop every sensor.
+fn judge_adapter(held: Option<&str>, present: Option<&str>, absent: u32) -> AdapterCheck {
+    match present {
+        Some(name) if held == Some(name) && absent == 0 => AdapterCheck::Same,
+        Some(_) => AdapterCheck::New,
+        None if held.is_some() && absent == 0 => AdapterCheck::Lost,
+        None if held.is_some() && absent + 1 == ADAPTER_GONE_AFTER => AdapterCheck::Gone,
+        None => AdapterCheck::Missing,
+    }
+}
+
+async fn first_adapter(manager: &Manager) -> Option<Adapter> {
+    match manager.adapters().await {
+        Ok(adapters) => adapters.into_iter().next(),
+        Err(e) => {
+            tracing::debug!("Failed to list BLE adapters: {e}");
+            None
+        }
+    }
+}
+
+/// The adapter's name, such as `hci0`, or `None` when BlueZ no longer has it.
+async fn adapter_name(adapter: &Adapter) -> Option<String> {
+    let info = adapter.adapter_info().await.ok()?;
+    info.split_whitespace().next().map(str::to_string)
+}
+
+/// Report when the adapter in use goes, and when there is one to use instead.
+///
+/// It asks, because btleplug has no event for an adapter that is removed. On its own task:
+/// BlueZ can take long to answer while an adapter is crashing.
+async fn watch_adapter(
+    manager: Manager,
+    mut in_use: Option<Adapter>,
+    news: tokio::sync::mpsc::Sender<AdapterNews>,
+) {
+    let mut held = match &in_use {
+        Some(adapter) => adapter_name(adapter).await,
+        None => None,
+    };
+    let mut absent = 0;
+    while !news.is_closed() {
+        tokio::time::sleep(ADAPTER_CHECK).await;
+        if absent == 0 {
+            if let Some(adapter) = &in_use {
+                if adapter_name(adapter).await.is_some() {
+                    continue;
+                }
+            }
+        }
+        let found = first_adapter(&manager).await;
+        let present = match &found {
+            Some(adapter) => adapter_name(adapter).await,
+            None => None,
+        };
+        let told = match judge_adapter(held.as_deref(), present.as_deref(), absent) {
+            AdapterCheck::Same => Ok(()),
+            AdapterCheck::Missing => {
+                absent = absent.saturating_add(1);
+                Ok(())
+            }
+            AdapterCheck::Lost => {
+                absent = 1;
+                news.send(AdapterNews::Lost).await
+            }
+            AdapterCheck::Gone => {
+                absent = absent.saturating_add(1);
+                news.send(AdapterNews::Gone).await
+            }
+            AdapterCheck::New => {
+                let Some(adapter) = found else { continue };
+                absent = 0;
+                let same_name = held == present;
+                held = present;
+                in_use = Some(adapter.clone());
+                news.send(AdapterNews::Found { adapter, same_name }).await
+            }
+        };
+        if told.is_err() {
+            break;
+        }
+    }
+}
+
+/// Pass on what BlueZ reports about the devices of `adapter`.
+async fn forward_events(adapter: Adapter, tx: tokio::sync::mpsc::Sender<CentralEvent>) {
+    match adapter.events().await {
+        Ok(mut stream) => {
+            while let Some(event) = stream.next().await {
+                if tx.send(event).await.is_err() {
+                    break;
+                }
+            }
+        }
+        Err(e) => tracing::error!("BLE event stream: {e}"),
+    }
+}
+
 /// Runs in a background tokio task.
 /// The UI communicates exclusively via channels — GTK's main loop stays separate.
 pub struct DeviceManager {
@@ -535,54 +681,36 @@ impl DeviceManager {
         tracing::info!("Device manager started");
 
         // Attempt to get a BLE adapter; non-fatal if the machine has none.
-        let adapter: Option<Adapter> = match Manager::new().await {
-            Ok(manager) => match manager.adapters().await {
-                Ok(adapters) => {
-                    let a = adapters.into_iter().next();
-                    if a.is_none() {
-                        tracing::warn!("No BLE adapter found — BLE disabled");
-                    } else {
-                        tracing::info!("BLE adapter ready");
-                    }
-                    a
-                }
-                Err(e) => {
-                    tracing::warn!("Failed to list BLE adapters: {e}");
-                    None
-                }
-            },
-            Err(e) => {
-                tracing::warn!("Failed to init BLE manager: {e}");
-                None
-            }
+        let ble_manager = Manager::new()
+            .await
+            .inspect_err(|e| tracing::warn!("Failed to init BLE manager: {e}"))
+            .ok();
+        let mut adapter: Option<Adapter> = match &ble_manager {
+            Some(manager) => first_adapter(manager).await,
+            None => None,
         };
+        if adapter.is_some() {
+            tracing::info!("BLE adapter ready");
+        } else {
+            tracing::warn!("No BLE adapter found — BLE disabled until one appears");
+        }
+        let (adapter_tx, mut adapter_rx) = tokio::sync::mpsc::channel::<AdapterNews>(4);
+        if let Some(manager) = ble_manager {
+            tokio::spawn(watch_adapter(manager, adapter.clone(), adapter_tx));
+        }
 
         // Internal channel: a spawned task forwards btleplug CentralEvents here.
         let (ble_tx, mut ble_rx) = tokio::sync::mpsc::channel::<CentralEvent>(64);
 
-        // One subscription for the life of the manager, not one per scan.
+        // One subscription for the life of the adapter, not one per scan.
         // `adapter.events()` is a broadcast that is independent of scan state —
         // it simply goes quiet between scans — so subscribing per StartScan left
         // a task and a stream behind on every scan, and delivered every later
-        // advertisement once per scan ever started. Auto-reconnect runs up to
-        // five scans per dropout, so that multiplied fast during exactly the
-        // ride where the radio was already struggling.
-        if let Some(ref adapter) = adapter {
-            let adapter = adapter.clone();
-            let tx = ble_tx.clone();
-            tokio::spawn(async move {
-                match adapter.events().await {
-                    Ok(mut stream) => {
-                        while let Some(ev) = stream.next().await {
-                            if tx.send(ev).await.is_err() {
-                                break;
-                            }
-                        }
-                    }
-                    Err(e) => tracing::error!("BLE event stream: {e}"),
-                }
-            });
-        }
+        // advertisement once per scan ever started, during exactly the ride where
+        // the radio was already struggling.
+        let mut forwarder = adapter
+            .clone()
+            .map(|adapter| tokio::spawn(forward_events(adapter, ble_tx.clone())));
 
         // State owned by the select loop (all non-Send, kept on this task).
         let mut discovered: HashMap<String, Peripheral> = HashMap::new();
@@ -600,6 +728,10 @@ impl DeviceManager {
         // ERG mode: only send SetTargetPower to the trainer when enabled.
         // Default true; overridden by SetErgMode commands from the UI.
         let mut erg_enabled = true;
+        // The last target or gradient asked for, also while no trainer was there to hear
+        // it. A trainer that lost its link still holds the one from before, so it is told
+        // again when it returns: a ride paused meanwhile sends nothing itself.
+        let mut last_resistance: Option<Vec<u8>> = None;
         // What the trainer says about being controlled, from its reader.
         let (control_tx, mut control_rx) = tokio::sync::mpsc::channel::<ControlMessage>(64);
         let mut control = ControlMonitor::default();
@@ -627,8 +759,126 @@ impl DeviceManager {
         let mut linking: HashMap<String, JoinHandle<()>> = HashMap::new();
         // A scan was asked for while a connection was being made.
         let mut scan_waiting = false;
+        // The Devices page wants a scan running: asked for, and not stopped since. A new
+        // adapter takes it over from the one that went.
+        let mut scan_wanted = false;
+        let mut adapter_changed = false;
+        let mut forget_discovered = false;
+        let mut drop_all = false;
 
         loop {
+            // Disconnects run here, whoever asked: a radio switch, or a device whose link
+            // was lost, drops each Bluetooth device exactly as the rider dropping it would.
+            if std::mem::take(&mut drop_all) {
+                disconnect_now.extend(linking.keys().cloned());
+                disconnect_now.extend(
+                    [
+                        &trainer_address,
+                        &power_meter_address,
+                        &hr_monitor_address,
+                        &cadence_sensor_address,
+                        &shifters_address,
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .cloned(),
+                );
+            }
+            for address in std::mem::take(&mut disconnect_now) {
+                // Each ANT+ device comes down on its own — dropping one
+                // must not take the rest of the stick with it.
+                if let Some(device) = crate::devices::ant::classify_address(&address) {
+                    match ant_command_for(device, false) {
+                        Some(cmd) => {
+                            let _ = ant_tx.send(cmd);
+                        }
+                        None => {
+                            tracing::warn!("Disconnect: unknown ANT+ address {address}");
+                        }
+                    }
+                    if device == AntDevice::Trainer {
+                        ant_connected = false;
+                    }
+                    continue;
+                }
+                if let Some(task) = linking.remove(&address) {
+                    task.abort();
+                    if let Some(ref adapter) = adapter {
+                        adapter.stop_scan().await.ok();
+                    }
+                    if let Some(p) = discovered.get(&address) {
+                        p.disconnect().await.ok();
+                    }
+                    // The page waits for the outcome, and never tries again without one.
+                    let _ = self
+                        .event_tx
+                        .send(DeviceEvent::ConnectFailed {
+                            address: address.clone(),
+                        })
+                        .await;
+                }
+                if trainer_address.as_deref() == Some(address.as_str()) {
+                    if let Some(ref p) = trainer {
+                        p.disconnect().await.ok();
+                    }
+                    trainer = None;
+                    trainer_address = None;
+                    ctrl_char = None;
+                    tracing::info!("Trainer disconnected");
+                } else if power_meter_address.as_deref() == Some(address.as_str()) {
+                    if let Some(ref p) = power_meter {
+                        p.disconnect().await.ok();
+                    }
+                    power_meter = None;
+                    power_meter_address = None;
+                    tracing::info!("Power meter disconnected");
+                } else if hr_monitor_address.as_deref() == Some(address.as_str()) {
+                    if let Some(ref p) = hr_monitor {
+                        p.disconnect().await.ok();
+                    }
+                    hr_monitor = None;
+                    hr_monitor_address = None;
+                    tracing::info!("HR monitor disconnected");
+                } else if cadence_sensor_address.as_deref() == Some(address.as_str()) {
+                    if let Some(ref p) = cadence_sensor {
+                        p.disconnect().await.ok();
+                    }
+                    cadence_sensor = None;
+                    cadence_sensor_address = None;
+                    tracing::info!("Cadence sensor disconnected");
+                } else if shifters_address.as_deref() == Some(address.as_str()) {
+                    if let Some(ref p) = shifters {
+                        p.disconnect().await.ok();
+                    }
+                    shifters = None;
+                    shifters_address = None;
+                    tracing::info!("Shifters disconnected");
+                }
+                // Unconditional: the reader has to go whether or not the
+                // address matched one of the roles above, since a device
+                // that failed to bind to any of them still left one running.
+                readers.remove(&address);
+                let _ = self
+                    .event_tx
+                    .send(DeviceEvent::ConnectionChanged {
+                        address,
+                        connected: false,
+                        device_type: None,
+                    })
+                    .await;
+            }
+            // Only now: the page has to hear that a device is gone before it hears it again.
+            if std::mem::take(&mut forget_discovered) {
+                discovered.clear();
+            }
+            if std::mem::take(&mut adapter_changed) && scan_wanted {
+                if !linking.is_empty() {
+                    scan_waiting = true;
+                } else if let Some(ref adapter) = adapter {
+                    start_scan(adapter, &mut discovered, &self.event_tx).await;
+                }
+            }
+
             tokio::select! {
                 cmd = self.cmd_rx.recv() => {
                     let Ok(cmd) = cmd else {
@@ -646,6 +896,7 @@ impl DeviceManager {
                                 let _ = ant_tx.send(crate::devices::ant::AntCommand::Scan);
                                 continue;
                             }
+                            scan_wanted = true;
                             let Some(ref adapter) = adapter else {
                                 tracing::warn!("StartScan: no BLE adapter available");
                                 continue;
@@ -661,6 +912,7 @@ impl DeviceManager {
 
                         DeviceCommand::StopScan => {
                             scan_waiting = false;
+                            scan_wanted = false;
                             // While connecting there is no scan of the rider's, only
                             // one that looks for the device being connected.
                             if !linking.is_empty() {
@@ -743,19 +995,8 @@ impl DeviceManager {
                                     adapter.stop_scan().await.ok();
                                 }
                                 scan_waiting = false;
-                                disconnect_now.extend(linking.keys().cloned());
-                                disconnect_now.extend(
-                                    [
-                                        &trainer_address,
-                                        &power_meter_address,
-                                        &hr_monitor_address,
-                                        &cadence_sensor_address,
-                                        &shifters_address,
-                                    ]
-                                    .into_iter()
-                                    .flatten()
-                                    .cloned(),
-                                );
+                                scan_wanted = false;
+                                drop_all = true;
                             }
                         }
 
@@ -770,10 +1011,11 @@ impl DeviceManager {
                             let _ = ant_tx.send(
                                 crate::devices::ant::AntCommand::SetTargetPower(watts),
                             );
+                            let cmd = set_target_power_command(watts);
+                            last_resistance = Some(cmd.clone());
                             if erg_enabled {
                                 if let (Some(ref p), Some(ref ch)) = (&trainer, &ctrl_char) {
                                     tracing::debug!("ERG target: {watts}W");
-                                    let cmd = set_target_power_command(watts);
                                     if let Err(e) =
                                         p.write(ch, &cmd, WriteType::WithoutResponse).await
                                     {
@@ -795,6 +1037,8 @@ impl DeviceManager {
                                     params.grade_percent,
                                 ),
                             );
+                            let cmd = set_simulation_command(&params);
+                            last_resistance = Some(cmd.clone());
                             // Same kill switch as ERG: erg_enabled is the user's
                             // "automatic resistance" toggle.
                             if erg_enabled {
@@ -805,7 +1049,6 @@ impl DeviceManager {
                                         params.crr,
                                         params.cw_kg_per_m
                                     );
-                                    let cmd = set_simulation_command(&params);
                                     if let Err(e) =
                                         p.write(ch, &cmd, WriteType::WithoutResponse).await
                                     {
@@ -821,83 +1064,6 @@ impl DeviceManager {
                                 .send(crate::devices::ant::AntCommand::SetErgMode(enabled));
                             tracing::info!("ERG mode: {}", if enabled { "on" } else { "off" });
                         }
-                    }
-
-                    // Disconnects run here, after the match, so a radio switch
-                    // drops each Bluetooth device exactly as the rider dropping
-                    // it would.
-                    for address in std::mem::take(&mut disconnect_now) {
-                        // Each ANT+ device comes down on its own — dropping one
-                        // must not take the rest of the stick with it.
-                        if let Some(device) = crate::devices::ant::classify_address(&address) {
-                            match ant_command_for(device, false) {
-                                Some(cmd) => {
-                                    let _ = ant_tx.send(cmd);
-                                }
-                                None => {
-                                    tracing::warn!("Disconnect: unknown ANT+ address {address}");
-                                }
-                            }
-                            if device == AntDevice::Trainer {
-                                ant_connected = false;
-                            }
-                            continue;
-                        }
-                        if let Some(task) = linking.remove(&address) {
-                            task.abort();
-                            if let Some(ref adapter) = adapter {
-                                adapter.stop_scan().await.ok();
-                            }
-                            if let Some(p) = discovered.get(&address) {
-                                p.disconnect().await.ok();
-                            }
-                        }
-                        if trainer_address.as_deref() == Some(address.as_str()) {
-                            if let Some(ref p) = trainer {
-                                p.disconnect().await.ok();
-                            }
-                            trainer = None;
-                            trainer_address = None;
-                            ctrl_char = None;
-                            tracing::info!("Trainer disconnected");
-                        } else if power_meter_address.as_deref() == Some(address.as_str()) {
-                            if let Some(ref p) = power_meter {
-                                p.disconnect().await.ok();
-                            }
-                            power_meter = None;
-                            power_meter_address = None;
-                            tracing::info!("Power meter disconnected");
-                        } else if hr_monitor_address.as_deref() == Some(address.as_str()) {
-                            if let Some(ref p) = hr_monitor {
-                                p.disconnect().await.ok();
-                            }
-                            hr_monitor = None;
-                            hr_monitor_address = None;
-                            tracing::info!("HR monitor disconnected");
-                        } else if cadence_sensor_address.as_deref() == Some(address.as_str()) {
-                            if let Some(ref p) = cadence_sensor {
-                                p.disconnect().await.ok();
-                            }
-                            cadence_sensor = None;
-                            cadence_sensor_address = None;
-                            tracing::info!("Cadence sensor disconnected");
-                        } else if shifters_address.as_deref() == Some(address.as_str()) {
-                            if let Some(ref p) = shifters {
-                                p.disconnect().await.ok();
-                            }
-                            shifters = None;
-                            shifters_address = None;
-                            tracing::info!("Shifters disconnected");
-                        }
-                        // Unconditional: the reader has to go whether or not the
-                        // address matched one of the roles above, since a device
-                        // that failed to bind to any of them still left one running.
-                        readers.remove(&address);
-                        let _ = self.event_tx.send(DeviceEvent::ConnectionChanged {
-                            address,
-                            connected: false,
-                            device_type: None,
-                        }).await;
                     }
                 }
 
@@ -1010,6 +1176,13 @@ impl DeviceManager {
                                         .send(DeviceEvent::Warning(text.to_string()))
                                         .await;
                                 }
+                                if let Some(cmd) = last_resistance.as_ref().filter(|_| erg_enabled) {
+                                    if let Err(e) =
+                                        peripheral.write(ch, cmd, WriteType::WithoutResponse).await
+                                    {
+                                        tracing::warn!("Resending the resistance failed: {e}");
+                                    }
+                                }
                             } else {
                                 tracing::warn!(
                                     "Trainer {address} exposes no Control Point — ERG mode will not work"
@@ -1106,6 +1279,46 @@ impl DeviceManager {
                     }
                 }
 
+                // The adapter went, or another one is there: a crashed adapter can come
+                // back under a new name, and nothing made on the old one works on it.
+                Some(news) = adapter_rx.recv() => match news {
+                    AdapterNews::Lost => {
+                        tracing::warn!("The Bluetooth adapter went away");
+                        // A connection being made on it may never get an answer.
+                        drop_all = true;
+                    }
+                    AdapterNews::Gone => {
+                        tracing::error!("The Bluetooth adapter is gone");
+                        if radio == Transport::BluetoothLe {
+                            let _ = self
+                                .event_tx
+                                .send(DeviceEvent::Warning(BLUETOOTH_GONE.to_string()))
+                                .await;
+                        }
+                    }
+                    AdapterNews::Found { adapter: found, same_name } => {
+                        tracing::warn!("Using a new Bluetooth adapter (same name: {same_name})");
+                        // Under the same name the events keep coming, and what is connected
+                        // or connecting by now was started after the loss: cancelling that
+                        // left the trainer connected to nobody (22 December 2026, 17:58).
+                        if !same_name {
+                            let events = forward_events(found.clone(), ble_tx.clone());
+                            if let Some(old) = forwarder.replace(tokio::spawn(events)) {
+                                old.abort();
+                            }
+                            drop_all = true;
+                            forget_discovered = true;
+                        }
+                        if adapter.replace(found).is_some() && radio == Transport::BluetoothLe {
+                            let _ = self
+                                .event_tx
+                                .send(DeviceEvent::Warning(BLUETOOTH_RESTARTED.to_string()))
+                                .await;
+                        }
+                        adapter_changed = true;
+                    }
+                },
+
                 // The trainer answered a command, or changed something itself.
                 Some(message) = control_rx.recv() => {
                     // The D500 repeats its gradient several times a second.
@@ -1143,6 +1356,22 @@ impl DeviceManager {
                             if let Ok(peripheral) = adapter.peripheral(&id).await {
                                 report_if_cycling(peripheral, &mut discovered, &self.event_tx)
                                     .await;
+                            }
+                        }
+                        // The only word of a lost link: the notification streams stay
+                        // open and silent, and commands go on being written to nobody.
+                        CentralEvent::DeviceDisconnected(id) => {
+                            let address = stable_address(&id.to_string());
+                            let held = [
+                                &trainer_address,
+                                &power_meter_address,
+                                &hr_monitor_address,
+                                &cadence_sensor_address,
+                                &shifters_address,
+                            ];
+                            if link_lost(&address, &held, linking.contains_key(&address)) {
+                                tracing::warn!("{address} dropped its link");
+                                disconnect_now.push(address);
                             }
                         }
                         _ => {}
@@ -1310,6 +1539,12 @@ fn classify_services<'a>(services: impl IntoIterator<Item = &'a str>) -> Option<
     }
 }
 
+/// Whether a device is there now. BlueZ also lists the ones it remembers, and gives a
+/// signal strength only for those the running scan has heard.
+fn is_heard(rssi: Option<i16>, connected: bool) -> bool {
+    connected || rssi.is_some()
+}
+
 /// Whether `peripheral` advertised itself as Di2 shifters.
 async fn is_shifter(peripheral: &Peripheral) -> bool {
     let Ok(Some(props)) = peripheral.properties().await else {
@@ -1323,7 +1558,8 @@ async fn is_shifter(peripheral: &Peripheral) -> bool {
 /// so a later Connect can find it.
 ///
 /// A device whose advertisement has not carried its services yet is skipped;
-/// it comes back as a DeviceUpdated once they arrive.
+/// it comes back as a DeviceUpdated once they arrive. So is one BlueZ only remembers:
+/// connecting to a sensor that is off takes 30 s to fail, with the others waiting.
 async fn report_if_cycling(
     peripheral: Peripheral,
     discovered: &mut HashMap<String, Peripheral>,
@@ -1332,11 +1568,14 @@ async fn report_if_cycling(
     let Ok(Some(props)) = peripheral.properties().await else {
         return;
     };
+    if !is_heard(props.rssi, peripheral.is_connected().await.unwrap_or(false)) {
+        return;
+    }
     let services: Vec<String> = props.services.iter().map(|s| s.to_string()).collect();
     let Some(kind) = classify_services(services.iter().map(String::as_str)) else {
         return;
     };
-    let address = peripheral.id().to_string();
+    let address = stable_address(&peripheral.id().to_string());
     discovered.insert(address.clone(), peripheral);
     let _ = event_tx
         .send(DeviceEvent::PeripheralDiscovered {
@@ -1353,6 +1592,79 @@ async fn report_if_cycling(
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    // ── Lost links ───────────────────────────────────────────────────────────
+
+    #[test]
+    fn should_drop_any_device_in_use_whose_link_is_lost() {
+        // Session 30, 21 December 2026: the D500's link dropped and nothing noticed for
+        // seven minutes, while it held a sweet spot target through a recovery.
+        let (trainer, hr) = (Some("T".to_string()), Some("H".to_string()));
+        assert!(link_lost("T", &[&trainer, &None, &hr], false));
+        assert!(link_lost("H", &[&trainer, &None, &hr], false));
+    }
+
+    #[test]
+    fn should_ignore_a_disconnect_of_a_device_not_in_use() {
+        let trainer = Some("T".to_string());
+        assert!(!link_lost("X", &[&trainer, &None], false));
+        // The rider pressed Disconnect: the role is empty by the time BlueZ says so.
+        assert!(!link_lost("T", &[&None, &None], false));
+    }
+
+    #[test]
+    fn should_leave_a_device_being_connected_again_to_that_attempt() {
+        let trainer = Some("T".to_string());
+        assert!(!link_lost("T", &[&trainer], true));
+    }
+
+    // ── An adapter that crashes ──────────────────────────────────────────────
+
+    #[test]
+    fn should_take_the_adapter_that_came_back_under_a_new_name() {
+        // 22 December 2026, 16:14: hci0 crashed, hci1 took its place, and the app went on
+        // asking hci0 to scan until it was restarted.
+        assert_eq!(
+            judge_adapter(Some("hci0"), Some("hci1"), 0),
+            AdapterCheck::New
+        );
+        assert_eq!(judge_adapter(None, Some("hci0"), 40), AdapterCheck::New);
+    }
+
+    #[test]
+    fn should_keep_the_adapter_when_bluez_only_failed_to_answer() {
+        assert_eq!(
+            judge_adapter(Some("hci0"), Some("hci0"), 0),
+            AdapterCheck::Same
+        );
+        // Seen gone in between, it is a new one: nothing made on the old one works.
+        assert_eq!(
+            judge_adapter(Some("hci0"), Some("hci0"), 1),
+            AdapterCheck::New
+        );
+    }
+
+    #[test]
+    fn should_say_once_that_the_adapter_is_gone() {
+        let said: Vec<u32> = (0..100)
+            .filter(|&absent| judge_adapter(Some("hci0"), None, absent) == AdapterCheck::Gone)
+            .collect();
+        assert_eq!(said, [ADAPTER_GONE_AFTER - 1]);
+        let lost: Vec<u32> = (0..100)
+            .filter(|&absent| judge_adapter(Some("hci0"), None, absent) == AdapterCheck::Lost)
+            .collect();
+        assert_eq!(lost, [0]);
+        // A computer that never had one has not lost it.
+        assert!((0..100).all(|a| judge_adapter(None, None, a) == AdapterCheck::Missing));
+    }
+
+    #[test]
+    fn should_leave_a_device_bluez_only_remembers() {
+        assert!(!is_heard(None, false));
+        assert!(is_heard(Some(-60), false));
+        // Connected, it has stopped advertising.
+        assert!(is_heard(None, true));
+    }
 
     // ── Bluetooth roles ──────────────────────────────────────────────────────
 

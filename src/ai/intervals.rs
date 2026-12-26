@@ -857,6 +857,150 @@ pub async fn upload_fit_activity(
     Ok(())
 }
 
+// ── Planned workouts (calendar events) ───────────────────────────────────────
+
+/// An event as Intervals.icu lists it; only what [`super::plan_publish`] compares.
+#[derive(Debug, Deserialize)]
+struct RawEvent {
+    id: i64,
+    #[serde(default)]
+    external_id: Option<String>,
+    #[serde(default)]
+    start_date_local: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    description: Option<String>,
+}
+
+/// The `YYYY-MM-DD` that starts a local timestamp such as `2026-12-20T00:00:00`.
+fn event_date(raw: &str) -> Option<NaiveDate> {
+    NaiveDate::parse_from_str(raw.get(..10)?, "%Y-%m-%d").ok()
+}
+
+fn remote_events(body: &str) -> Result<Vec<super::plan_publish::RemoteEvent>> {
+    let raw: Vec<RawEvent> =
+        serde_json::from_str(body).context("failed to parse the events response")?;
+    Ok(raw
+        .into_iter()
+        .map(|r| super::plan_publish::RemoteEvent {
+            id: r.id,
+            external_id: r.external_id,
+            date: r.start_date_local.as_deref().and_then(event_date),
+            name: r.name.unwrap_or_default(),
+            description: r.description.unwrap_or_default(),
+        })
+        .collect())
+}
+
+/// The JSON body for creating or changing a planned workout.
+fn event_body(event: &super::plan_publish::PlannedEvent) -> serde_json::Value {
+    let mut body = serde_json::json!({
+        "category": "WORKOUT",
+        "type": "Ride",
+        "start_date_local": format!("{}T00:00:00", event.date.format("%Y-%m-%d")),
+        "name": event.name,
+        "description": event.description,
+        "external_id": event.external_id,
+    });
+    if let Some(secs) = event.moving_time_secs {
+        body["moving_time"] = serde_json::json!(secs);
+    }
+    body
+}
+
+async fn check_event_response(
+    response: reqwest::Response,
+    what: &str,
+) -> Result<reqwest::Response> {
+    if response.status().is_success() {
+        return Ok(response);
+    }
+    let status = response.status();
+    let body = response.text().await.unwrap_or_default();
+    // A body can be an HTML error page; never byte-slice it (CLAUDE.md §5.4).
+    let body: String = body.chars().take(200).collect();
+    anyhow::bail!("Intervals.icu {what} error {status}: {body}")
+}
+
+/// Planned workouts on the athlete's calendar between two days, both included.
+pub async fn fetch_events(
+    athlete_id: &str,
+    api_key: &str,
+    oldest: NaiveDate,
+    newest: NaiveDate,
+) -> Result<Vec<super::plan_publish::RemoteEvent>> {
+    let client = make_client()?;
+    let url = format!("{BASE_URL}/athlete/{athlete_id}/events");
+    let response = client
+        .get(&url)
+        .basic_auth("API_KEY", Some(api_key))
+        .query(&[
+            ("oldest", oldest.format("%Y-%m-%d").to_string()),
+            ("newest", newest.format("%Y-%m-%d").to_string()),
+            ("category", "WORKOUT".to_string()),
+        ])
+        .send()
+        .await
+        .context("Intervals.icu events request failed")?;
+    let response = check_event_response(response, "events").await?;
+    let body = response
+        .text()
+        .await
+        .context("could not read the events response")?;
+    remote_events(&body)
+}
+
+/// Add a planned workout to the athlete's calendar.
+pub async fn create_event(
+    athlete_id: &str,
+    api_key: &str,
+    event: &super::plan_publish::PlannedEvent,
+) -> Result<()> {
+    let client = make_client()?;
+    let response = client
+        .post(format!("{BASE_URL}/athlete/{athlete_id}/events"))
+        .basic_auth("API_KEY", Some(api_key))
+        .json(&event_body(event))
+        .send()
+        .await
+        .context("Intervals.icu event create request failed")?;
+    check_event_response(response, "event create").await?;
+    Ok(())
+}
+
+/// Change a planned workout already on the calendar.
+pub async fn update_event(
+    athlete_id: &str,
+    api_key: &str,
+    event_id: i64,
+    event: &super::plan_publish::PlannedEvent,
+) -> Result<()> {
+    let client = make_client()?;
+    let response = client
+        .put(format!("{BASE_URL}/athlete/{athlete_id}/events/{event_id}"))
+        .basic_auth("API_KEY", Some(api_key))
+        .json(&event_body(event))
+        .send()
+        .await
+        .context("Intervals.icu event update request failed")?;
+    check_event_response(response, "event update").await?;
+    Ok(())
+}
+
+/// Remove a planned workout from the calendar.
+pub async fn delete_event(athlete_id: &str, api_key: &str, event_id: i64) -> Result<()> {
+    let client = make_client()?;
+    let response = client
+        .delete(format!("{BASE_URL}/athlete/{athlete_id}/events/{event_id}"))
+        .basic_auth("API_KEY", Some(api_key))
+        .send()
+        .await
+        .context("Intervals.icu event delete request failed")?;
+    check_event_response(response, "event delete").await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1157,5 +1301,45 @@ mod tests {
             "https://intervals.icu/api/v1/activity/i178814881/streams\
              ?types=time,watts,heartrate,cadence,distance,altitude,latlng,velocity_smooth"
         );
+    }
+
+    #[test]
+    fn should_read_events_with_missing_fields_and_odd_dates() {
+        let body = r#"[
+            {"id": 11, "external_id": "cycle-4", "start_date_local": "2026-12-20T00:00:00",
+             "name": "Sweet Spot", "description": "- 10m 55%"},
+            {"id": 12},
+            {"id": 13, "start_date_local": "soon"}
+        ]"#;
+        let events = remote_events(body).unwrap();
+        assert_eq!(events.len(), 3);
+        assert_eq!(events[0].external_id.as_deref(), Some("cycle-4"));
+        assert_eq!(events[0].date, NaiveDate::from_ymd_opt(2026, 12, 20));
+        assert_eq!(events[1].external_id, None);
+        assert_eq!(events[1].date, None);
+        assert_eq!(events[2].date, None);
+        assert!(remote_events("<html>").is_err());
+    }
+
+    #[test]
+    fn should_build_an_event_body_with_a_local_midnight_start() {
+        let event = super::super::plan_publish::PlannedEvent {
+            external_id: "cycle-4".into(),
+            date: NaiveDate::from_ymd_opt(2026, 12, 20).unwrap(),
+            name: "Sweet Spot".into(),
+            description: "- 10m 55%".into(),
+            moving_time_secs: None,
+        };
+        let body = event_body(&event);
+        assert_eq!(body["category"], "WORKOUT");
+        assert_eq!(body["start_date_local"], "2026-12-20T00:00:00");
+        assert_eq!(body["external_id"], "cycle-4");
+        assert!(body.get("moving_time").is_none());
+
+        let route = super::super::plan_publish::PlannedEvent {
+            moving_time_secs: Some(3600),
+            ..event
+        };
+        assert_eq!(event_body(&route)["moving_time"], 3600);
     }
 }

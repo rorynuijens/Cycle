@@ -3,6 +3,8 @@
 use anyhow::Result;
 use sqlx::{Row, SqlitePool};
 
+use crate::devices::peripheral::stable_address;
+
 #[derive(Debug, Clone)]
 pub struct SavedDevice {
     pub address: String,
@@ -76,6 +78,43 @@ pub async fn rename_device(pool: &SqlitePool, address: &str, new_name: &str) -> 
     Ok(())
 }
 
+/// Fold devices saved under another adapter name (`hci1/dev_…`) into the one the app knows
+/// them by. The row already saved under that name wins: it holds the rider's own name and
+/// ERG choice. Safe to repeat.
+pub(super) async fn merge_renamed_adapters(pool: &SqlitePool) -> Result<()> {
+    let mut tx = pool.begin().await?;
+    let rows = sqlx::query("SELECT address, last_seen FROM saved_devices ORDER BY last_seen DESC")
+        .fetch_all(&mut *tx)
+        .await?;
+    for row in rows {
+        let old: String = row.get("address");
+        let last_seen: Option<String> = row.get("last_seen");
+        let address = stable_address(&old);
+        if address == old {
+            continue;
+        }
+        sqlx::query("UPDATE OR IGNORE saved_devices SET address = ? WHERE address = ?")
+            .bind(&address)
+            .bind(&old)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "UPDATE saved_devices SET last_seen = MAX(COALESCE(last_seen, ''), ?)
+             WHERE address = ?",
+        )
+        .bind(last_seen.unwrap_or_default())
+        .bind(&address)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("DELETE FROM saved_devices WHERE address = ?")
+            .bind(&old)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
 pub async fn delete_device(pool: &SqlitePool, address: &str) -> Result<()> {
     sqlx::query("DELETE FROM saved_devices WHERE address = ?")
         .bind(address)
@@ -91,6 +130,51 @@ mod tests {
 
     fn addresses(list: &[SavedDevice]) -> Vec<&str> {
         list.iter().map(|d| d.address.as_str()).collect()
+    }
+
+    #[tokio::test]
+    async fn should_fold_a_device_saved_under_a_renamed_adapter_into_the_first() {
+        // 22 December 2026: the adapter came back as hci1 and every sensor was saved twice.
+        let pool = test_pool().await;
+        for (address, name, seen, erg) in [
+            ("hci0/dev_AA", "My trainer", "2026-12-22 13:10:52", 0),
+            ("hci1/dev_AA", "D500V2-7704", "2026-12-22 13:27:02", 1),
+            ("hci1/dev_BB", "Only on hci1", "2026-12-22 13:27:06", 1),
+            ("hci2/dev_BB", "Older copy", "2026-12-21 10:00:00", 1),
+            ("ant:12345", "Elite Drivo", "2026-10-01 10:00:00", 1),
+        ] {
+            save_device(&pool, address, name, "ble", "trainer")
+                .await
+                .unwrap();
+            sqlx::query(
+                "UPDATE saved_devices SET last_seen = ?, erg_enabled = ? WHERE address = ?",
+            )
+            .bind(seen)
+            .bind(erg)
+            .bind(address)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        // Twice: it runs at every launch.
+        merge_renamed_adapters(&pool).await.unwrap();
+        merge_renamed_adapters(&pool).await.unwrap();
+
+        let list = load_saved_devices(&pool).await.unwrap();
+        // Newest first, so the trainer has to have taken the later date over.
+        assert_eq!(
+            addresses(&list),
+            ["hci0/dev_BB", "hci0/dev_AA", "ant:12345"]
+        );
+        assert_eq!(list[0].display_name, "Only on hci1");
+        assert_eq!(list[1].display_name, "My trainer");
+        assert!(!list[1].erg_enabled);
+        let seen: String =
+            sqlx::query_scalar("SELECT last_seen FROM saved_devices WHERE address = 'hci0/dev_AA'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(seen, "2026-12-22 13:27:02");
     }
 
     #[tokio::test]

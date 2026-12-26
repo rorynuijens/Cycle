@@ -18,7 +18,7 @@ use crate::data::settings;
 use crate::data::workout_road::WorkoutRoad;
 use crate::data::{
     athlete::AthleteProfile,
-    session::{LiveReadings, ReadingsTracker, Session},
+    session::{LiveReadings, ReadingsTracker, SensorChoice, Session},
     workout::Workout,
 };
 use crate::training::auto_pause::{self, AutoPause, RideState};
@@ -880,6 +880,11 @@ impl PlayerPage {
         bin
     }
 
+    /// Take power and cadence from where the rider wants them, a ride under way included.
+    pub fn set_sensor_choice(&self, choice: SensorChoice) {
+        self.last_readings.borrow_mut().set_choice(choice);
+    }
+
     /// Merge incoming readings into the stored state.
     pub fn set_readings(&self, readings: LiveReadings) {
         self.last_readings
@@ -1344,7 +1349,7 @@ impl PlayerPage {
         self.power_label.set_label(
             &snap
                 .readings
-                .power_watts
+                .shown_power()
                 .map(|w| w.to_string())
                 .unwrap_or_else(|| "—".into()),
         );
@@ -1369,7 +1374,7 @@ impl PlayerPage {
         self.target_intensity.set_visible(snap.intensity_pct != 100);
         self.intensity_label
             .set_label(&format!("{}%", snap.intensity_pct));
-        self.zone_meter.set_power(snap.readings.power_watts);
+        self.zone_meter.set_power(snap.readings.shown_power());
 
         self.elapsed_label
             .set_label(&WorkoutEngine::format_duration(snap.elapsed_secs));
@@ -1451,7 +1456,7 @@ impl PlayerPage {
         let total = snap.elapsed_secs + snap.remaining_secs;
         self.course_view.set_workout_hud(WorkoutHudReadings {
             workout_name: self.workout_name_label.label().to_string(),
-            power_watts: snap.readings.power_watts,
+            power_watts: snap.readings.shown_power(),
             target_watts: is_active.then_some(snap.target_power_watts),
             ftp_watts,
             interval_caption: self.interval_caption_text(snap).to_uppercase(),

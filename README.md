@@ -114,7 +114,7 @@ Run this whenever you like. It updates Tour du Salon along with everything else 
 Every [release](https://github.com/rorynuijens/Cycle/releases) also has a `.flatpak` file attached. Download it and run:
 
 ```bash
-flatpak install ./cycle-0.27.1.flatpak
+flatpak install ./cycle-0.27.2.flatpak
 ```
 
 This is handy for a machine that cannot reach the repository, but it is a one-off: `flatpak update` will not find new versions, so you have to repeat the download for each release. The repository in step 1 is the better option if it works for you.
@@ -148,11 +148,11 @@ Tour du Salon communicates with BLE devices using standard GATT profiles:
 - **Cadence sensors** — Cycling Speed and Cadence Service (CSC), crank revolution data.
 - **Shimano Di2 shifters** — the hood buttons, read from the rear derailleur's own Bluetooth (D-Fly), shift the virtual gears. Pair the derailleur in GNOME Settings → Bluetooth first, and assign the hood buttons to D-Fly channels 1 (left) and 2 (right) in Shimano's E-TUBE app.
 
-The trainer is the source of record. While it reports power or cadence, those readings are used, and a power meter or cadence sensor only fills in what the trainer doesn't send, such as heart rate from a strap, or stands in if the trainer goes quiet. A Bluetooth trainer's cadence is worked out from its speed, because some trainers (the Van Rysel D500) misread it for seconds at a time. Over ANT+, a cadence sensor's cadence is still used instead of the trainer's.
+The trainer is the source of record unless you choose otherwise: Preferences → Training → Sensors can take power, cadence or both from your own sensors, with the trainer standing in if they go quiet. By default, while the trainer reports power or cadence, those readings are used, and a power meter or cadence sensor only fills in what the trainer doesn't send, such as heart rate from a strap, or stands in if the trainer goes quiet. A Bluetooth trainer's cadence is worked out from its speed, because some trainers (the Van Rysel D500) misread it for seconds at a time. Over ANT+, a cadence sensor's cadence is still used instead of the trainer's.
 
 Trainers that expose no usable BLE interface are supported over **ANT+**: with a USB ANT+ stick, Tour du Salon drives FE-C trainers with full ERG and SIM control plus power and speed readings.
 
-Devices paired in a previous session are remembered and reconnected automatically on the next launch.
+Devices paired in a previous session are remembered and reconnected automatically on the next launch. A Bluetooth device that drops out during a ride is searched for and reconnected, and the trainer gets its target back. The same happens if the computer's Bluetooth adapter itself fails and returns.
 
 ### Workout player
 
@@ -164,7 +164,7 @@ Workouts can be paused and resumed. Ending a workout early saves the recorded po
 
 GPX routes can be ridden in simulation mode: the trainer's resistance follows the route's gradient, and the rider's measured power is converted to a virtual speed through a road-cycling physics model — ease off on a climb and the climb takes longer. The route player shows live gradient, virtual speed, position on the elevation profile, and distance remaining. Without a controllable trainer, route rides fall back to ERG emulation: power targets computed from the gradient at a fixed assumed speed.
 
-**Virtual shifting.** On a trainer with a single sprocket, such as a Zwift Cog, the app emulates a 12-speed road drivetrain (50 × 11–34) by changing what it tells the trainer about the road. Gear 7, the 17, feels like plain SIM; easier and harder gears change the resistance at the same speed as they would on a real bike, so you can hold your cadence up a climb or push on along the flat. Shift with the Di2 hood buttons (right harder, left easier; holding one keeps shifting, a gear a second), with `]` and `[`, or with a presentation clicker's Page Down and Page Up. The gear shows beside cadence on the route page and on the 3D view's display, and every ride starts in gear 7.
+**Virtual shifting.** On a trainer with a single sprocket, such as a Zwift Cog, the app emulates a 12-speed road drivetrain by changing what it tells the trainer about the road. Set your chainring, cassette (11–34 or 11–30) and the trainer's own cog in Preferences → Training → Drivetrain; the defaults are 36 teeth, 11–34 and 14. The gear that matches the trainer's cog feels like plain SIM; easier and harder gears change the resistance at the same speed as they would on a real bike, so you can hold your cadence up a climb or push on along the flat. Shift with the Di2 hood buttons (right harder, left easier; holding one keeps shifting, a gear a second), with `]` and `[`, or with a presentation clicker's Page Down and Page Up. The gear shows beside cadence on the route page and on the 3D view's display, and every ride starts in the gear that matches the trainer's cog.
 
 ### 3D view and ambient sound
 
@@ -186,7 +186,7 @@ A weekly or monthly calendar shows scheduled workouts, completed sessions, and m
 
 ### Session history
 
-All sessions are stored locally in SQLite. The history view shows duration, average power, normalised power, average cadence, average heart rate, power zone distribution, kilojoules, and Training Stress Score. A route map rendered from OpenStreetMap tiles is shown when GPS data is present in the source FIT file. Sessions can be deleted individually or uploaded to Intervals.icu as FIT files.
+All sessions are stored locally in SQLite. The history view shows duration, average power, normalised power, average cadence, average heart rate, power zone distribution, kilojoules, and Training Stress Score. A route map rendered from OpenStreetMap tiles is shown when GPS data is present in the source FIT file. Sessions can be deleted individually. If you turn it on, each ride is uploaded to Intervals.icu as a FIT file when it ends; a ride that could not be uploaded then is not retried.
 
 ### Fitness metrics
 
@@ -201,7 +201,7 @@ These metrics are derived from both locally recorded sessions and activities syn
 
 ### Intervals.icu integration
 
-Connecting an Intervals.icu account enables syncing activity history (training load, power, HR, cadence, distance), syncing wellness data (HRV, resting HR, sleep, steps, calories), uploading locally recorded sessions as FIT files, and importing structured workouts from the Intervals.icu workout library. Credentials are stored in the GNOME Secret Service keyring.
+Connecting an Intervals.icu account enables syncing activity history (training load, power, HR, cadence, distance), syncing wellness data (HRV, resting HR, sleep, steps, calories), uploading locally recorded sessions as FIT files, importing structured workouts from the Intervals.icu workout library, and, if you turn it on, publishing your planned workouts to your Intervals.icu calendar so you can read them on your phone (one way: the calendar in this app stays the plan). Credentials are stored in the GNOME Secret Service keyring.
 
 ### Garmin Connect integration
 
@@ -250,7 +250,7 @@ The application assumes familiarity with power-based training concepts: FTP, TSS
 
 ### Simulation
 
-- The virtual drivetrain is fixed at 50 × 11–34 for now; choosing your own chainring and cassette comes in 0.27.2.
+- The virtual gears come from the chainring, cassette and trainer cog set in Preferences → Training. Only the rear is shifted, with the hood buttons; the front ring is shifted on the bike.
 - Virtual shifting works in route rides with a controllable trainer only, not in ERG workouts or the ERG fallback.
 - After the shifters connect, the first press of a hood button is not acted on: the derailleur keeps its button counters across connections, so the first message can't say which press is new.
 - The Di2 hood buttons need the derailleur paired with this computer; the app asks you to pair it when it keeps dropping the connection, but does not pair it itself.
@@ -288,4 +288,4 @@ Bundled assets keep their own terms, all of which allow this: the ambient sounds
 public domain (`data/sounds/CREDITS.md`), the Fredoka font is under the SIL Open Font License 1.1
 (`data/fonts/`), and the GNOME icon kit icons are CC0 (`data/icons/symbolic/README.md`).
 
-<!-- readme-reviewed-for: 0.27.1 -->
+<!-- readme-reviewed-for: 0.27.2 -->

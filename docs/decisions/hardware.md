@@ -3,7 +3,10 @@
 - **The Van Rysel D500 replaces the Elite Drivo.** It arrived on 2026-12-16. It reports an
   ERG range of 0–1500 W, gradients of 0–15 % and spin-down support. It has a single Zwift
   Cog, so routes need virtual shifting.
-- **The trainer is the source of all data** (rider, 2026-12-17). It outranks the pedals
+- **The trainer is the source of all data by default** (rider, 2026-12-17; made a default
+  rather than a fixed rule on 2026-12-18). Preferences → Training → Sensors can give power,
+  cadence or both to the rider's own sensors instead; the trainer always keeps resistance,
+  ERG and SIM. Unless changed there, it outranks the pedals
   and any cadence sensor; a sensor fills only what the trainer does not send (heart rate
   from the strap, cadence beside the Drivo) or takes over when the trainer goes quiet.
   This reverses the 16 Dec rule that a separate sensor outranks the trainer: with the
@@ -18,15 +21,33 @@
   45 pedalling readings (twice the longest doubled stretch), or sooner once 20 in a row
   agree. Twenty that agree on a new ratio are a change of chainring, followed at once; a
   doubled stretch is too ragged to pass for one.
+- **No power while the D500's cranks are stopped** (rider, 2026-12-18). It reports
+  30–55 W at 0 rpm while the flywheel spins down, which is not the rider's effort.
+  `devices::ftms::CoastingPower` zeroes it once the trainer's cadence has read 0 for
+  0.8 s. A single-second cadence 0, which the D500 also sends mid-effort, keeps its power.
+  So does a trainer that has reported nothing but 0 rpm since it connected, and so does
+  the D500 once its speed rises again: it is slow to notice the rider pushing off, and a
+  flywheel nobody drives only slows down.
+  On 18 Dec, with smoothing off, power equalled the ERG target in 23 % of seconds (87 %
+  on 16 Dec).
 - **A trainer's echoed power is no evidence of FTP.** In ERG the D500 reported the target as
   the power, probably from its power-smoothing feature: the rider turned that off and
-  updated the firmware on 2026-12-17 (not yet ridden). Whatever the cause, the FTP check-in
+  updated the firmware on 2026-12-17. Whatever the cause, the FTP check-in
   leaves such intervals out and holds rather than raising FTP while any are in its window
   (`docs/ftp-detection.md`, 2026-12-17).
+- **A lost Bluetooth link shows only as BlueZ's disconnect event** (session 30,
+  2026-12-21). The notification streams stay open and silent, so nothing may wait for them
+  to end. A silent trainer is named in the ride banner instead of the values it supplied.
+- **The laptop's Bluetooth can crash under a ride** (session 32, 2026-12-22). The chip
+  (Intel AX211, Wi-Fi and Bluetooth in one) reported hardware errors six times that day, the
+  first before the app was opened. The cause is not proven; all six came on 2.4 GHz Wi-Fi
+  and none in the 34 minutes with Wi-Fi off. The adapter can return as `hci1`, so a device's
+  address never carries the adapter's own name (`devices::peripheral::stable_address`).
 - **A heart rate of 0 relayed by the trainer is no heart rate**, so it cannot outrank the
   strap.
 - **The Assioma pedals** connect over Bluetooth (pair the left one, `ASSIOMA…L`; the right
-  one offers no power), but beside the D500 they now only stand in if it goes quiet.
+  one offers no power). Beside the D500 they only stand in if it goes quiet, unless the
+  rider makes them the source in Preferences.
 - **The Drivo is ANT+ FE-C only.** It has no BLE FTMS and no cadence on any transport.
   Cadence comes from a separate Decathlon dual-band sensor (ANT+ type 122, or BLE CSC).
 - **All-Bluetooth setup on the D500.** The HR strap and the cadence sensor both work over
@@ -38,10 +59,13 @@
   shifts once as it begins and once more each second it is held (the rider's choices,
   2026-12-17). The `[` / `]` keys do the same, for a ride without the Di2. The gear shows as
   a reading beside cadence, with no mouse buttons for it (2026-12-17).
-- **Gear presets come in 0.27.2** (2026-12-17; moved from 0.27.1 the same day), as the brief describes: chainring and
-  cassette in Preferences → Training, and the reference gear. Until then the drivetrain is a
-  fixed 50 × 11–34 with the 17 as reference. Page Up / Page Down from a presentation clicker
+- **Gear presets are in Preferences → Training → Drivetrain** (from 0.27.2): the chainring
+  ridden, the cassette and the trainer's cog, which is the reference gear. Page Up / Page Down from a presentation clicker
   shift too: Page Down, the clicker's "next", is harder.
+- **The front ring is shifted on the bike, never by the app** (2026-12-19). The bike has a
+  50-tooth big ring and a 36-tooth small ring (the rider, 2026-12-19), usually ridden on
+  the small ring on the trainer, and the front Ultegra shifter moves the chain. A gear preset therefore holds one chainring, the one ridden. No button, key or
+  setting reaches a second ring.
 - **The derailleur must be paired** in GNOME Settings → Bluetooth. Unpaired, it drops the link
   a second after connecting. The app says so when that happens; it does not pair it itself.
 - **Power match (1d) is dropped** (2026-12-17), since the trainer is the source of all
