@@ -66,8 +66,8 @@ impl Sections {
             intervals_pairs,
             icu_activities,
             wellness,
-            run_streams,
-            synced_rides,
+            runs,
+            synced,
             check_in,
         } = data;
 
@@ -116,14 +116,14 @@ impl Sections {
         ));
 
         self.zones.set_zones(
-            &compute_zone_seconds(&records, &synced_rides, ftp_watts),
-            &compute_hr_zones(&records, &synced_rides, athlete.max_hr),
+            &compute_zone_seconds(&records, &synced, ftp_watts),
+            &compute_hr_zones(&records, &synced, athlete.max_hr),
         );
 
         let recent_cutoff = today - Duration::days(RECENT_WINDOW_DAYS);
         self.bests.set_curves(
-            compute_power_curve(&records, &synced_rides, recent_cutoff),
-            compute_pace_curve(&run_streams, recent_cutoff),
+            compute_power_curve(&records, &synced, recent_cutoff),
+            compute_pace_curve(&runs, recent_cutoff),
         );
     }
 }

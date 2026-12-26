@@ -207,23 +207,22 @@ Gear presets moved out to 0.27.2 (rider, 2026-12-17), so 0.27.1 holds this one i
 
 0.27.2 is released, so this can start (rider, 2026-12-21).
 
-1. **The Fitness page's memory: not started.** Every visit loads the cached streams of all
-   synced rides and runs at once (`load_ride_activity_streams` and
-   `load_run_activity_streams` in `data/db/streams.rs`): about 344 MB of text for 982 rides
-   and 361 runs. Measured again on 2026-12-21, in a debug build and for the loading code
+1. **The Fitness page's memory: built** (2026-12-26), on `perf/fitness-memory`, awaiting the
+   rider's look. Every visit loaded the cached streams of all synced rides and runs at
+   once: about 344 MB of text for 982 rides and 361 runs. Measured again on 2026-12-21, in a debug build and for the loading code
    alone, without the window: 48 MB before, 766 MB after one load, 773 MB after two and
    1,469 MB after three. An earlier measurement that day had it level off at about 1,150 MB
    after two; it does not reliably level off there. `malloc_trim` brought it back to 78 MB,
    so it is freed memory the allocator keeps, not a leak.
-   The fix: read one ride at a time, keep only the figures the page needs, then return the
-   memory. A trial of that peaked at 100 MB over three loads, but worked out only the power
-   curve; the real fix must cover zones, heart rate and run pace too. Reading one at a time
-   while keeping every ride's samples peaked at 217 MB. The page's numbers must not change,
-   with a test to prove it, and the memory is measured again afterwards.
+   Now each activity is read on its own, added to small totals
+   (`training::analytics::SyncedFigures` and `RunFigures`) and let go. The adding up also
+   moved off the GTK thread. On a copy of the rider's database, in a debug build and without
+   the window, the page's data went from about 715 MB held after every visit to 94 MB after
+   three. The zones, heart rate, power curve and pace curve came out identical to the old
+   code's at every FTP, maximum heart rate and date tried. `malloc_trim` is not needed.
 2. **The trainer's cadence after a reconnect: built** (rider, 2026-12-26), awaiting a ride,
-   on `fix/cadence-after-reconnect`. Once the
-   trainer is back mid-ride, its cadence can be recorded far too low: on 2026-12-26 it read
-   0–4 rpm for about 15 seconds while the pedals read about 90. Power and ERG were not
+   on `fix/cadence-after-reconnect`. Once the trainer was back mid-ride, its cadence could
+   be recorded far too low: on 2026-12-26 it read 0–4 rpm for about 15 seconds while the pedals read about 90. Power and ERG were not
    affected. The cause: `devices::ftms::TrainerCadence` counted packets as seconds, and the
    D500 sends four a second, so six seconds of a held 4 rpm passed for a change of gear. It
    now counts one reading a second, keeps what it learnt when the trainer reconnects, and
