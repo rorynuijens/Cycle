@@ -11,17 +11,14 @@ there will be a 1.0 has not been decided.
 The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled on
 2026-12-01.
 
-## Status (2026-12-17)
+## Status (2026-12-26)
 
 - **Shipped:** 0.26.0 and 0.26.1, both on 2026-12-16. 0.26.1 holds the rider's own sounds,
   which just missed 0.26.0. 0.27.0, virtual shifting with the Di2 hood buttons, and 0.27.1,
   the trainer as the source of all data, both on 2026-12-17. 0.27.1 went out before its
-  first ride on the D500 (rider, 2026-12-17); that ride is on 2026-12-18.
-- **Next:** 0.27.2, gear presets, by 8 Jan (rider, 2026-12-17).
-- **Awaiting review:** publishing planned workouts to the Intervals.icu calendar, to read
-  on a phone, for 0.27.2 (rider, 2026-12-19). Built on branch
-  `feat/publish-planned-workouts`, no PR yet: the settings switch and the window hook were
-  not compiled in the cloud session. See [decisions/integrations.md](decisions/integrations.md).
+  first ride on the D500 (rider, 2026-12-17).
+- **Next:** 0.27.2, prepared on `release/0.27.2` and awaiting the rider's look at the
+  build. All its hardware checks are done. Then 0.27.3, the Fitness page's memory.
 - **Hardware:** the Van Rysel D500 arrived on 2026-12-16 and is the live trainer, over
   Bluetooth. See [decisions/hardware.md](decisions/hardware.md).
 

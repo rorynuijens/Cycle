@@ -114,7 +114,7 @@ Run this whenever you like. It updates Tour du Salon along with everything else 
 Every [release](https://github.com/rorynuijens/Cycle/releases) also has a `.flatpak` file attached. Download it and run:
 
 ```bash
-flatpak install ./cycle-0.27.1.flatpak
+flatpak install ./cycle-0.27.2.flatpak
 ```
 
 This is handy for a machine that cannot reach the repository, but it is a one-off: `flatpak update` will not find new versions, so you have to repeat the download for each release. The repository in step 1 is the better option if it works for you.
@@ -152,7 +152,7 @@ The trainer is the source of record unless you choose otherwise: Preferences →
 
 Trainers that expose no usable BLE interface are supported over **ANT+**: with a USB ANT+ stick, Tour du Salon drives FE-C trainers with full ERG and SIM control plus power and speed readings.
 
-Devices paired in a previous session are remembered and reconnected automatically on the next launch.
+Devices paired in a previous session are remembered and reconnected automatically on the next launch. A Bluetooth device that drops out during a ride is searched for and reconnected, and the trainer gets its target back. The same happens if the computer's Bluetooth adapter itself fails and returns.
 
 ### Workout player
 
@@ -164,7 +164,7 @@ Workouts can be paused and resumed. Ending a workout early saves the recorded po
 
 GPX routes can be ridden in simulation mode: the trainer's resistance follows the route's gradient, and the rider's measured power is converted to a virtual speed through a road-cycling physics model — ease off on a climb and the climb takes longer. The route player shows live gradient, virtual speed, position on the elevation profile, and distance remaining. Without a controllable trainer, route rides fall back to ERG emulation: power targets computed from the gradient at a fixed assumed speed.
 
-**Virtual shifting.** On a trainer with a single sprocket, such as a Zwift Cog, the app emulates a 12-speed road drivetrain (50 × 11–34) by changing what it tells the trainer about the road. Gear 7, the 17, feels like plain SIM; easier and harder gears change the resistance at the same speed as they would on a real bike, so you can hold your cadence up a climb or push on along the flat. Shift with the Di2 hood buttons (right harder, left easier; holding one keeps shifting, a gear a second), with `]` and `[`, or with a presentation clicker's Page Down and Page Up. The gear shows beside cadence on the route page and on the 3D view's display, and every ride starts in gear 7.
+**Virtual shifting.** On a trainer with a single sprocket, such as a Zwift Cog, the app emulates a 12-speed road drivetrain by changing what it tells the trainer about the road. Set your chainring, cassette (11–34 or 11–30) and the trainer's own cog in Preferences → Training → Drivetrain; the defaults are 36 teeth, 11–34 and 14. The gear that matches the trainer's cog feels like plain SIM; easier and harder gears change the resistance at the same speed as they would on a real bike, so you can hold your cadence up a climb or push on along the flat. Shift with the Di2 hood buttons (right harder, left easier; holding one keeps shifting, a gear a second), with `]` and `[`, or with a presentation clicker's Page Down and Page Up. The gear shows beside cadence on the route page and on the 3D view's display, and every ride starts in the gear that matches the trainer's cog.
 
 ### 3D view and ambient sound
 
@@ -186,7 +186,7 @@ A weekly or monthly calendar shows scheduled workouts, completed sessions, and m
 
 ### Session history
 
-All sessions are stored locally in SQLite. The history view shows duration, average power, normalised power, average cadence, average heart rate, power zone distribution, kilojoules, and Training Stress Score. A route map rendered from OpenStreetMap tiles is shown when GPS data is present in the source FIT file. Sessions can be deleted individually or uploaded to Intervals.icu as FIT files.
+All sessions are stored locally in SQLite. The history view shows duration, average power, normalised power, average cadence, average heart rate, power zone distribution, kilojoules, and Training Stress Score. A route map rendered from OpenStreetMap tiles is shown when GPS data is present in the source FIT file. Sessions can be deleted individually. If you turn it on, each ride is uploaded to Intervals.icu as a FIT file when it ends; a ride that could not be uploaded then is not retried.
 
 ### Fitness metrics
 
@@ -288,4 +288,4 @@ Bundled assets keep their own terms, all of which allow this: the ambient sounds
 public domain (`data/sounds/CREDITS.md`), the Fredoka font is under the SIL Open Font License 1.1
 (`data/fonts/`), and the GNOME icon kit icons are CC0 (`data/icons/symbolic/README.md`).
 
-<!-- readme-reviewed-for: 0.27.1 -->
+<!-- readme-reviewed-for: 0.27.2 -->

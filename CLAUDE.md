@@ -440,7 +440,7 @@ src/
 │   └── db/          # SQLite: one file per area (sessions, calendar, wellness, …)
 ├── devices/         # Hardware: ftms.rs + ftms_control.rs (BLE FTMS), dfly.rs (Di2 buttons), ant.rs (ANT+), manager.rs — no GTK
 ├── training/        # Business logic: engine.rs, program.rs, load.rs, … — no GTK
-├── ai/              # Network clients: coach.rs (Anthropic), garmin/, intervals.rs, brief/ — no GTK
+├── ai/              # Network clients: coach.rs (Anthropic), garmin/, intervals.rs, plan_publish.rs (planned workouts → Intervals.icu), brief/ — no GTK
 ├── audio/           # Ambient sound beds and their mixer — no GTK
 └── ui/              # GTK4/Adwaita — the only layer that imports gtk/adw
     ├── window/
