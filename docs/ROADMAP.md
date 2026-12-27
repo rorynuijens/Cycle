@@ -271,21 +271,33 @@ while the rider pushes (86 seconds of session 34 have power at 0 rpm). The power
 
 #### 0.27.5: build status
 
-The memory savings (1–3) moved here from 0.27.4 on 2026-12-27. They were found on 2026-12-21; none
-is started. The cadence fix (4) was added on 2026-12-27.
+All four are built, and none has been ridden yet. The memory savings (1–3) moved here from
+0.27.4 on 2026-12-27; they were found on 2026-12-21. The cadence fix (4) was added on
+2026-12-27.
 
-1. **The 3D world after a ride.** `CourseView` keeps the last world until another ride is
-   opened, and the workout page and the route page each hold their own. Measured: about
-   76 MB for a 67 km route and 16 MB for an 18 km one, plus a copy on the graphics card.
-   The fix: clear it when the rider leaves the ride.
-2. **Silent sound loops.** Each decoded loop of the rider's own set takes 5 MB, and
-   `audio/player.rs` frees silent ones only once the whole mix has rested for a minute. A
-   ride through every biome could hold about 55 MB (worked out, not measured). The fix:
-   free each loop once it has itself been silent for a minute.
-3. **Matching synced rides.** `reconcile_icu_links_within` (`data/db/sessions.rs`) loads
-   every sample of every recorded ride, even when one needs matching: about 30 MB for a
-   moment with 31 rides, and more with each ride. The fix: load only the rides that are
-   still unmatched.
+1. **The 3D world after a ride: built** (2026-12-27). `CourseView` kept the last world until
+   another ride was opened, and the workout page and the route page each hold their own.
+   `CourseView::clear` now drops it, on the graphics card too, once the ride is over and
+   another page is showing (`chrome::ride_is_left`). A world still being built is dropped as
+   well. A finished card that has not been answered keeps its world, because the ride is only
+   saved when its button is pressed.
+   Measured on a long route (6,980 points) in a debug build, the 3D view alone: 354 MB while
+   riding, 210 MB after leaving, where all of it used to stay. The view started at 138 MB.
+   What is left above that is freed memory the allocator keeps: a second world built and
+   dropped adds almost nothing.
+   Leaving fullscreen now stays on the page that is showing. It used to go back to the page
+   fullscreen was entered on, which after a finished ride would now be an empty road.
+2. **Silent sound loops: built** (2026-12-27). Each decoded loop of the rider's own set takes
+   5 MB, and silent ones were freed only once the whole mix had rested for a minute. Each is
+   now timed on its own and freed after a minute of silence (`Mixer::forget_silent`), then
+   decoded again when next wanted. The beds playing when a ride was left were never freed at
+   all; they now are. Tested on the mixer, not measured in a ride. A ride through every biome
+   could hold about 55 MB before (worked out, not measured).
+3. **Matching synced rides: built** (2026-12-27). `reconcile_icu_links_within`
+   (`data/db/sessions.rs`) loaded every sample of every recorded ride, even when one needed
+   matching. It now loads only the unmatched rides, one at a time. Measured on a copy of the
+   rider's database, 34 rides with 2 unmatched, in a debug build: the peak went from 28.5 MB
+   to 5.4 MB, and the time from 0.34 s to 0.07 s.
 4. **Cadence after a coast: built** (rider, 2026-12-27), not yet ridden. The D500 goes on
    saying 0 rpm for up to seven seconds once the rider pedals again. More than 55 W at 0 rpm,
    or any power once the flywheel has sped up, is now taken as pedalling, and the cadence is

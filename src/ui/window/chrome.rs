@@ -249,6 +249,12 @@ fn float_exit_wanted(fullscreen: bool, page: Option<&str>) -> bool {
     fullscreen && !matches!(page, Some("player" | "route_player"))
 }
 
+/// Whether the ride page `ride_page` can let its 3D world go: another page is
+/// showing, and no ride is `under_way` on it to come back to.
+pub fn ride_is_left(showing: Option<&str>, ride_page: &str, under_way: bool) -> bool {
+    !under_way && showing != Some(ride_page)
+}
+
 /// Make fullscreen mean the ride and nothing else.
 ///
 /// Fullscreen used to be nothing but a larger window: the sidebar, the header
@@ -280,8 +286,6 @@ pub fn connect_fullscreen(
     // Note this restore alone is not enough and never was: it has to win a race
     // against the spurious selection, and it loses that race on the route player,
     // whose map makes the relayout — and so the selection — arrive later.
-    let page_before_fullscreen: Rc<RefCell<Option<glib::GString>>> = Rc::new(RefCell::new(None));
-
     // The page can change while fullscreen — a ride finishing into its summary —
     // and the floating exit must come back with it.
     chrome.stack.connect_visible_child_name_notify(glib::clone!(
@@ -299,13 +303,16 @@ pub fn connect_fullscreen(
 
     window.connect_fullscreened_notify(move |win| {
         let fs = win.is_fullscreen();
+        // Read before the sidebar comes back, which may change it. Not the page
+        // fullscreen was entered on: a ride may have finished into its summary
+        // since, and going back would show the ride page with nothing on it.
+        let page = stack.visible_child_name();
         // Order matters. A collapsed AdwNavigationSplitView shows whichever of
         // its two pages is on top of its navigation stack, and that is the
         // *sidebar* unless `show-content` says otherwise — so collapsing alone
         // hides the ride behind the nav list, which is the exact opposite of
         // what fullscreen is for. Ask for the content pane first, then collapse.
         if fs {
-            *page_before_fullscreen.borrow_mut() = stack.visible_child_name();
             split_view.set_show_content(true);
         }
         split_view.set_collapsed(fs);
@@ -316,7 +323,7 @@ pub fn connect_fullscreen(
         route_player_rc.set_fullscreen(fs);
 
         if !fs {
-            let Some(page) = page_before_fullscreen.borrow_mut().take() else {
+            let Some(page) = page else {
                 return;
             };
             // Deferred: the focus change that steals the selection happens as
@@ -412,6 +419,18 @@ mod tests {
             assert!(float_exit_wanted(true, Some(page)), "{page}");
         }
         assert!(float_exit_wanted(true, None));
+    }
+
+    #[test]
+    fn should_let_a_ride_go_only_when_it_is_over_and_out_of_sight() {
+        assert!(ride_is_left(Some("summary"), "player", false));
+        // The other ride page is another page too.
+        assert!(ride_is_left(Some("route_player"), "player", false));
+        // Under way, with the rider looking something up elsewhere.
+        assert!(!ride_is_left(Some("library"), "player", true));
+        // Over the line, with the finished card still up.
+        assert!(!ride_is_left(Some("route_player"), "route_player", false));
+        assert!(!ride_is_left(Some("player"), "player", true));
     }
 
     #[test]

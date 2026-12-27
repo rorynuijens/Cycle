@@ -1161,6 +1161,12 @@ impl RoutePlayerPage {
         self.course_view.set_route(route, look);
     }
 
+    /// The ride is over and the rider has gone to another page: let go of its
+    /// 3D world.
+    pub fn leave_ride(&self) {
+        self.course_view.clear();
+    }
+
     /// The ghost of the saved route `route_id`, if that is the ride under
     /// way — a ghost that took a while to load for a ride since replaced is
     /// dropped. Raced when `race`; kept either way, to tell whether this

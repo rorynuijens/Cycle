@@ -686,6 +686,9 @@ impl CycleGtkWindow {
         let workout_active_for_vis = Rc::clone(&workout_active);
         let route_alive_for_vis = Rc::clone(&route_timer_alive);
         let back_btn_for_vis = back_btn.clone();
+        // Weak: the stack holds both pages, and this handler (CLAUDE.md §2.4).
+        let player_for_vis = Rc::downgrade(&player_rc);
+        let route_player_for_vis = Rc::downgrade(&route_player_rc);
         stack.connect_visible_child_notify(move |s| {
             let page = s.visible_child_name();
             let title = match page.as_deref() {
@@ -716,6 +719,18 @@ impl CycleGtkWindow {
                 start_btn_for_vis.set_tooltip_text(Some("Return to the workout in progress"));
             }
             start_btn_for_vis.set_visible(workout_away || route_away);
+            // A ride page left with no ride on it has nothing more to show, and
+            // its 3D world is the biggest thing the app holds.
+            if chrome::ride_is_left(page.as_deref(), "player", workout_active_for_vis.get()) {
+                if let Some(player) = player_for_vis.upgrade() {
+                    player.borrow().leave_ride();
+                }
+            }
+            if chrome::ride_is_left(page.as_deref(), "route_player", route_alive_for_vis.get()) {
+                if let Some(route_player) = route_player_for_vis.upgrade() {
+                    route_player.leave_ride();
+                }
+            }
             let show_back = matches!(page.as_deref(), Some("summary"));
             back_btn_for_vis.set_visible(show_back);
             match page.as_deref() {

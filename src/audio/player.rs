@@ -20,8 +20,10 @@ use crate::data::ambience::{self, Cry, Gains, BED_COUNT, CALL_COUNT};
 const QUEUED_S: f32 = 0.25;
 /// How often the player looks whether the mix has gone quiet or woken.
 const LOOK_EVERY: Duration = Duration::from_millis(500);
-/// Silent this long, the stream is corked; this long, the loops are let go.
+/// Silent this long, the stream is corked.
 const CORK_AFTER: Duration = Duration::from_secs(10);
+/// A loop silent this long is let go, whatever else is playing: the rider's
+/// own take 5 MB each. It is decoded again when next wanted.
 const FORGET_AFTER: Duration = Duration::from_secs(60);
 /// Silent this long with no one to play for, the connection is closed.
 const CLOSE_AFTER: Duration = Duration::from_secs(300);
@@ -354,13 +356,7 @@ impl Ambience {
             tokio::time::sleep(LOOK_EVERY).await;
             let (resting, freed) = {
                 let mut m = lock(&self.mixer);
-                let resting = m.is_resting();
-                let freed = if resting && quiet_for >= FORGET_AFTER {
-                    m.evict_silent()
-                } else {
-                    Vec::new()
-                };
-                (resting, freed)
+                (m.is_resting(), m.forget_silent(LOOK_EVERY, FORGET_AFTER))
             };
             // Dropped here, off the sound server's thread.
             drop(freed);

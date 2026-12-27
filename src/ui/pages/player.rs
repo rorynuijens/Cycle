@@ -789,6 +789,14 @@ impl PlayerPage {
         self.restoring_road.set(false);
     }
 
+    /// The ride is over and the rider has gone to another page: let go of its
+    /// 3D world, and of one whose settings are still being read.
+    pub fn leave_ride(&self) {
+        self.cue_generation
+            .set(self.cue_generation.get().wrapping_add(1));
+        self.course_view.clear();
+    }
+
     /// Run `save` with the rider's choice whenever they switch between the
     /// graph and the road — but not when [`PlayerPage::set_world`] restores it.
     pub fn connect_road_chosen(&self, save: impl Fn(bool) + 'static) {
