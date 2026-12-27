@@ -1169,12 +1169,7 @@ impl CourseView {
         let weak = Rc::downgrade(&inner);
         finish_btn.connect_clicked(move |_| {
             if let Some(inner) = weak.upgrade() {
-                inner.finish_btn.set_visible(false);
-                // Taken before it runs: it may set a new route on this view.
-                let done = inner.on_finish.borrow_mut().take();
-                if let Some(done) = done {
-                    done();
-                }
+                inner.finish_ride();
             }
         });
         let weak = Rc::downgrade(&inner);
@@ -1280,17 +1275,18 @@ impl CourseView {
         Inner::rebuild(inner);
     }
 
-    /// The rider has left the ride: let go of its world, here and on the
-    /// graphics card. A long route's takes tens of megabytes, and nothing
-    /// shows it again — the next ride sets its own.
+    /// The ride is over and the rider has gone to another page.
     ///
-    /// A finished card still waiting for its button keeps everything as it
-    /// is: the ride is only saved once that is pressed.
-    pub fn clear(&self) {
+    /// A finished card still waiting for its button is answered for them: the
+    /// ride is only saved by that, there is no way back to the card, and the
+    /// next ride would be written over this one's checkpoint. Answering shows
+    /// the summary, so never call this while the page is still changing.
+    ///
+    /// Then the world is let go of, here and on the graphics card. A long
+    /// route's takes tens of megabytes, and the next ride sets its own.
+    pub fn leave(&self) {
         let inner = &self.inner;
-        if inner.on_finish.borrow().is_some() {
-            return;
-        }
+        inner.finish_ride();
         inner.riding.set(false);
         inner.fall_quiet();
         inner.drop_world();
@@ -1480,6 +1476,16 @@ impl Inner {
         self.heard_us.set(0);
         if let Some(player) = audio::get() {
             player.release(self.sound);
+        }
+    }
+
+    /// Run what the finished card is waiting to do, if it still is.
+    fn finish_ride(&self) {
+        self.finish_btn.set_visible(false);
+        // Taken before it runs: it may set a new route on this view.
+        let done = self.on_finish.borrow_mut().take();
+        if let Some(done) = done {
+            done();
         }
     }
 
@@ -3734,7 +3740,7 @@ mod shown {
             ride();
             let riding = held_mb();
             stack.set_visible_child_name("summary");
-            view.clear();
+            view.leave();
             assert!(inner.scene.borrow().is_none());
             assert_eq!(on_gpu(), 0);
             draw_frames();
@@ -3746,19 +3752,35 @@ mod shown {
 
         // Left while the world was still being built: it must not arrive later.
         view.set_route(&route, biome::WorldLook::default());
-        view.clear();
+        view.leave();
         for _ in 0..4 {
             draw_frames();
         }
         assert!(inner.scene.borrow().is_none());
         assert!(!inner.status.is_visible());
 
-        // A finished card not yet answered keeps its world: the ride behind it
-        // is not saved until its button is pressed.
+        // Left with the finished card unanswered: the ride is saved all the
+        // same, once, and its world is let go.
         ride();
-        *inner.on_finish.borrow_mut() = Some(Box::new(|| ()));
-        view.clear();
-        assert!(inner.scene.borrow().is_some());
-        assert!(inner.on_finish.borrow().is_some());
+        let card = FinishedCard {
+            route_name: "Test".into(),
+            elapsed_secs: 60,
+            distance_m: 500.0,
+            avg_power_watts: None,
+            climbed_m: 0.0,
+            avg_heart_rate_bpm: None,
+            best: None,
+        };
+        let saved = Rc::new(Cell::new(0));
+        let count = Rc::clone(&saved);
+        view.show_finished(card, move || count.set(count.get() + 1));
+        assert_eq!(saved.get(), 0);
+        view.leave();
+        assert_eq!(saved.get(), 1);
+        assert!(inner.scene.borrow().is_none());
+        assert!(!inner.finish_btn.is_visible());
+        view.leave();
+        inner.finish_btn.emit_clicked();
+        assert_eq!(saved.get(), 1);
     }
 }

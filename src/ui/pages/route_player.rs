@@ -1161,10 +1161,11 @@ impl RoutePlayerPage {
         self.course_view.set_route(route, look);
     }
 
-    /// The ride is over and the rider has gone to another page: let go of its
-    /// 3D world.
+    /// The ride is over and the rider has gone to another page: save it if the
+    /// finished card was never answered, and let go of its 3D world. Shows the
+    /// summary when it saves, so not to be called while the page is changing.
     pub fn leave_ride(&self) {
-        self.course_view.clear();
+        self.course_view.leave();
     }
 
     /// The ghost of the saved route `route_id`, if that is the ride under

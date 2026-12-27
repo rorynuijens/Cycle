@@ -271,16 +271,15 @@ while the rider pushes (86 seconds of session 34 have power at 0 rpm). The power
 
 #### 0.27.5: build status
 
-All four are built, and none has been ridden yet. The memory savings (1–3) moved here from
+All five are built, and none has been ridden yet. The memory savings (1–3) moved here from
 0.27.4 on 2026-12-27; they were found on 2026-12-21. The cadence fix (4) was added on
 2026-12-27.
 
 1. **The 3D world after a ride: built** (2026-12-27). `CourseView` kept the last world until
    another ride was opened, and the workout page and the route page each hold their own.
-   `CourseView::clear` now drops it, on the graphics card too, once the ride is over and
+   `CourseView::leave` now drops it, on the graphics card too, once the ride is over and
    another page is showing (`chrome::ride_is_left`). A world still being built is dropped as
-   well. A finished card that has not been answered keeps its world, because the ride is only
-   saved when its button is pressed.
+   well.
    Measured on a long route (6,980 points) in a debug build, the 3D view alone: 354 MB while
    riding, 210 MB after leaving, where all of it used to stay. The view started at 138 MB.
    What is left above that is freed memory the allocator keeps: a second world built and
@@ -304,6 +303,12 @@ All four are built, and none has been ridden yet. The memory savings (1–3) mov
    worked out from the flywheel's speed like the rest of the ride. A one-second 0 in the
    middle of an effort is bridged the same way. `devices::ftms::EffortFilter` holds the
    trainer's power and cadence rules together, so they are tested as one.
+5. **A finished route ride is always saved: built** (rider, 2026-12-27). With the 3D view
+   showing, a route ride was only saved when "See Ride Summary" was pressed. Going to another
+   page left no way back to that button, and the next ride was then written over the
+   unfinished one's checkpoint. Leaving the page now does what the button does: the ride is
+   saved and its summary shown. Closing the app with the card up still relies on the recovery
+   offer at the next start, which can miss the last 30 seconds.
 
 #### 0.28.0: passing animals, speed wind and the FTP check-in (15 Jan 2027)
 

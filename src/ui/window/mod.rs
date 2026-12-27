@@ -727,9 +727,15 @@ impl CycleGtkWindow {
                 }
             }
             if chrome::ride_is_left(page.as_deref(), "route_player", route_alive_for_vis.get()) {
-                if let Some(route_player) = route_player_for_vis.upgrade() {
-                    route_player.leave_ride();
-                }
+                // Once this page change is done with: a finished card left
+                // unanswered is saved now, and that shows the summary.
+                let route_player = route_player_for_vis.clone();
+                let under_way = Rc::clone(&route_alive_for_vis);
+                glib::idle_add_local_once(move || {
+                    if let Some(page) = route_player.upgrade().filter(|_| !under_way.get()) {
+                        page.leave_ride();
+                    }
+                });
             }
             let show_back = matches!(page.as_deref(), Some("summary"));
             back_btn_for_vis.set_visible(show_back);

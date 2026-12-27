@@ -794,7 +794,7 @@ impl PlayerPage {
     pub fn leave_ride(&self) {
         self.cue_generation
             .set(self.cue_generation.get().wrapping_add(1));
-        self.course_view.clear();
+        self.course_view.leave();
     }
 
     /// Run `save` with the rider's choice whenever they switch between the
