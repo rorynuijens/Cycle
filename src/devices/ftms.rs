@@ -370,6 +370,73 @@ pub const COAST_CONFIRM: Duration = Duration::from_millis(800);
 /// D500's coasts it never rose at all; a push adds this much within half a second.
 const PUSH_SPEED_RISE_KMH: f32 = 0.5;
 
+/// The most power the D500 makes up while its flywheel spins down with nobody driving it.
+const SPIN_DOWN_MAX_W: u32 = 55;
+/// How long the flywheel must have been slowing under no more than that.
+const SPIN_DOWN_CONFIRM: Duration = Duration::from_secs(3);
+/// How fast it must have slowed over that time, in km/h per second. Coasts on the D500 lose
+/// 0.5 to 1.3; a rider easing off to a lower target settles within a few seconds.
+const SPIN_DOWN_RATE: f32 = 0.4;
+
+/// Recognises a coast the trainer has not noticed: a flywheel that slows steadily with next
+/// to no power behind it, whatever cadence is reported.
+///
+/// On 27 December 2026 (session 34) the rider stopped pedalling after an interval and the
+/// D500 went on reporting a cadence for 15 seconds. [`CoastingPower`] waits for its 0, and
+/// [`TrainerCadence`] turned the slowing flywheel into 80 falling to 40 rpm.
+///
+/// The power limit is absolute. One relative to the power before would also catch a rider
+/// easing off to half the target after an interval, whose speed falls for 20 seconds.
+#[derive(Debug, Default)]
+pub struct SpinDown {
+    run: Option<SpinDownRun>,
+}
+
+#[derive(Debug)]
+struct SpinDownRun {
+    since: Instant,
+    first_speed_kmh: f32,
+    lowest_speed_kmh: f32,
+    confirmed: bool,
+}
+
+impl SpinDown {
+    /// Whether the flywheel is spinning down by itself, given one packet's `power_watts` and
+    /// `speed_kmh`, arriving at `now`. Once it is, it stays so until the rider pushes.
+    pub fn update(
+        &mut self,
+        power_watts: Option<u32>,
+        speed_kmh: Option<f32>,
+        now: Instant,
+    ) -> bool {
+        let speed = match (power_watts, speed_kmh) {
+            (Some(power), Some(speed)) if power <= SPIN_DOWN_MAX_W => speed,
+            _ => {
+                self.run = None;
+                return false;
+            }
+        };
+        let run = self
+            .run
+            .take()
+            .filter(|run| speed - run.lowest_speed_kmh < PUSH_SPEED_RISE_KMH);
+        let mut run = run.unwrap_or(SpinDownRun {
+            since: now,
+            first_speed_kmh: speed,
+            lowest_speed_kmh: speed,
+            confirmed: false,
+        });
+        run.lowest_speed_kmh = run.lowest_speed_kmh.min(speed);
+        let lasted = now.saturating_duration_since(run.since);
+        let slowed = run.first_speed_kmh - run.lowest_speed_kmh;
+        run.confirmed |=
+            lasted >= SPIN_DOWN_CONFIRM && slowed >= SPIN_DOWN_RATE * lasted.as_secs_f32();
+        let confirmed = run.confirmed;
+        self.run = Some(run);
+        confirmed
+    }
+}
+
 /// Zeroes a trainer's power once its cranks have stopped.
 ///
 /// The Van Rysel D500 works its power out from the flywheel, so while the rider coasts and
@@ -1084,6 +1151,96 @@ mod tests {
             cp.update(Some(0), None, None, start + Duration::from_secs(1)),
             None
         );
+    }
+
+    /// Feed `SpinDown` (power, speed) once a second and return what it said each time.
+    fn spin_down(rows: &[(u32, f32)]) -> Vec<bool> {
+        let start = Instant::now();
+        let mut sd = SpinDown::default();
+        rows.iter()
+            .enumerate()
+            .map(|(i, &(power, speed))| {
+                let at = start + Duration::from_secs(i as u64);
+                sd.update(Some(power), Some(speed), at)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn should_notice_the_coast_the_d500_missed_for_fifteen_seconds() {
+        // Session 34, seconds 2100–2115 and the push at 2122.
+        let coast = [
+            (193, 28.01),
+            (73, 25.95),
+            (16, 24.48),
+            (39, 23.81),
+            (40, 23.18),
+            (38, 22.21),
+            (0, 20.91),
+            (31, 20.26),
+            (32, 19.61),
+            (49, 18.62),
+            (0, 17.27),
+            (25, 16.52),
+            (24, 15.91),
+            (38, 15.08),
+            (30, 13.73),
+            (0, 12.29),
+            (63, 13.52),
+        ];
+        let mut expected = vec![false; 5];
+        expected.extend([true; 11]);
+        expected.push(false);
+        assert_eq!(spin_down(&coast), expected);
+    }
+
+    #[test]
+    fn should_leave_a_rider_easing_off_to_a_lower_target_alone() {
+        // Session 33, seconds 781–793: 223 W down to 95 W, slowing all the while.
+        let eased = [
+            (223, 30.62),
+            (106, 29.15),
+            (89, 28.71),
+            (93, 28.14),
+            (94, 27.56),
+            (94, 27.06),
+            (94, 26.54),
+            (95, 26.33),
+            (96, 26.23),
+            (96, 26.06),
+            (96, 25.86),
+        ];
+        assert_eq!(spin_down(&eased), vec![false; eased.len()]);
+    }
+
+    #[test]
+    fn should_leave_light_pedalling_at_a_steady_speed_alone() {
+        assert_eq!(spin_down(&[(50, 20.0); 30]), vec![false; 30]);
+    }
+
+    #[test]
+    fn should_take_the_most_phantom_power_as_a_spin_down_and_no_more() {
+        for (power, expected) in [(SPIN_DOWN_MAX_W, true), (SPIN_DOWN_MAX_W + 1, false)] {
+            let rows = [(power, 24.0), (power, 23.0), (power, 22.0), (power, 21.0)];
+            assert_eq!(spin_down(&rows)[3], expected, "{power} W");
+        }
+    }
+
+    #[test]
+    fn should_confirm_a_spin_down_at_exactly_three_seconds() {
+        let start = Instant::now();
+        for (early, expected) in [(Duration::from_millis(1), false), (Duration::ZERO, true)] {
+            let mut sd = SpinDown::default();
+            sd.update(Some(30), Some(24.0), start);
+            let at = start + SPIN_DOWN_CONFIRM - early;
+            assert_eq!(sd.update(Some(30), Some(20.0), at), expected);
+        }
+    }
+
+    #[test]
+    fn should_end_a_spin_down_when_the_flywheel_speeds_up() {
+        let rows = [(0, 24.0), (0, 23.0), (0, 22.0), (0, 21.0), (40, 21.5)];
+        assert_eq!(spin_down(&rows), [false, false, false, true, false]);
     }
 
     /// One second of the D500's packets as logged on 21 December 2026 (session 30), four a
