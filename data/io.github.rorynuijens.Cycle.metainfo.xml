@@ -91,6 +91,19 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.27.4" date="2026-12-27">
+      <description>
+        <p>The trainer comes first:</p>
+        <ul>
+          <li>A Bluetooth trainer that drops out during a ride is reconnected
+              ahead of every other sensor, and a slow sensor no longer holds it
+              up.</li>
+          <li>When you stop pedalling and the trainer keeps reporting cadence
+              and power, as the Van Rysel D500 can, the ride shows 0 after a few
+              seconds.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.27.3" date="2026-12-26">
       <description>
         <p>Less memory, and a steadier cadence:</p>

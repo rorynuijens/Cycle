@@ -18,8 +18,10 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
   the trainer as the source of all data, both on 2026-12-17. 0.27.1 went out before its
   first ride on the D500 (rider, 2026-12-17). 0.27.2, gear presets, sensor choice and
   Bluetooth recovery, on 2026-12-26. 0.27.3, the Fitness page's memory and the cadence
-  after a reconnect, on 2026-12-26, before a ride with it (rider, 2026-12-26).
-- **Next:** 0.27.4, the smaller memory savings.
+  after a reconnect, on 2026-12-26, before a ride with it (rider, 2026-12-26). 0.27.4, a
+  lost trainer and unnoticed coasting, on 2026-12-27, before a ride with it (rider,
+  2026-12-27).
+- **Next:** 0.27.5, the smaller memory savings.
 - **Hardware:** the Van Rysel D500 arrived on 2026-12-16 and is the live trainer, over
   Bluetooth. See [decisions/hardware.md](decisions/hardware.md).
 
@@ -35,7 +37,8 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
 | 0.27.1 | 8 Jan 2027 | The trainer as the source of all data, with a steadied D500 cadence (**shipped** 17 Dec, before its first ride) |
 | 0.27.2 | 8 Jan 2027 | Gear presets: chainring, cassette and reference gear in Preferences → Training (moved from 0.27.0, then from 0.27.1, rider 2026-12-17); publish planned workouts to the Intervals.icu calendar (rider, 2026-12-19); sensor choice and Bluetooth recovery (**shipped** 26 Dec) |
 | 0.27.3 | after 0.27.2 | The Fitness page's memory: read synced rides one at a time and hand the memory back (rider, 2026-12-21); the trainer's cadence after a reconnect (rider, 2026-12-26) (**shipped** 26 Dec) |
-| 0.27.4 | after 0.27.3 | Smaller memory savings: the 3D world after a ride, silent sound loops, matching synced rides (rider, 2026-12-21) |
+| 0.27.4 | after 0.27.3 | A lost trainer comes back during the ride, whatever else is connecting; coasting the trainer does not notice (rider, 2026-12-27) (**shipped** 27 Dec) |
+| 0.27.5 | after 0.27.4 | Smaller memory savings: the 3D world after a ride, silent sound loops, matching synced rides (rider, 2026-12-21) |
 | 0.28.0 | 15 Jan 2027 | Sounds of passing animals, with distance, pan and Doppler; wind that follows riding speed; the FTP check-in says what it is waiting for (rider, 2026-12-26) |
 | 0.29.0 | — | Folded into 0.27.0 (rider, 2026-12-16); later versions keep their numbers and dates |
 | 0.30.0 | 22 Jan 2027 | Spin-down (1c), FIT/TCX course import (3d); power match (1d) dropped (rider, 2026-12-17) |
@@ -222,7 +225,7 @@ ride goes into 0.27.4.
    three. The zones, heart rate, power curve and pace curve came out identical to the old
    code's at every FTP, maximum heart rate and date tried. `malloc_trim` is not needed.
 2. **The trainer's cadence after a reconnect: built** (rider, 2026-12-26). Still to check on
-   a ride: cut the trainer's power once. Once the trainer was back mid-ride, its cadence could
+   a ride, together with 0.27.4. Once the trainer was back mid-ride, its cadence could
    be recorded far too low: on 2026-12-26 it read 0–4 rpm for about 15 seconds while the pedals read about 90. Power and ERG were not
    affected. The cause: `devices::ftms::TrainerCadence` counted packets as seconds, and the
    D500 sends four a second, so six seconds of a held 4 rpm passed for a change of gear. It
@@ -233,7 +236,42 @@ ride goes into 0.27.4.
 
 #### 0.27.4: build status
 
-0.27.3 is released, so this can start. All three were found on 2026-12-21; none is started.
+**Shipped 2026-12-27**, at the rider's call without a test ride first.
+
+**1. A lost trainer comes back during the ride.** On 27 December the D500's power was cut for at most
+6 seconds during a ride on 0.27.3, and it was not back when the rider gave up 71 seconds
+later.
+
+- **The first 33 seconds:** a cadence sensor had started connecting a second earlier.
+  Connections take turns, so nothing looked for the trainer.
+- **The next 39 seconds:** two scans ran and never led to a connection. Why is not known,
+  and the log did not say whether they heard the trainer. One lead, not proven: it was found
+  2 seconds after the app's own sound to the Bluetooth headphones stopped.
+
+**Built:** the app connects straight to the lost trainer, calling
+off any other connection, and alternates that with short scans until it is back. Other
+sensors wait until then. The log now says whether each scan heard the trainer.
+Replayed on a simulated BlueZ with a sensor that took 18 seconds to connect: the trainer
+was connected 1 second after it was on the air again, against 10 seconds the old way.
+
+**2. Coasting the trainer does not notice.** On the same day's ride (session 34) the rider
+stopped pedalling after the second interval, and the D500 went on reporting a cadence for 15
+seconds: 0–49 W was recorded, with 80 falling to 40 rpm worked out from the slowing
+flywheel. `devices::ftms::SpinDown` now takes a flywheel that slows steadily for 3 seconds
+under no more than 55 W as a coast. On that ride it would have cut in after about 4 seconds.
+Checked against the recorded D500 workouts. The trainer's raw readings are now logged once a
+second, so the rule can be checked against them.
+
+**Still to check on a ride**, with the headphones playing: several power cuts, one of them
+while the cadence sensor is connecting, and a long coast after a hard effort. This also
+checks the cadence fix of 0.27.3.
+
+**Not fixed:** the opposite error. After a coast the D500 goes on saying 0 rpm for seconds
+while the rider pushes (86 seconds of session 34 have power at 0 rpm). The power is kept.
+
+#### 0.27.5: build status
+
+Moved from 0.27.4 on 2026-12-27. All three were found on 2026-12-21; none is started.
 
 1. **The 3D world after a ride.** `CourseView` keeps the last world until another ride is
    opened, and the workout page and the route page each hold their own. Measured: about

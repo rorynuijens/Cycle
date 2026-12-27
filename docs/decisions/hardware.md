@@ -31,6 +31,11 @@
   flywheel nobody drives only slows down.
   On 18 Dec, with smoothing off, power equalled the ERG target in 23 % of seconds (87 %
   on 16 Dec).
+- **The D500 can miss a coast altogether** (session 34, 2026-12-27): it reported a cadence
+  for 15 seconds after the rider stopped. `devices::ftms::SpinDown` reads 0 for both cadence
+  and power once the flywheel has slowed by 0.4 km/h a second for 3 seconds under no more
+  than 55 W. The limit is absolute on purpose: a rider easing off to a lower target also
+  slows for many seconds, at real power.
 - **A trainer's echoed power is no evidence of FTP.** In ERG the D500 reported the target as
   the power, probably from its power-smoothing feature: the rider turned that off and
   updated the firmware on 2026-12-17. Whatever the cause, the FTP check-in
@@ -39,6 +44,9 @@
 - **A lost Bluetooth link shows only as BlueZ's disconnect event** (session 30,
   2026-12-21). The notification streams stay open and silent, so nothing may wait for them
   to end. A silent trainer is named in the ride banner instead of the values it supplied.
+- **A trainer lost during a ride comes before every other sensor** (rider, 2026-12-27). The
+  app connects to it directly, calls off any other connection being made, and lets the other
+  sensors wait until it is back.
 - **The laptop's Bluetooth can crash under a ride** (session 32, 2026-12-22). The chip
   (Intel AX211, Wi-Fi and Bluetooth in one) reported hardware errors six times that day, the
   first before the app was opened. The cause is not proven; all six came on 2.4 GHz Wi-Fi
