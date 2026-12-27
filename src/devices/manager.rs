@@ -37,6 +37,11 @@ pub enum DeviceCommand {
     Connect {
         address: String,
     },
+    /// Get back the trainer a ride just lost: connect to it without waiting to hear it in a
+    /// scan, and call off any other connection being made.
+    Reconnect {
+        address: String,
+    },
     Disconnect {
         address: String,
     },
@@ -765,11 +770,11 @@ impl DeviceManager {
         let (link_tx, mut link_rx) = tokio::sync::mpsc::channel::<Link>(16);
         let link_turn = Arc::new(tokio::sync::Mutex::new(()));
         let mut linking: HashMap<String, JoinHandle<()>> = HashMap::new();
-        // A scan was asked for while a connection was being made.
-        let mut scan_waiting = false;
-        // The Devices page wants a scan running: asked for, and not stopped since. A new
-        // adapter takes it over from the one that went.
+        // The Devices page wants a scan running: asked for, and not stopped since. It waits
+        // while a connection is being made, and a new adapter takes it over from the one
+        // that went.
         let mut scan_wanted = false;
+        let mut scan_log = ScanLog::default();
         let mut adapter_changed = false;
         let mut forget_discovered = false;
         let mut drop_all = false;
@@ -810,20 +815,14 @@ impl DeviceManager {
                     continue;
                 }
                 if let Some(task) = linking.remove(&address) {
-                    task.abort();
-                    if let Some(ref adapter) = adapter {
-                        adapter.stop_scan().await.ok();
-                    }
-                    if let Some(p) = discovered.get(&address) {
-                        p.disconnect().await.ok();
-                    }
-                    // The page waits for the outcome, and never tries again without one.
-                    let _ = self
-                        .event_tx
-                        .send(DeviceEvent::ConnectFailed {
-                            address: address.clone(),
-                        })
-                        .await;
+                    call_off(
+                        task,
+                        &address,
+                        adapter.as_ref(),
+                        &discovered,
+                        &self.event_tx,
+                    )
+                    .await;
                 }
                 if trainer_address.as_deref() == Some(address.as_str()) {
                     if let Some(ref p) = trainer {
@@ -879,10 +878,8 @@ impl DeviceManager {
             if std::mem::take(&mut forget_discovered) {
                 discovered.clear();
             }
-            if std::mem::take(&mut adapter_changed) && scan_wanted {
-                if !linking.is_empty() {
-                    scan_waiting = true;
-                } else if let Some(ref adapter) = adapter {
+            if std::mem::take(&mut adapter_changed) && scan_wanted && linking.is_empty() {
+                if let Some(ref adapter) = adapter {
                     start_scan(adapter, &mut discovered, &self.event_tx).await;
                 }
             }
@@ -913,13 +910,10 @@ impl DeviceManager {
                             // waits until none is being made.
                             if linking.is_empty() {
                                 start_scan(adapter, &mut discovered, &self.event_tx).await;
-                            } else {
-                                scan_waiting = true;
                             }
                         }
 
                         DeviceCommand::StopScan => {
-                            scan_waiting = false;
                             scan_wanted = false;
                             // While connecting there is no scan of the rider's, only
                             // one that looks for the device being connected.
@@ -929,10 +923,16 @@ impl DeviceManager {
                             if let Some(ref adapter) = adapter {
                                 adapter.stop_scan().await.ok();
                                 tracing::info!("BLE scan stopped");
+                                scan_log.finish();
                             }
                         }
 
-                        DeviceCommand::Connect { address } => {
+                        cmd @ (DeviceCommand::Connect { .. } | DeviceCommand::Reconnect { .. }) => {
+                            let (address, lost) = match cmd {
+                                DeviceCommand::Reconnect { address } => (address, true),
+                                DeviceCommand::Connect { address } => (address, false),
+                                _ => continue,
+                            };
                             if !uses_radio(radio, &address) {
                                 // The Devices page should never ask, but a row left
                                 // saying "Connecting…" forever would be worse than
@@ -970,6 +970,21 @@ impl DeviceManager {
                                 let _ = self.event_tx.send(DeviceEvent::ConnectFailed { address }).await;
                                 continue;
                             };
+                            // Connections take turns, and a slow sensor holds its turn for
+                            // half a minute: the ride's trainer does not wait for that.
+                            for other in links_to_call_off(lost, linking.keys()) {
+                                if let Some(task) = linking.remove(&other) {
+                                    tracing::info!("Calling off {other}: the trainer comes first");
+                                    call_off(
+                                        task,
+                                        &other,
+                                        adapter.as_ref(),
+                                        &discovered,
+                                        &self.event_tx,
+                                    )
+                                    .await;
+                                }
+                            }
                             // In the background: a slow sensor takes 20 s to fail, and
                             // waiting for it here left the trainer without a new target
                             // for as long.
@@ -978,7 +993,11 @@ impl DeviceManager {
                                 let (turn, link_tx) = (Arc::clone(&link_turn), link_tx.clone());
                                 tokio::spawn(async move {
                                     let _turn = turn.lock().await;
-                                    let up = open_link(adapter.as_ref(), &peripheral).await;
+                                    let up = if lost {
+                                        reopen_link(adapter.as_ref(), &peripheral).await
+                                    } else {
+                                        open_link(adapter.as_ref(), &peripheral).await
+                                    };
                                     let _ = link_tx.send(Link { address, peripheral, up }).await;
                                 })
                             };
@@ -1002,7 +1021,6 @@ impl DeviceManager {
                                 if let Some(ref adapter) = adapter {
                                     adapter.stop_scan().await.ok();
                                 }
-                                scan_waiting = false;
                                 scan_wanted = false;
                                 drop_all = true;
                             }
@@ -1221,6 +1239,7 @@ impl DeviceManager {
                             trainer = Some(peripheral);
                             trainer_address = Some(address.clone());
                             connected_as = DeviceType::FtmsTrainer;
+                            scan_log.lost_trainer = None;
                             tracing::info!("FTMS trainer connected: {address}");
 
                         } else if let Some(power_ch) = power_char {
@@ -1281,7 +1300,7 @@ impl DeviceManager {
                             device_type: Some(connected_as),
                         }).await;
                     }
-                    if linking.is_empty() && std::mem::take(&mut scan_waiting) {
+                    if linking.is_empty() && scan_wanted {
                         if let Some(ref adapter) = adapter {
                             start_scan(adapter, &mut discovered, &self.event_tx).await;
                         }
@@ -1354,7 +1373,11 @@ impl DeviceManager {
                 // Forward CentralEvents from the spawned scan task.
                 Some(ble_event) = ble_rx.recv() => {
                     match ble_event {
-                        CentralEvent::DeviceDiscovered(id) | CentralEvent::DeviceUpdated(id) => {
+                        // A connect that was given up can still come through. The device then
+                        // goes off the air, and no scan would find it.
+                        CentralEvent::DeviceDiscovered(id)
+                        | CentralEvent::DeviceUpdated(id)
+                        | CentralEvent::DeviceConnected(id) => {
                             // BlueZ reports devices other programs find too, so
                             // stopping our own scan is not enough to keep
                             // Bluetooth out of the list.
@@ -1363,6 +1386,16 @@ impl DeviceManager {
                             }
                             let Some(ref adapter) = adapter else { continue; };
                             if let Ok(peripheral) = adapter.peripheral(&id).await {
+                                if scan_log.is_news(&stable_address(&id.to_string())) {
+                                    // Before any filter, so the log can tell a trainer that
+                                    // was not on the air from one that was passed over.
+                                    let props = peripheral.properties().await.ok().flatten();
+                                    tracing::info!(
+                                        "BlueZ reports the lost trainer: signal {:?}, {} services",
+                                        props.as_ref().and_then(|p| p.rssi),
+                                        props.as_ref().map_or(0, |p| p.services.len())
+                                    );
+                                }
                                 report_if_cycling(peripheral, &mut discovered, &self.event_tx)
                                     .await;
                             }
@@ -1380,6 +1413,9 @@ impl DeviceManager {
                             ];
                             if link_lost(&address, &held, linking.contains_key(&address)) {
                                 tracing::warn!("{address} dropped its link");
+                                if trainer_address.as_deref() == Some(address.as_str()) {
+                                    scan_log.lost_trainer = Some(address.clone());
+                                }
                                 disconnect_now.push(address);
                             }
                         }
@@ -1458,12 +1494,94 @@ async fn open_link(adapter: Option<&Adapter>, peripheral: &Peripheral) -> bool {
     true
 }
 
+/// How long a lost trainer is tried directly before a scan looks for it instead. On 26
+/// December 2026 the D500 was back 11 and 14 s after its power was cut.
+const REOPEN_LIMIT: Duration = Duration::from_secs(20);
+
+/// Connect to a trainer that was in use a moment ago. BlueZ waits for it to come on the air
+/// and connects at its first sign of life, which a scan can miss.
+async fn reopen_link(adapter: Option<&Adapter>, peripheral: &Peripheral) -> bool {
+    match tokio::time::timeout(REOPEN_LIMIT, open_link(adapter, peripheral)).await {
+        Ok(up) => up,
+        Err(_) => {
+            tracing::warn!("{} did not come back by itself", peripheral.id());
+            peripheral.disconnect().await.ok();
+            false
+        }
+    }
+}
+
+/// The connections being made that give way to a new one: all of them when it is for the
+/// trainer the ride `lost`, otherwise none.
+fn links_to_call_off<'a>(lost: bool, linking: impl Iterator<Item = &'a String>) -> Vec<String> {
+    if lost {
+        linking.cloned().collect()
+    } else {
+        Vec::new()
+    }
+}
+
+/// Give up on a connection being made, and say so: the page waits for the outcome, and
+/// never tries again without one.
+async fn call_off(
+    task: JoinHandle<()>,
+    address: &str,
+    adapter: Option<&Adapter>,
+    discovered: &HashMap<String, Peripheral>,
+    event_tx: &Sender<DeviceEvent>,
+) {
+    task.abort();
+    if let Some(adapter) = adapter {
+        adapter.stop_scan().await.ok();
+    }
+    if let Some(p) = discovered.get(address) {
+        p.disconnect().await.ok();
+    }
+    let _ = event_tx
+        .send(DeviceEvent::ConnectFailed {
+            address: address.to_string(),
+        })
+        .await;
+}
+
+/// What the scans say about a trainer that was lost, for the log. On 27 December 2026 two
+/// scans did not bring the D500 back, and nothing recorded whether they had heard it.
+#[derive(Default)]
+struct ScanLog {
+    lost_trainer: Option<String>,
+    heard: bool,
+    reports: u32,
+}
+
+impl ScanLog {
+    /// Count a report about `address`. Whether it is the first of this scan about the lost
+    /// trainer.
+    fn is_news(&mut self, address: &str) -> bool {
+        self.reports = self.reports.saturating_add(1);
+        self.lost_trainer.as_deref() == Some(address) && !std::mem::replace(&mut self.heard, true)
+    }
+
+    /// A scan ended: say if it missed the trainer, and count afresh.
+    fn finish(&mut self) {
+        if self.lost_trainer.is_some() && !self.heard {
+            tracing::warn!(
+                "The scan did not hear the lost trainer ({} reports of any device)",
+                self.reports
+            );
+        }
+        self.heard = false;
+        self.reports = 0;
+    }
+}
+
 /// Start scanning, and report the cycling devices already connected.
 async fn start_scan(
     adapter: &Adapter,
     discovered: &mut HashMap<String, Peripheral>,
     event_tx: &Sender<DeviceEvent>,
 ) {
+    // The page can ask while a scan runs, and BlueZ refuses a second one.
+    adapter.stop_scan().await.ok();
     // The CentralEvent forwarder is already running — see `DeviceManager::run`.
     if let Err(e) = adapter.start_scan(ScanFilter::default()).await {
         tracing::error!("start_scan failed: {e}");
@@ -1625,6 +1743,27 @@ mod tests {
     fn should_leave_a_device_being_connected_again_to_that_attempt() {
         let trainer = Some("T".to_string());
         assert!(!link_lost("T", &[&trainer], true));
+    }
+
+    #[test]
+    fn should_call_off_a_slow_sensor_only_for_the_lost_trainer() {
+        // 27 December 2026: the cadence sensor took 33 s to connect, and the trainer the
+        // ride had lost waited for it.
+        let linking = ["C".to_string()];
+        assert_eq!(links_to_call_off(true, linking.iter()), ["C"]);
+        assert!(links_to_call_off(false, linking.iter()).is_empty());
+    }
+
+    #[test]
+    fn should_log_the_lost_trainer_once_per_scan() {
+        let mut log = ScanLog::default();
+        assert!(!log.is_news("T")); // not lost
+        log.lost_trainer = Some("T".to_string());
+        assert!(!log.is_news("H"));
+        assert!(log.is_news("T"));
+        assert!(!log.is_news("T"));
+        log.finish();
+        assert!(log.is_news("T"));
     }
 
     // ── An adapter that crashes ──────────────────────────────────────────────

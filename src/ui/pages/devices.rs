@@ -24,6 +24,9 @@ use crate::devices::peripheral::Transport;
 /// How long a scan runs before giving up and telling the user nothing was found.
 const SCAN_TIMEOUT: Duration = Duration::from_secs(25);
 
+/// The same while the ride's trainer is lost: scans then alternate with direct attempts.
+const TRAINER_SCAN_TIMEOUT: Duration = Duration::from_secs(15);
+
 const ADD_DESC_IDLE: &str = "Power on your device, then scan to find it";
 const ADD_DESC_SCANNING: &str = "Searching — make sure the device is on and awake";
 const ADD_DESC_NOTHING_FOUND: &str =
@@ -86,6 +89,9 @@ struct PageCtx {
     reconnect_attempts: Rc<Cell<u32>>,
     /// The same for the devices a ride cannot do without — see [`is_urgent`].
     urgent_attempts: Rc<Cell<u32>>,
+    /// Whether the next step in getting a lost trainer back is to connect to it directly,
+    /// rather than to scan for it.
+    try_directly: Rc<Cell<bool>>,
     /// When the next auto-reconnect scan starts, if one is planned.
     reconnect_at: Rc<Cell<Option<Instant>>>,
     /// The one radio devices are found and connected over.
@@ -189,6 +195,7 @@ impl DevicesPage {
             auto_reconnect,
             reconnect_attempts: Rc::new(Cell::new(0)),
             urgent_attempts: Rc::new(Cell::new(0)),
+            try_directly: Rc::new(Cell::new(true)),
             reconnect_at: Rc::new(Cell::new(None)),
             radio: Rc::new(Cell::new(radio)),
             radio_row: radio_row.clone(),
@@ -289,6 +296,7 @@ impl DevicesPage {
             return;
         }
         let mut auto_connect = false;
+        let trainer_lost = lost_trainer(&self.ctx).is_some();
         {
             let mut entries = self.ctx.entries.borrow_mut();
             if let Some(entry) = entries.get_mut(&address) {
@@ -306,7 +314,8 @@ impl DevicesPage {
                         entry.held_off,
                         self.ctx.auto_reconnect.get(),
                         true,
-                    ) {
+                    ) && may_connect_now(entry.kind, trainer_lost)
+                    {
                         entry.connecting = true;
                         auto_connect = true;
                     }
@@ -429,6 +438,12 @@ impl DevicesPage {
                     let _ = self.ctx.cmd_tx.try_send(DeviceCommand::StopScan);
                     finish_scan(&self.ctx);
                 }
+            } else if kind == DeviceType::FtmsTrainer
+                && self.ctx.riding.get()
+                && has_missing_saved(&self.ctx)
+            {
+                // What had to wait for the trainer gets its turn.
+                schedule_reconnect_scan(&self.ctx);
             }
         } else {
             // A saved device dropping out is the one case where reconnecting
@@ -446,6 +461,12 @@ impl DevicesPage {
             });
             if went_missing {
                 self.ctx.reconnect_attempts.set(0);
+                // Not left to the scan: one already running would hold it up.
+                if lost_trainer(&self.ctx).as_deref() == Some(address.as_str())
+                    && reconnect_trainer(&self.ctx)
+                {
+                    return;
+                }
                 schedule_reconnect_scan(&self.ctx);
             }
         }
@@ -733,7 +754,13 @@ fn schedule_reconnect_scan(ctx: &PageCtx) {
         &ctx.reconnect_attempts
     };
     let attempt = attempts.get();
-    let Some(delay) = reconnect_delay(attempt, urgent) else {
+    let trainer_lost = lost_trainer(ctx).is_some();
+    let Some(delay) = (if trainer_lost {
+        // Each step lasts many seconds by itself, and the ride has no resistance.
+        Some(Duration::ZERO)
+    } else {
+        reconnect_delay(attempt, urgent)
+    }) else {
         tracing::info!("auto-reconnect gave up after {attempt} scans — use Scan to retry");
         return;
     };
@@ -753,9 +780,45 @@ fn schedule_reconnect_scan(ctx: &PageCtx) {
         // Conditions are rechecked at fire time: the device may have come back
         // on its own, or the rider may have switched auto-reconnect off.
         if ctx.auto_reconnect.get() && has_missing_saved(&ctx) {
+            if ctx.try_directly.get() && reconnect_trainer(&ctx) {
+                return;
+            }
             begin_scan(&ctx);
         }
     });
+}
+
+/// Connect to the trainer the ride lost without scanning for it first. Returns whether
+/// that was started; the next step after it is a scan.
+fn reconnect_trainer(ctx: &PageCtx) -> bool {
+    if !ctx.auto_reconnect.get() {
+        return false;
+    }
+    let Some(address) = lost_trainer(ctx) else {
+        return false;
+    };
+    {
+        let mut entries = ctx.entries.borrow_mut();
+        let Some(entry) = entries.get_mut(&address) else {
+            return false;
+        };
+        if std::mem::replace(&mut entry.connecting, true) {
+            return false;
+        }
+    }
+    ctx.try_directly.set(false);
+    set_saved_status(ctx, &address, RowStatus::Connecting);
+    let sent = ctx.cmd_tx.try_send(DeviceCommand::Reconnect {
+        address: address.clone(),
+    });
+    if let Err(e) = sent {
+        tracing::warn!("Reconnecting the trainer was not sent: {e}");
+        if let Some(entry) = ctx.entries.borrow_mut().get_mut(&address) {
+            entry.connecting = false;
+        }
+        return false;
+    }
+    true
 }
 
 fn begin_scan(ctx: &PageCtx) {
@@ -776,12 +839,18 @@ fn begin_scan(ctx: &PageCtx) {
     refresh_strip(ctx);
 
     // Give up after a while so a fruitless scan ends with guidance, not silence.
+    let timeout = if lost_trainer(ctx).is_some() {
+        TRAINER_SCAN_TIMEOUT
+    } else {
+        SCAN_TIMEOUT
+    };
     let ctx_timeout = ctx.clone();
-    glib::timeout_add_local_once(SCAN_TIMEOUT, move || {
+    glib::timeout_add_local_once(timeout, move || {
         if !ctx_timeout.scanning.get() || ctx_timeout.scan_generation.get() != generation {
             return; // scan already ended, or a newer scan is running
         }
         let _ = ctx_timeout.cmd_tx.try_send(DeviceCommand::StopScan);
+        ctx_timeout.try_directly.set(true);
         finish_scan(&ctx_timeout);
         let found_any_new = ctx_timeout.entries.borrow().values().any(|e| !e.saved);
         if !found_any_new {
@@ -814,6 +883,25 @@ fn has_urgent(ctx: &PageCtx) -> bool {
     ctx.entries.borrow().values().any(|e| {
         let missing = is_missing(e.saved, e.connected, e.held_off, e.transport == radio);
         is_urgent(ctx.riding.get(), missing, e.was_connected, e.kind)
+    })
+}
+
+/// Whether a device of this `kind` may be connected while the ride's trainer is
+/// `trainer_lost`. Connections take turns, so any other would hold the trainer up.
+fn may_connect_now(kind: DeviceType, trainer_lost: bool) -> bool {
+    !trainer_lost || kind == DeviceType::FtmsTrainer
+}
+
+/// The address of the trainer the ride under way has lost, if it has.
+fn lost_trainer(ctx: &PageCtx) -> Option<String> {
+    let radio = ctx.radio.get();
+    ctx.entries.borrow().iter().find_map(|(address, e)| {
+        let missing = is_missing(e.saved, e.connected, e.held_off, e.transport == radio);
+        let lost = e.kind == DeviceType::FtmsTrainer
+            // An ANT+ trainer is heard by its own thread, which needs no turn.
+            && e.transport == Transport::BluetoothLe
+            && is_urgent(ctx.riding.get(), missing, e.was_connected, e.kind);
+        lost.then(|| address.clone())
     })
 }
 
@@ -1661,6 +1749,15 @@ mod tests {
         assert!(!is_urgent(true, false, true, FtmsTrainer));
         assert!(!is_urgent(true, true, false, HeartRateMonitor));
         assert!(!is_urgent(true, true, true, Shifters));
+    }
+
+    #[test]
+    fn should_hold_other_sensors_back_while_the_trainer_is_lost() {
+        use DeviceType::*;
+        assert!(may_connect_now(FtmsTrainer, true));
+        assert!(!may_connect_now(CadenceSensor, true));
+        assert!(!may_connect_now(HeartRateMonitor, true));
+        assert!(may_connect_now(CadenceSensor, false));
     }
 
     #[test]
