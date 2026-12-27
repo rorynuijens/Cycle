@@ -21,7 +21,7 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
   after a reconnect, on 2026-12-26, before a ride with it (rider, 2026-12-26). 0.27.4, a
   lost trainer and unnoticed coasting, on 2026-12-27, before a ride with it (rider,
   2026-12-27).
-- **Next:** 0.27.5, the smaller memory savings.
+- **Next:** 0.27.5, the smaller memory savings and the cadence after a coast.
 - **Hardware:** the Van Rysel D500 arrived on 2026-12-16 and is the live trainer, over
   Bluetooth. See [decisions/hardware.md](decisions/hardware.md).
 
@@ -38,7 +38,7 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
 | 0.27.2 | 8 Jan 2027 | Gear presets: chainring, cassette and reference gear in Preferences → Training (moved from 0.27.0, then from 0.27.1, rider 2026-12-17); publish planned workouts to the Intervals.icu calendar (rider, 2026-12-19); sensor choice and Bluetooth recovery (**shipped** 26 Dec) |
 | 0.27.3 | after 0.27.2 | The Fitness page's memory: read synced rides one at a time and hand the memory back (rider, 2026-12-21); the trainer's cadence after a reconnect (rider, 2026-12-26) (**shipped** 26 Dec) |
 | 0.27.4 | after 0.27.3 | A lost trainer comes back during the ride, whatever else is connecting; coasting the trainer does not notice (rider, 2026-12-27) (**shipped** 27 Dec) |
-| 0.27.5 | after 0.27.4 | Smaller memory savings: the 3D world after a ride, silent sound loops, matching synced rides (rider, 2026-12-21) |
+| 0.27.5 | after 0.27.4 | Smaller memory savings: the 3D world after a ride, silent sound loops, matching synced rides (rider, 2026-12-21); cadence as soon as the rider pedals after a coast (rider, 2026-12-27) |
 | 0.28.0 | 15 Jan 2027 | Sounds of passing animals, with distance, pan and Doppler; wind that follows riding speed; the FTP check-in says what it is waiting for (rider, 2026-12-26) |
 | 0.29.0 | — | Folded into 0.27.0 (rider, 2026-12-16); later versions keep their numbers and dates |
 | 0.30.0 | 22 Jan 2027 | Spin-down (1c), FIT/TCX course import (3d); power match (1d) dropped (rider, 2026-12-17) |
@@ -267,11 +267,12 @@ while the cadence sensor is connecting, and a long coast after a hard effort. Th
 checks the cadence fix of 0.27.3.
 
 **Not fixed:** the opposite error. After a coast the D500 goes on saying 0 rpm for seconds
-while the rider pushes (86 seconds of session 34 have power at 0 rpm). The power is kept.
+while the rider pushes (86 seconds of session 34 have power at 0 rpm). The power is kept. Goes into 0.27.5.
 
 #### 0.27.5: build status
 
-Moved from 0.27.4 on 2026-12-27. All three were found on 2026-12-21; none is started.
+The memory savings (1–3) moved here from 0.27.4 on 2026-12-27. They were found on 2026-12-21; none
+is started. The cadence fix (4) was added on 2026-12-27.
 
 1. **The 3D world after a ride.** `CourseView` keeps the last world until another ride is
    opened, and the workout page and the route page each hold their own. Measured: about
@@ -285,6 +286,12 @@ Moved from 0.27.4 on 2026-12-27. All three were found on 2026-12-21; none is sta
    every sample of every recorded ride, even when one needs matching: about 30 MB for a
    moment with 31 rides, and more with each ride. The fix: load only the rides that are
    still unmatched.
+4. **Cadence after a coast: built** (rider, 2026-12-27), not yet ridden. The D500 goes on
+   saying 0 rpm for up to seven seconds once the rider pedals again. More than 55 W at 0 rpm,
+   or any power once the flywheel has sped up, is now taken as pedalling, and the cadence is
+   worked out from the flywheel's speed like the rest of the ride. A one-second 0 in the
+   middle of an effort is bridged the same way. `devices::ftms::EffortFilter` holds the
+   trainer's power and cadence rules together, so they are tested as one.
 
 #### 0.28.0: passing animals, speed wind and the FTP check-in (15 Jan 2027)
 

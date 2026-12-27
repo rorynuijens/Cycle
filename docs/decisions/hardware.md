@@ -36,6 +36,9 @@
   and power once the flywheel has slowed by 0.4 km/h a second for 3 seconds under no more
   than 55 W. The limit is absolute on purpose: a rider easing off to a lower target also
   slows for many seconds, at real power.
+- **The D500's 0 rpm is not believed while the rider drives the flywheel** (rider,
+  2026-12-27). A coasting flywheel makes up 55 W at most, so more than that at 0 rpm, or any
+  power once it has sped up, is pedalling: cadence is then ratio × speed.
 - **A trainer's echoed power is no evidence of FTP.** In ERG the D500 reported the target as
   the power, probably from its power-smoothing feature: the rider turned that off and
   updated the firmware on 2026-12-17. Whatever the cause, the FTP check-in

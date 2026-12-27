@@ -17,11 +17,11 @@ use crate::devices::ant::{AntCommand, AntDevice};
 use crate::devices::dfly::{DflyButtons, Shift, DFLY_BUTTONS_UUID, SHIMANO_SERVICE_UUID};
 use crate::devices::ftms::{
     parse_csc_measurement, parse_cycling_power_measurement, parse_hr_measurement,
-    parse_indoor_bike_data, set_simulation_command, set_target_power_command, CoastingPower,
-    CrankCadence, SimParameters, SpinDown, TrainerCadence, CONTROL_POINT_UUID,
-    CSC_MEASUREMENT_UUID, CSC_SERVICE_UUID, CYCLING_POWER_MEASUREMENT_UUID,
-    CYCLING_POWER_SERVICE_UUID, FTMS_SERVICE_UUID, HR_MEASUREMENT_UUID, HR_SERVICE_UUID,
-    INDOOR_BIKE_DATA_UUID, MAX_ERG_TARGET_W, MAX_PLAUSIBLE_POWER_W,
+    parse_indoor_bike_data, set_simulation_command, set_target_power_command, CrankCadence,
+    EffortFilter, SimParameters, TrainerCadence, CONTROL_POINT_UUID, CSC_MEASUREMENT_UUID,
+    CSC_SERVICE_UUID, CYCLING_POWER_MEASUREMENT_UUID, CYCLING_POWER_SERVICE_UUID,
+    FTMS_SERVICE_UUID, HR_MEASUREMENT_UUID, HR_SERVICE_UUID, INDOOR_BIKE_DATA_UUID,
+    MAX_ERG_TARGET_W, MAX_PLAUSIBLE_POWER_W,
 };
 use crate::devices::ftms_control::{
     parse_control_response, parse_machine_status, take_control, ControlAction, ControlMessage,
@@ -257,8 +257,7 @@ async fn spawn_trainer_reader(
     let stream = p.notifications().await;
     tokio::spawn(async move {
         let mut crank = CrankCadence::default();
-        let mut coasting = CoastingPower::default();
-        let mut spin_down = SpinDown::default();
+        let mut filter = EffortFilter::default();
         let mut logged_at: Option<std::time::Instant> = None;
         match stream {
             Ok(mut stream) => {
@@ -280,13 +279,11 @@ async fn spawn_trainer_reader(
                     if uuid == INDOOR_BIKE_DATA_UUID {
                         if let Some(data) = parse_indoor_bike_data(&n.value) {
                             let now = std::time::Instant::now();
-                            // A coast the trainer has not noticed is passed on as the 0 rpm
-                            // it should have reported.
-                            let spinning_down =
-                                spin_down.update(data.power_watts, data.speed_kmh, now);
-                            let cadence_rpm =
-                                data.cadence_rpm
-                                    .map(|rpm| if spinning_down { 0 } else { rpm });
+                            let effort = filter.update(
+                                &data,
+                                &mut cadence.lock().unwrap_or_else(PoisonError::into_inner),
+                                now,
+                            );
                             // What is recorded is worked out from these, so without them a
                             // wrong reading can't be traced afterwards.
                             if logged_at.is_none_or(|at| {
@@ -298,21 +295,17 @@ async fn spawn_trainer_reader(
                                     data.cadence_rpm,
                                     data.power_watts,
                                     data.speed_kmh,
-                                    if spinning_down { " (coasting)" } else { "" }
+                                    if effort.spinning_down {
+                                        " (coasting)"
+                                    } else {
+                                        ""
+                                    }
                                 );
                             }
                             let readings = LiveReadings {
-                                power_watts: coasting.update(
-                                    cadence_rpm,
-                                    data.power_watts,
-                                    data.speed_kmh,
-                                    now,
-                                ),
+                                power_watts: effort.power_watts,
                                 heart_rate_bpm: data.heart_rate_bpm,
-                                cadence_rpm: cadence
-                                    .lock()
-                                    .unwrap_or_else(PoisonError::into_inner)
-                                    .update(cadence_rpm, data.speed_kmh, now),
+                                cadence_rpm: effort.cadence_rpm,
                                 speed_kmh: data.speed_kmh,
                                 source: ReadingSource::Ble,
                                 from_trainer: true,
