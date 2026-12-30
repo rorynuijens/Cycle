@@ -345,7 +345,8 @@ rider can't cut it while riding; and a drop while the cadence sensor is connecti
 
 #### 0.27.7: cadence after a change of chainring, and the 3D view's battery use
 
-Both were found on the ride of 2026-12-30, and neither is started.
+Both were found on the ride of 2026-12-30. The first is built (2026-12-30), not yet ridden;
+the second is not started.
 
 **1. The cadence after a change of chainring**, in code older than 0.27.5. The rider shifted to
 the big ring, and the recorded cadence was about 40 % too high (some 145 rpm for a real 105)
@@ -353,6 +354,14 @@ for some three minutes in all. `devices::ftms::TrainerCadence` works cadence out
 trainer's speed and the gear it has learnt. It takes a new gear only after 20 readings in a
 row that agree within 6 %, and the D500's own cadence is seldom that steady. The ratio went
 from about 3.27 to 2.3 rpm per km/h, the size of a chainring change.
+
+Built: a bigger chainring is taken when 8 of the last 12 readings agree on it, and the ring the
+rider left is taken again when 6 of the last 8 are back on it. Any other change still needs the
+20 in a row. Replayed on the logs, the average error on that ride goes from 2.3 to 0.9 rpm
+(measured against gears worked out afterwards, as no crank sensor was logged). The shift takes
+some 10 to 15 seconds to follow, longer when the guesses are wild. The ride of 2026-12-22 did have
+a crank sensor: it shows 2.2 on the big ring and 3.25 on the small one. The other three logged
+rides come out the same as before.
 
 **2. The 3D view's battery use.** The laptop drew a steady 21–22 W during the ride, against
 about 9 W shortly before it, and the battery went from about 69 % to 17 % in 80 minutes. The

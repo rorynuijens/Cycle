@@ -595,6 +595,19 @@ const GEAR_STEADY_FRACTION: f32 = 0.06;
 /// How far a steady run's ratio must move from the learnt one to be a change of gear.
 /// One cog on an 11–34 cassette is 8–12 %; the chainrings are 30 % or more apart.
 const GEAR_CHANGE_FRACTION: f32 = 0.06;
+/// A chainring lower than the learnt ratio is taken when this many of the last
+/// [`RING_WINDOW`] readings agree on it. They need not follow one another: the D500's guess
+/// ran high every few seconds on the big ring, and twenty steady readings never came
+/// (session 35, 30 December 2026). The guess seldom errs downwards, so fewer will do.
+const RING_AGREEING: usize = 8;
+const RING_WINDOW: usize = 12;
+/// How far below the learnt ratio that must be. Changing ring moves it by about a third;
+/// anything smaller waits for the twenty readings.
+const RING_CHANGE_FRACTION: f32 = 0.2;
+/// The same for going back up to the gear the rider just left. That ratio is known, so a
+/// wrong guess has to land on it to be mistaken for it.
+const RETURN_AGREEING: usize = 6;
+const RETURN_WINDOW: usize = 8;
 /// Below this speed the ratio is too coarse to learn from or to apply.
 const RATIO_MIN_SPEED_KMH: f32 = 5.0;
 
@@ -616,7 +629,9 @@ const RATIO_MIN_SPEED_KMH: f32 = 5.0;
 ///
 /// Until [`RATIO_MIN_AGREEING`] readings agree, the trainer's own word is passed on. A change
 /// of chainring (or of cog, on a trainer with a cassette) is followed once [`GEAR_SAMPLES`]
-/// readings in a row agree on a new ratio: the older ones are dropped.
+/// readings in a row agree on a new ratio: the older ones are dropped. A shift to a bigger
+/// chainring, and the shift back, are followed sooner: see [`RING_AGREEING`] and
+/// [`RETURN_AGREEING`].
 ///
 /// A reported 0 passes straight through: the cranks have stopped while the flywheel coasts.
 ///
@@ -630,6 +645,8 @@ pub struct TrainerCadence {
     /// change, so the output does not drop back to the raw guess, and is forgotten only
     /// when the window empties.
     learnt: Option<f32>,
+    /// The ratio in use before the last change of gear.
+    left: Option<f32>,
 }
 
 impl TrainerCadence {
@@ -652,6 +669,7 @@ impl TrainerCadence {
         }
         if self.ratios.is_empty() {
             self.learnt = None;
+            self.left = None;
         }
         let speed = match speed_kmh {
             Some(s) if reported > 0 && s >= RATIO_MIN_SPEED_KMH => s,
@@ -679,26 +697,69 @@ impl TrainerCadence {
         Some(((self.learnt? * speed).round() as u32).min(MAX_PLAUSIBLE_CADENCE_RPM))
     }
 
-    /// When the last [`GEAR_SAMPLES`] ratios agree with one another and have moved off the
-    /// ratio before them, the gear has changed: drop the older ratios so the new one is
-    /// followed at once.
+    /// When the latest ratios show that the gear has changed, drop the older ones so the new
+    /// gear is followed at once.
     fn drop_the_old_gear(&mut self) {
-        let split = match self.ratios.len().checked_sub(GEAR_SAMPLES) {
-            Some(split) if split > 0 => split,
-            _ => return,
-        };
+        let new_gear = self
+            .steady_run()
+            .or_else(|| self.bigger_ring())
+            .or_else(|| self.back_to_the_gear_left());
+        if let Some(from) = new_gear {
+            self.ratios.drain(..from);
+            self.left = self.learnt;
+        }
+    }
+
+    /// Where the last [`GEAR_SAMPLES`] ratios start, when they all agree with one another and
+    /// have moved off the ratio before them.
+    fn steady_run(&self) -> Option<usize> {
+        let split = self.ratios.len().checked_sub(GEAR_SAMPLES)?;
+        if split == 0 {
+            return None;
+        }
         let recent: Vec<f32> = self.ratios.iter().skip(split).map(|(_, r)| *r).collect();
         let run = lower_median(recent.clone());
         if recent
             .iter()
             .any(|r| (r - run).abs() > GEAR_STEADY_FRACTION * run)
         {
-            return;
+            return None;
         }
         let (before, _) = most_agreed(self.ratios.iter().take(split).map(|(_, r)| *r).collect());
-        if (run - before).abs() > GEAR_CHANGE_FRACTION * before {
-            self.ratios.drain(..split);
+        ((run - before).abs() > GEAR_CHANGE_FRACTION * before).then_some(split)
+    }
+
+    /// Where the readings of a bigger chainring start, when enough of the latest agree on one.
+    fn bigger_ring(&self) -> Option<usize> {
+        let learnt = self.learnt?;
+        let (ratio, from) = self.agreed_lately(RING_WINDOW, RING_AGREEING)?;
+        (ratio < learnt * (1.0 - RING_CHANGE_FRACTION)).then_some(from)
+    }
+
+    /// Where the readings of the gear the rider left start, when enough of the latest are back
+    /// on it. Only for a return to a smaller chainring: [`Self::bigger_ring`] does the other.
+    fn back_to_the_gear_left(&self) -> Option<usize> {
+        let (learnt, left) = (self.learnt?, self.left?);
+        if learnt >= left * (1.0 - RING_CHANGE_FRACTION) {
+            return None;
         }
+        let (ratio, from) = self.agreed_lately(RETURN_WINDOW, RETURN_AGREEING)?;
+        ((ratio - left).abs() <= RATIO_AGREE_FRACTION * left).then_some(from)
+    }
+
+    /// The ratio at least `needed` of the last `window` readings agree on, and where the first
+    /// of those that do sits. `None` until there are older readings than these.
+    fn agreed_lately(&self, window: usize, needed: usize) -> Option<(f32, usize)> {
+        let split = self.ratios.len().checked_sub(window).filter(|s| *s > 0)?;
+        let recent: Vec<f32> = self.ratios.iter().skip(split).map(|(_, r)| *r).collect();
+        let (ratio, agreeing) = most_agreed(recent.clone());
+        if agreeing < needed {
+            return None;
+        }
+        let first = recent
+            .iter()
+            .position(|r| (r - ratio).abs() <= RATIO_AGREE_FRACTION * ratio)?;
+        Some((ratio, split + first))
     }
 }
 
@@ -926,6 +987,109 @@ mod tests {
         assert_eq!(out.last(), Some(&90), "{out:?}");
         // And it stays on the new ratio, spikes included.
         assert_eq!(feed(&mut tc, start, 80, &[(150, 18.7)]), vec![90]);
+    }
+
+    /// Session 35, 30 December 2026: the rider shifts to the big ring, which takes the ratio
+    /// from about 3.25 to 2.2, and the D500's guess runs high for spells of up to 17 seconds.
+    /// One packet a second, as (reported rpm, km/h). No 20 readings in a row agree.
+    #[rustfmt::skip]
+    const TO_THE_BIG_RING: [(u32, f32); 47] = [
+        (108, 34.96), (77, 36.76), (82, 37.54), (84, 38.3), (87, 38.79), (88, 39.36),
+        (87, 39.07), (88, 38.83), (88, 38.16), (88, 37.31), (85, 35.62), (80, 33.87),
+        (79, 31.82), (75, 32.86), (70, 35.19), (77, 36.77), (78, 38.75), (87, 39.82),
+        (133, 40.55), (157, 41.19), (161, 41.54), (185, 41.98), (186, 42.3), (188, 42.82),
+        (171, 43.25), (173, 43.59), (153, 43.81), (150, 44.11), (98, 44.6), (107, 45.02),
+        (108, 45.52), (110, 45.85), (110, 45.3), (110, 43.92), (22, 42.83), (94, 42.03),
+        (95, 41.47), (92, 40.74), (92, 39.69), (88, 40.3), (89, 41.09), (89, 41.4),
+        (89, 41.8), (92, 42.55), (103, 43.14), (97, 44.03), (97, 44.61),
+    ];
+
+    /// The same ride: back on the small ring, with the ratio at 3.25 again.
+    #[rustfmt::skip]
+    const TO_THE_SMALL_RING: [(u32, f32); 9] = [
+        (57, 31.39), (113, 31.27), (110, 31.26), (95, 31.23), (96, 31.61), (103, 32.05),
+        (104, 32.9), (107, 33.5), (109, 33.93),
+    ];
+
+    #[test]
+    fn should_follow_the_big_ring_through_the_d500s_wrong_guesses() {
+        let start = Instant::now();
+        let mut tc = TrainerCadence::default();
+        feed(&mut tc, start, 0, &[(105, 32.4); 60]);
+        let out = feed(&mut tc, start, 60, &TO_THE_BIG_RING);
+        // It read about 145 rpm here, for a real 100, until the rider shifted back.
+        for (i, (rpm, &(_, speed))) in out.iter().zip(&TO_THE_BIG_RING).enumerate().skip(13) {
+            let ratio = *rpm as f32 / speed;
+            assert!((2.1..=2.4).contains(&ratio), "second {i}: {rpm} at {speed}");
+        }
+        // Back on the small ring, the gear it already knows needs only six readings.
+        let out = feed(&mut tc, start, 107, &TO_THE_SMALL_RING);
+        let last = *out.last().unwrap();
+        assert!((105..=112).contains(&last), "{out:?}");
+    }
+
+    /// Readings at 41 km/h: `true` is 90 rpm on the big ring (2.195), `false` a wild guess,
+    /// no two of them alike.
+    fn on_the_big_ring(good: &[bool]) -> Vec<(u32, f32)> {
+        good.iter()
+            .enumerate()
+            .map(|(i, &good)| (if good { 90 } else { 140 + 12 * i as u32 }, 41.0))
+            .collect()
+    }
+
+    #[test]
+    fn should_take_a_lower_gear_at_the_eighth_agreeing_reading_of_twelve() {
+        let (y, n) = (true, false);
+        let start = Instant::now();
+        let mut tc = TrainerCadence::default();
+        feed(&mut tc, start, 0, &[(90, 27.5); 60]);
+        let rows = on_the_big_ring(&[y, y, n, y, y, n, y, n, y, n, y, y]);
+        let out = feed(&mut tc, start, 60, &rows);
+        assert_eq!(out[..11], [134; 11], "seven are not enough");
+        assert_eq!(out[11], 90);
+    }
+
+    #[test]
+    fn should_not_take_a_lower_gear_when_eight_agree_over_thirteen_readings() {
+        let (y, n) = (true, false);
+        let start = Instant::now();
+        let mut tc = TrainerCadence::default();
+        feed(&mut tc, start, 0, &[(90, 27.5); 60]);
+        let rows = on_the_big_ring(&[y, n, y, y, n, y, n, y, n, y, y, n, y]);
+        assert_eq!(feed(&mut tc, start, 60, &rows), vec![134; 13]);
+    }
+
+    #[test]
+    fn should_not_take_a_ratio_a_little_lower_for_a_chainring() {
+        // 15 % lower: less than any pair of chainrings, so it takes the twenty readings.
+        let start = Instant::now();
+        let mut tc = TrainerCadence::default();
+        feed(&mut tc, start, 0, &[(100, 30.0); 60]);
+        let out = feed(&mut tc, start, 60, &[(85, 30.0); GEAR_SAMPLES]);
+        assert_eq!(out[..GEAR_SAMPLES - 1], [100; GEAR_SAMPLES - 1]);
+        assert_eq!(out[GEAR_SAMPLES - 1], 85);
+    }
+
+    #[test]
+    fn should_go_back_to_the_gear_it_left_at_the_sixth_agreeing_reading() {
+        let start = Instant::now();
+        let mut tc = TrainerCadence::default();
+        feed(&mut tc, start, 0, &[(90, 27.5); 60]);
+        feed(&mut tc, start, 60, &[(90, 41.0); 30]);
+        let out = feed(&mut tc, start, 90, &[(90, 27.5); 6]);
+        assert_eq!(out, vec![60, 60, 60, 60, 60, 90]);
+    }
+
+    #[test]
+    fn should_not_take_a_high_guess_for_a_gear_it_never_had() {
+        // The guess errs upwards, so a higher ratio that was not ridden before still needs
+        // the twenty readings: 120 rpm at 27.5 km/h is a third over the small ring.
+        let start = Instant::now();
+        let mut tc = TrainerCadence::default();
+        feed(&mut tc, start, 0, &[(90, 27.5); 60]);
+        feed(&mut tc, start, 60, &[(90, 41.0); 30]);
+        let out = feed(&mut tc, start, 90, &[(120, 27.5); GEAR_SAMPLES - 1]);
+        assert_eq!(out, vec![60; GEAR_SAMPLES - 1]);
     }
 
     #[test]
