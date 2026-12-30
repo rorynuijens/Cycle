@@ -114,7 +114,7 @@ Run this whenever you like. It updates Tour du Salon along with everything else 
 Every [release](https://github.com/rorynuijens/Cycle/releases) also has a `.flatpak` file attached. Download it and run:
 
 ```bash
-flatpak install ./cycle-0.27.4.flatpak
+flatpak install ./cycle-0.27.6.flatpak
 ```
 
 This is handy for a machine that cannot reach the repository, but it is a one-off: `flatpak update` will not find new versions, so you have to repeat the download for each release. The repository in step 1 is the better option if it works for you.
@@ -148,7 +148,7 @@ Tour du Salon communicates with BLE devices using standard GATT profiles:
 - **Cadence sensors** — Cycling Speed and Cadence Service (CSC), crank revolution data.
 - **Shimano Di2 shifters** — the hood buttons, read from the rear derailleur's own Bluetooth (D-Fly), shift the virtual gears. Pair the derailleur in GNOME Settings → Bluetooth first, and assign the hood buttons to D-Fly channels 1 (left) and 2 (right) in Shimano's E-TUBE app.
 
-The trainer is the source of record unless you choose otherwise: Preferences → Training → Sensors can take power, cadence or both from your own sensors, with the trainer standing in if they go quiet. By default, while the trainer reports power or cadence, those readings are used, and a power meter or cadence sensor only fills in what the trainer doesn't send, such as heart rate from a strap, or stands in if the trainer goes quiet. A Bluetooth trainer's cadence is worked out from its speed, because some trainers (the Van Rysel D500) misread it for seconds at a time. When its flywheel is only spinning down, power and cadence read 0 after a few seconds, even if the trainer still reports some. Over ANT+, a cadence sensor's cadence is still used instead of the trainer's.
+The trainer is the source of record unless you choose otherwise: Preferences → Training → Sensors can take power, cadence or both from your own sensors, with the trainer standing in if they go quiet. By default, while the trainer reports power or cadence, those readings are used, and a power meter or cadence sensor only fills in what the trainer doesn't send, such as heart rate from a strap, or stands in if the trainer goes quiet. A Bluetooth trainer's cadence is worked out from its speed, because some trainers (the Van Rysel D500) misread it for seconds at a time. When its flywheel is only spinning down, power and cadence read 0 after a few seconds, even if the trainer still reports some, and both come back as soon as you pedal again. Over ANT+, a cadence sensor's cadence is still used instead of the trainer's.
 
 Trainers that expose no usable BLE interface are supported over **ANT+**: with a USB ANT+ stick, Tour du Salon drives FE-C trainers with full ERG and SIM control plus power and speed readings.
 
@@ -158,7 +158,7 @@ Devices paired in a previous session are remembered and reconnected automaticall
 
 Structured workouts are executed segment by segment. Each segment specifies a target power as a percentage of the athlete's FTP. Ramp segments interpolate linearly between two power values. During execution the player displays elapsed and remaining time, target power in watts, live power, cadence, and heart rate from connected devices, and a colour-coded workout graph with a position cursor.
 
-Workouts can be paused and resumed. Ending a workout early saves the recorded portion as a complete session. At the end of a session the athlete is prompted to record a Rate of Perceived Exertion (RPE) on a 1–10 scale.
+Workouts can be paused and resumed. Ending a workout early saves the recorded portion as a complete session. At the end of a session the athlete is prompted to record a Rate of Perceived Exertion (RPE) on a 1–6 scale. Starting another ride while one is under way asks first; ending the current one saves it.
 
 ### Route rides (SIM mode)
 
@@ -246,6 +246,7 @@ The application assumes familiarity with power-based training concepts: FTP, TSS
 
 - **One radio at a time.** The app connects over either Bluetooth or ANT+, chosen on the Devices page, never both at once.
 - ANT+ covers FE-C trainers, heart rate straps, speed and cadence sensors, and cadence sensors. ANT+ power meters are not supported; use their BLE mode instead. Running the ANT+ stick outside Flatpak may require a udev rule granting USB access.
+- After you change chainring on the bike, the cadence worked out for a Bluetooth trainer can be well off, for up to a minute or two, until the app has learnt the new gear.
 - Trainers cannot be calibrated (spin-down) from the app; use the manufacturer's app.
 
 ### Simulation
@@ -288,4 +289,4 @@ Bundled assets keep their own terms, all of which allow this: the ambient sounds
 public domain (`data/sounds/CREDITS.md`), the Fredoka font is under the SIL Open Font License 1.1
 (`data/fonts/`), and the GNOME icon kit icons are CC0 (`data/icons/symbolic/README.md`).
 
-<!-- readme-reviewed-for: 0.27.4 -->
+<!-- readme-reviewed-for: 0.27.6 -->

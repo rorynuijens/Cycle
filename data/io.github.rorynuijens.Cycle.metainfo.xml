@@ -91,6 +91,24 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.27.6" date="2026-12-30">
+      <description>
+        <p>Safer rides, quicker cadence and less memory:</p>
+        <ul>
+          <li>Starting a ride while another is under way now asks first. Ending
+              the current one saves it and shows its summary.</li>
+          <li>A finished route ride is saved even when you leave the page
+              without opening its summary.</li>
+          <li>Cadence comes back as soon as you pedal again after a coast.</li>
+          <li>Loading a second workout no longer records every second
+              twice.</li>
+          <li>The app gives back the memory of the 3D world, silent sounds and
+              closed dialogs, and uses less to match synced rides.</li>
+          <li>An API key that could not be saved now says so, and can be saved
+              again.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.27.4" date="2026-12-27">
       <description>
         <p>The trainer comes first:</p>
