@@ -41,9 +41,11 @@ pub enum Bed {
     Crickets,
     /// Frogs calling in the marsh at night.
     FrogChorus,
+    /// Small waves, heard from well inland: Istanbul's shore.
+    Shore,
 }
 
-pub const BED_COUNT: usize = 11;
+pub const BED_COUNT: usize = 12;
 
 impl Bed {
     pub const ALL: [Bed; BED_COUNT] = [
@@ -58,6 +60,7 @@ impl Bed {
         Bed::Reeds,
         Bed::Crickets,
         Bed::FrogChorus,
+        Bed::Shore,
     ];
 
     /// Whether the app ships a recording of this bed.
@@ -77,7 +80,8 @@ impl Bed {
             | Bed::SeaWind
             | Bed::Reeds
             | Bed::Crickets
-            | Bed::FrogChorus => Bed::Wind,
+            | Bed::FrogChorus
+            | Bed::Shore => Bed::Wind,
         }
     }
 }
@@ -130,9 +134,13 @@ pub enum Call {
     LittleOwl,
     EagleOwl,
     Nightjar,
+    // Istanbul.
+    Dove,
+    Sparrow,
+    FerryHorn,
 }
 
-pub const CALL_COUNT: usize = 39;
+pub const CALL_COUNT: usize = 42;
 
 impl Call {
     #[cfg(test)]
@@ -176,6 +184,9 @@ impl Call {
         Call::LittleOwl,
         Call::EagleOwl,
         Call::Nightjar,
+        Call::Dove,
+        Call::Sparrow,
+        Call::FerryHorn,
     ];
 
     /// Whether the app ships a recording of this call. One that does not is
@@ -280,6 +291,45 @@ impl CallRule {
 /// Calls no closer together than this, in seconds — one call answering
 /// another is the bed's business.
 pub const MIN_GAP_S: f32 = 3.0;
+
+/// The calls of Istanbul's shore by day, heard on a Match Location ride there
+/// in place of the biomes' own sound.
+pub const ISTANBUL_DAY: [CallRule; 4] = [
+    CallRule {
+        call: Call::Gull,
+        every_s: [20.0, 60.0],
+        gain: 0.45,
+    },
+    CallRule {
+        call: Call::Sparrow,
+        every_s: [30.0, 90.0],
+        gain: 0.3,
+    },
+    CallRule {
+        call: Call::Dove,
+        every_s: [45.0, 120.0],
+        gain: 0.3,
+    },
+    CallRule {
+        call: Call::FerryHorn,
+        every_s: [150.0, 360.0],
+        gain: 0.3,
+    },
+];
+
+/// After dark only the ferries are still about.
+pub const ISTANBUL_NIGHT: [CallRule; 1] = [CallRule {
+    call: Call::FerryHorn,
+    every_s: [180.0, 420.0],
+    gain: 0.25,
+}];
+
+/// Istanbul's shore: its one bed, day and night.
+pub fn istanbul_gains() -> Gains {
+    let mut gains = [0.0; BED_COUNT];
+    gains[Bed::Shore as usize] = 1.0;
+    gains
+}
 
 /// How loud each bed plays, indexed by `Bed as usize`, from 0 to 1.
 pub type Gains = [f32; BED_COUNT];
@@ -392,6 +442,8 @@ pub struct Caller {
     /// Whether the last tick was at night: day and night have their own
     /// calls, so a change starts every gap afresh.
     night: bool,
+    /// Seconds to each of Istanbul's calls.
+    istanbul: [Option<f32>; ISTANBUL_DAY.len()],
 }
 
 impl Caller {
@@ -404,6 +456,7 @@ impl Caller {
                 .collect(),
             rng: seed | 1,
             night: false,
+            istanbul: [None; ISTANBUL_DAY.len()],
         }
     }
 
@@ -452,29 +505,60 @@ impl Caller {
                 continue;
             }
             for (k, rule) in rules.iter().enumerate() {
-                let [lo, hi] = rule.every_s;
-                let wait = match self.waits[i][k] {
-                    // Newly heard: the first call comes some way into a gap.
-                    None => lo * 0.3 + (hi - lo * 0.3) * self.unit(),
-                    Some(w) => w,
-                } - dt;
-                if wait > 0.0 {
-                    self.waits[i][k] = Some(wait);
-                    continue;
-                }
-                self.waits[i][k] = Some(lo + (hi - lo) * self.unit());
-                let take = (self.unit() * 1_000.0) as u32;
-                let loud = 0.7 + 0.3 * self.unit();
-                let pan = self.unit() * 1.6 - 0.8;
-                out.push(Cry {
-                    call: rule.call,
-                    take,
-                    gain: rule.gain * share[i].sqrt() * loud,
-                    pan,
-                });
+                let mut wait = self.waits[i][k];
+                out.extend(self.due(&mut wait, rule, share[i], dt));
+                self.waits[i][k] = wait;
             }
         }
         out
+    }
+
+    /// [`Caller::tick`] on Istanbul's shore: its own calls, whatever the biome.
+    pub fn tick_istanbul(&mut self, dt: f32, night: bool) -> Vec<Cry> {
+        if night != self.night {
+            self.night = night;
+            self.istanbul = [None; ISTANBUL_DAY.len()];
+        }
+        if !dt.is_finite() || dt <= 0.0 {
+            return Vec::new();
+        }
+        let rules: &[CallRule] = if night {
+            &ISTANBUL_NIGHT
+        } else {
+            &ISTANBUL_DAY
+        };
+        let mut out = Vec::new();
+        for (k, rule) in rules.iter().enumerate() {
+            let mut wait = self.istanbul[k];
+            out.extend(self.due(&mut wait, rule, 1.0, dt.min(1.0)));
+            self.istanbul[k] = wait;
+        }
+        out
+    }
+
+    /// `rule`'s call, if its `wait` runs out within `dt`; `share` is how much
+    /// of the land is its.
+    fn due(&mut self, wait: &mut Option<f32>, rule: &CallRule, share: f32, dt: f32) -> Option<Cry> {
+        let [lo, hi] = rule.every_s;
+        let left = match *wait {
+            // Newly heard: the first call comes some way into a gap.
+            None => lo * 0.3 + (hi - lo * 0.3) * self.unit(),
+            Some(w) => w,
+        } - dt;
+        if left > 0.0 {
+            *wait = Some(left);
+            return None;
+        }
+        *wait = Some(lo + (hi - lo) * self.unit());
+        let take = (self.unit() * 1_000.0) as u32;
+        let loud = 0.7 + 0.3 * self.unit();
+        let pan = self.unit() * 1.6 - 0.8;
+        Some(Cry {
+            call: rule.call,
+            take,
+            gain: rule.gain * share.sqrt() * loud,
+            pan,
+        })
     }
 }
 
@@ -680,6 +764,9 @@ mod tests {
     fn should_give_every_bed_a_biome() {
         // A bed no biome plays would ship a recording nobody hears.
         for bed in Bed::ALL {
+            if bed == Bed::Shore {
+                continue; // Istanbul's, not a biome's.
+            }
             assert!(
                 Biome::ALL.iter().any(|b| {
                     let a = &b.def().ambience;
@@ -694,10 +781,13 @@ mod tests {
     fn should_give_every_call_a_biome() {
         for call in Call::ALL {
             assert!(
-                Biome::ALL
-                    .iter()
-                    .any(|b| b.def().ambience.all_calls().any(|r| r.call == call)),
-                "{call:?} is made by no biome"
+                ISTANBUL_DAY.iter().any(|r| r.call == call)
+                    || Biome::ALL.iter().any(|b| b
+                        .def()
+                        .ambience
+                        .all_calls()
+                        .any(|r| r.call == call)),
+                "{call:?} is made nowhere"
             );
         }
     }
@@ -849,5 +939,24 @@ mod tests {
                 "{b:?}"
             );
         }
+    }
+
+    #[test]
+    fn should_call_only_istanbuls_calls_on_its_shore() {
+        assert!(ISTANBUL_DAY
+            .iter()
+            .chain(&ISTANBUL_NIGHT)
+            .all(CallRule::is_sane));
+        let mut caller = Caller::new(7);
+        let heard: Vec<Call> = (0..2_000)
+            .flat_map(|_| caller.tick_istanbul(1.0, false))
+            .map(|c| c.call)
+            .collect();
+        for rule in ISTANBUL_DAY {
+            assert!(heard.contains(&rule.call), "{:?}", rule.call);
+        }
+        assert!(heard
+            .iter()
+            .all(|c| ISTANBUL_DAY.iter().any(|r| r.call == *c)));
     }
 }

@@ -1432,11 +1432,11 @@ impl Inner {
         let Some(player) = audio::get() else {
             return;
         };
-        let Some(land) = self
+        let Some((land, istanbul)) = self
             .scene
             .borrow()
             .as_ref()
-            .map(|scene| scene.land_at(distance_m))
+            .map(|scene| (scene.land_at(distance_m), scene.istanbul))
         else {
             return;
         };
@@ -1445,14 +1445,23 @@ impl Inner {
             tracing::debug!("3D ride sound: heard from {distance_m:.0} m");
         }
         let night = self.look.get().conditions.time == TimeOfDay::Night;
-        player.play(self.sound, &ambience::gains(&land, night));
+        let gains = if istanbul {
+            ambience::istanbul_gains()
+        } else {
+            ambience::gains(&land, night)
+        };
+        player.play(self.sound, &gains);
         // Calls wait out their gaps only while the ride is heard.
         let dt = if last == 0 {
             0.0
         } else {
             (now_us - last) as f32 / 1e6
         };
-        let cries = self.caller.borrow_mut().tick(dt, &land, night);
+        let cries = if istanbul {
+            self.caller.borrow_mut().tick_istanbul(dt, night)
+        } else {
+            self.caller.borrow_mut().tick(dt, &land, night)
+        };
         for cry in &cries {
             player.cry(self.sound, cry);
         }

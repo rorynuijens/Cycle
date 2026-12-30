@@ -493,6 +493,8 @@ pub struct RiderPose {
 /// Everything the view needs for one route.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CourseScene {
+    /// Whether the ride sounds like Istanbul's shore: Match Location, there.
+    pub istanbul: bool,
     pub road: Vec<RoadPoint>,
     /// The road on past the finish, the route's own up to it: where the
     /// rider coasts to a stop once over the line. Everything else keeps to
@@ -633,6 +635,7 @@ impl CourseScene {
             .copied()
             .collect();
         Some(Self {
+            istanbul: map.is_some() && in_istanbul(route),
             road,
             run_out,
             mesh,
@@ -746,17 +749,21 @@ fn island_horizon(road: &[RoadPoint], map: &MapData, placer: &Placer) -> Mesh {
     mesh
 }
 
+/// Whether the route starts in Istanbul.
+fn in_istanbul(route: &Route) -> bool {
+    route
+        .points
+        .first()
+        .is_some_and(|p| (40.8..41.3).contains(&p.lat) && (28.5..29.5).contains(&p.lng))
+}
+
 /// Route between one ferry and the next.
 const FERRY_EVERY_M: f32 = 1_500.0;
 
 /// Istanbul's ferries, on rides that are there: off the shore wherever the
 /// whole of their run is water.
 fn add_ferries(road: &[RoadPoint], world: &World, route: &Route, props: &mut Vec<Prop>) {
-    let istanbul = route
-        .points
-        .first()
-        .is_some_and(|p| (40.8..41.3).contains(&p.lat) && (28.5..29.5).contains(&p.lng));
-    if !istanbul {
+    if !in_istanbul(route) {
         return;
     }
     let water = |x: f32, z: f32| world.land(x, z) == Some(AreaKind::Water);

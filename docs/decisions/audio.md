@@ -39,3 +39,8 @@
   coast biome), Alpine cows, and any bed with people talking.
 - Playback uses the pure-Rust `pulseaudio` crate, not `cpal`, which needs ALSA headers. The
   Flatpak has `--socket=pulseaudio`.
+- **Istanbul's shore (2026-12-30, awaiting review):** a Match Location ride that starts in
+  Istanbul, with its map, hears faint waves (`shore.ogg`) with gulls, sparrows, a collared
+  dove and a far ferry horn, in place of the biome's sound. The rider picked take 1 of each
+  ElevenLabs sample on 2026-12-30. `shore`, `dove`, `sparrow` and `ferry_horn` are local only:
+  without them it is the bundled wind and gulls. Not yet heard in a mix.
