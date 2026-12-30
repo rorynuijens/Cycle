@@ -114,7 +114,7 @@ Run this whenever you like. It updates Tour du Salon along with everything else 
 Every [release](https://github.com/rorynuijens/Cycle/releases) also has a `.flatpak` file attached. Download it and run:
 
 ```bash
-flatpak install ./cycle-0.27.7.flatpak
+flatpak install ./cycle-0.27.8.flatpak
 ```
 
 This is handy for a machine that cannot reach the repository, but it is a one-off: `flatpak update` will not find new versions, so you have to repeat the download for each release. The repository in step 1 is the better option if it works for you.
@@ -289,4 +289,4 @@ Bundled assets keep their own terms, all of which allow this: the ambient sounds
 public domain (`data/sounds/CREDITS.md`), the Fredoka font is under the SIL Open Font License 1.1
 (`data/fonts/`), and the GNOME icon kit icons are CC0 (`data/icons/symbolic/README.md`).
 
-<!-- readme-reviewed-for: 0.27.7 -->
+<!-- readme-reviewed-for: 0.27.8 -->

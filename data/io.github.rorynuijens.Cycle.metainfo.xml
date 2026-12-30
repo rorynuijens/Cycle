@@ -91,6 +91,18 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.27.8" date="2026-12-30">
+      <description>
+        <p>A 3D view that is easier on the battery:</p>
+        <ul>
+          <li>The 3D view draws only what your screen can show, at about 60
+              frames a second. On the laptop it was measured on, power use on
+              battery fell by about a third.</li>
+          <li>The black bands on birches and the patches on cows no longer
+              flicker.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.27.7" date="2026-12-30">
       <description>
         <p>Cadence after a change of chainring:</p>

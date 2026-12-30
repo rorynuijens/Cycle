@@ -1971,6 +1971,15 @@ pub fn look_at(eye: [f32; 3], target: [f32; 3]) -> Mat4 {
     ]
 }
 
+/// The view matrix for `camera`, for positions taken from its eye.
+///
+/// A position counted from the route's start is thousands of metres, and multiplying those
+/// out in the shader left centimetres of error in the depth: 100 m off, a cow's patch and
+/// the flank behind it took turns in front.
+pub fn look_from(camera: &CameraPose) -> Mat4 {
+    look_at([0.0; 3], sub3(camera.target, camera.eye))
+}
+
 /// The identity: a model left where it is.
 pub const IDENTITY: Mat4 = [
     1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
@@ -2067,6 +2076,32 @@ fn normalise_xz(v: [f32; 3]) -> Option<[f32; 3]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn should_tell_two_centimetres_apart_far_into_a_long_route() {
+        // What the vertex shader and a 24-bit depth buffer do, 100 m ahead and 16 km out.
+        let camera = CameraPose {
+            eye: [12_345.6, 80.3, -9_876.5],
+            target: [12_352.7, 78.9, -9_883.4],
+        };
+        let ahead = normalise3(sub3(camera.target, camera.eye)).unwrap();
+        let mvp = mul4(&perspective(66.0, 1.6, 0.5, 9_000.0), &look_from(&camera));
+        let depth = |world: [f32; 3]| {
+            let clip = transform(&mvp, sub3(world, camera.eye));
+            ((clip[2] / clip[3] * 0.5 + 0.5) * 16_777_215.0) as u32
+        };
+        for k in 0..500 {
+            let side = k as f32 * 0.137 - 34.0;
+            let at = |m: f32| {
+                [
+                    camera.eye[0] + ahead[0] * m - ahead[2] * side,
+                    camera.eye[1] + ahead[1] * m,
+                    camera.eye[2] + ahead[2] * m + ahead[0] * side,
+                ]
+            };
+            assert!(depth(at(100.0)) < depth(at(100.02)), "{side} m to the side");
+        }
+    }
 
     #[test]
     fn should_clear_what_a_flock_would_run_through_off_its_path() {
