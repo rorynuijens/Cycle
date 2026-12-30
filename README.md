@@ -168,7 +168,7 @@ GPX routes can be ridden in simulation mode: the trainer's resistance follows th
 
 ### 3D view and ambient sound
 
-Rides can be shown in a stylised 3D world built around the road, with a choice of scenery from countryside to desert, coast and mountains, or a mix of them. The road follows the route's real elevation, while everything beside it is made up and never affects the ride's numbers. A ghost can ride the same route alongside you, based on an earlier ride.
+Rides can be shown in a stylised 3D world built around the road, with a choice of scenery from countryside to desert, coast and mountains, a mix of them, or one matched to where the route was recorded. The road follows the route's real elevation, while everything beside it is made up and never affects the ride's numbers. A ghost can ride the same route alongside you, based on an earlier ride.
 
 The cyclist in the 3D world can look like you: pick the jersey and a band across it, the helmet, shorts, bike frame, skin tone, hair colour, and short hair or a ponytail in Preferences → Training → Your Rider, with a preview of the rider from behind. The look is the same on every route and workout, and the ghost takes your hair style in its own pale colours.
 

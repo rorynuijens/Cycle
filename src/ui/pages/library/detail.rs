@@ -241,6 +241,7 @@ fn scenery_blurb(scenery: Scenery) -> &'static str {
         Scenery::Countryside => "Meadows and woods, with mountains on high ground",
         Scenery::Mixed => "Changes every 5 to 15 km along the ride",
         Scenery::Only(_) => "The whole ride",
+        Scenery::Location => "Chosen from where the route was recorded",
     }
 }
 

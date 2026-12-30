@@ -539,6 +539,7 @@ impl CourseScene {
         if road.len() < 2 {
             return None;
         }
+        let scenery = scenery.on(&route.points);
         let mut world = World::new(&road);
         let look = look_for(&road, route.points[0].lat, &world, scenery);
         world.set_biomes(look.biomes.clone());
@@ -789,7 +790,8 @@ fn look_for(road: &[RoadPoint], lat: f64, world: &World, scenery: Scenery) -> Lo
             let length = road.last().map_or(0.0, |p| p.distance_m);
             Some(biome::mix_segments(world.seed(), length))
         }
-        Scenery::Countryside => None,
+        // `Location` is resolved before this; it reads as the countryside.
+        Scenery::Countryside | Scenery::Location => None,
     };
     // The countryside is the same wherever the route really is: temperate,
     // woods leaning to forest, high ground to mountain.

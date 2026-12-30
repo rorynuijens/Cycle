@@ -130,13 +130,13 @@ pub fn build(
              intervals. It is only scenery: the trainer still holds the target.",
         )
         .build();
-    let labels: Vec<&str> = Scenery::CHOICES.iter().map(|s| s.label()).collect();
+    let labels: Vec<&str> = Scenery::WORKOUT_CHOICES.iter().map(|s| s.label()).collect();
     let scenery_row = adw::ComboRow::builder()
         .title("Workout Scenery")
         .subtitle("Routes keep the scenery picked for each of them")
         .model(&gtk::StringList::new(&labels))
         .selected(
-            Scenery::CHOICES
+            Scenery::WORKOUT_CHOICES
                 .iter()
                 .position(|s| *s == workout_look.scenery)
                 .unwrap_or(0) as u32,
@@ -321,7 +321,7 @@ pub fn build(
         let pool = pool.clone();
         let rt_handle = rt_handle.clone();
         scenery_row.connect_selected_notify(move |row| {
-            let Some(&picked) = Scenery::CHOICES.get(row.selected() as usize) else {
+            let Some(&picked) = Scenery::WORKOUT_CHOICES.get(row.selected() as usize) else {
                 return;
             };
             spawn_write(

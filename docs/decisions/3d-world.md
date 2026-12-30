@@ -17,6 +17,13 @@ colour rules.
 - **Painted light, no outlines of any kind.** Light lives in `palette::LIGHT`.
 - **Chase camera**, from behind the rider.
 
+## Scenery from the route's location (built 2026-12-30, awaiting review)
+
+- A **Match Location** choice in a route's scenery picks one biome from the GPX
+  coordinates and median height (`data::biome::local_biome`). It uses a few rough boxes on
+  the globe, so the no-map-data rule above still holds. Workouts don't offer it.
+- Coast is a guess: a Mediterranean route whose median height is under 10 m.
+
 ## Ride HUD and fullscreen
 
 - In fullscreen, the 3D view fills the screen. **The HUD is drawn inside the GL view** in

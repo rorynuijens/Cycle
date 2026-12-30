@@ -16,6 +16,7 @@ use serde::Deserialize;
 use crate::data::dressing::PropRule;
 use crate::data::palette::{self, Palette, Rgb};
 use crate::data::props::Shape;
+use crate::data::route::RoutePoint;
 use crate::data::world::{splitmix, AreaKind};
 
 /// The biomes, in the order their weights are stored.
@@ -543,6 +544,8 @@ pub enum Scenery {
     Only(Biome),
     /// Biomes that change along the ride — see [`mix_segments`].
     Mixed,
+    /// The biome that suits where the route really is — see [`local_biome`].
+    Location,
 }
 
 /// How the 3D world round a ride looks: the route's scenery, whether
@@ -570,7 +573,7 @@ impl Default for WorldLook {
 
 impl Scenery {
     /// Every choice, in the order the picker lists them.
-    pub const CHOICES: [Scenery; 10] = [
+    pub const CHOICES: [Scenery; 11] = [
         Scenery::Countryside,
         Scenery::Only(Biome::Forest),
         Scenery::Only(Biome::Farmland),
@@ -581,13 +584,28 @@ impl Scenery {
         Scenery::Only(Biome::Mountain),
         Scenery::Only(Biome::Wetland),
         Scenery::Mixed,
+        // Last: workouts have no real place, so their picker stops short of it.
+        Scenery::Location,
     ];
+
+    /// The choices for a workout's made-up road, which is nowhere.
+    pub const WORKOUT_CHOICES: &'static [Scenery] = Self::CHOICES.split_at(10).0;
+
+    /// What this choice comes to on a route through `points`: itself, unless
+    /// it is [`Scenery::Location`].
+    pub fn on(self, points: &[RoutePoint]) -> Scenery {
+        match self {
+            Scenery::Location => local_biome(points).map_or(Scenery::Countryside, Scenery::Only),
+            other => other,
+        }
+    }
 
     /// The name it is stored under.
     pub fn key(self) -> &'static str {
         match self {
             Scenery::Countryside => "countryside",
             Scenery::Mixed => "mixed",
+            Scenery::Location => "location",
             Scenery::Only(b) => b.key(),
         }
     }
@@ -603,6 +621,7 @@ impl Scenery {
         match self {
             Scenery::Countryside => "Countryside",
             Scenery::Mixed => "Mixed",
+            Scenery::Location => "Match Location",
             Scenery::Only(b) => match b {
                 Biome::Temperate => "Temperate",
                 Biome::Forest => "Forest",
@@ -632,6 +651,53 @@ impl Biome {
             Biome::Mountain => "mountain",
             Biome::Wetland => "wetland",
         }
+    }
+}
+
+/// A route this high, at its median, is in the mountains wherever it is.
+const MOUNTAIN_FROM_M: f32 = 1_200.0;
+/// A Mediterranean route lower than this, at its median, follows the shore.
+const SHORE_BELOW_M: f32 = 10.0;
+/// A Dutch route lower than this, at its median, crosses polders.
+const POLDER_BELOW_M: f32 = 20.0;
+
+/// The biome that suits where a route was recorded, from its coordinates and
+/// height alone; `None` where nothing stands out, which is the countryside.
+///
+/// No map data: a few rough boxes on the globe (`docs/decisions/3d-world.md`).
+/// "Coast" is a guess from how low a Mediterranean route lies.
+pub fn local_biome(points: &[RoutePoint]) -> Option<Biome> {
+    let start = points.first()?;
+    let (lat, lng) = (start.lat, start.lng);
+    let mut heights: Vec<f32> = points
+        .iter()
+        .map(|p| p.elevation_m)
+        .filter(|h| h.is_finite())
+        .collect();
+    heights.sort_by(f32::total_cmp);
+    let height = *heights.get(heights.len() / 2)?;
+    if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lng) {
+        return None;
+    }
+    let within = |lats: [f64; 2], lngs: [f64; 2]| {
+        (lats[0]..lats[1]).contains(&lat) && (lngs[0]..lngs[1]).contains(&lng)
+    };
+    if height >= MOUNTAIN_FROM_M {
+        Some(Biome::Mountain)
+    } else if within([50.7, 53.7], [3.3, 7.3]) && height < POLDER_BELOW_M {
+        Some(Biome::Polder)
+    } else if within([12.0, 32.0], [-17.0, 60.0]) {
+        Some(Biome::Desert)
+    } else if within([32.0, 45.5], [-10.0, 42.0]) {
+        Some(if height < SHORE_BELOW_M {
+            Biome::Coast
+        } else {
+            Biome::Mediterranean
+        })
+    } else if lat.abs() >= 58.0 {
+        Some(Biome::Forest)
+    } else {
+        None
     }
 }
 
@@ -676,6 +742,8 @@ pub fn backdrop(scenery: Scenery, segments: &[(f32, Biome)], along_m: f32) -> We
         Scenery::Countryside => w[Biome::Temperate as usize] = 1.0,
         Scenery::Only(b) => w[b as usize] = 1.0,
         Scenery::Mixed => return mix_weights(segments, along_m),
+        // Resolved by `Scenery::on` before a world is built.
+        Scenery::Location => w[Biome::Temperate as usize] = 1.0,
     }
     w
 }
@@ -1113,5 +1181,62 @@ mod tests {
             assert_eq!(total, 1.0, "{d}");
         }
         assert_eq!(mix_weights(&[], 10.0)[Biome::Temperate as usize], 1.0);
+    }
+
+    fn place(lat: f64, lng: f64, heights: &[f32]) -> Vec<RoutePoint> {
+        heights
+            .iter()
+            .map(|&elevation_m| RoutePoint {
+                lat,
+                lng,
+                elevation_m,
+                distance_m: 0.0,
+                gradient: 0.0,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn should_match_the_biome_to_where_the_route_is() {
+        for (lat, lng, height, want) in [
+            (40.94, 29.14, 2.4, Some(Biome::Coast)),
+            (40.94, 29.14, 10.0, Some(Biome::Mediterranean)),
+            (51.9, 6.4, 14.0, Some(Biome::Polder)),
+            (51.9, 6.4, 20.0, None),
+            (25.2, 55.3, 5.0, Some(Biome::Desert)),
+            (40.9, 29.1, 1_200.0, Some(Biome::Mountain)),
+            (60.0, 11.0, 100.0, Some(Biome::Forest)),
+            (48.0, 2.0, 100.0, None),
+        ] {
+            assert_eq!(
+                local_biome(&place(lat, lng, &[height])),
+                want,
+                "{lat} {lng} {height}"
+            );
+        }
+    }
+
+    #[test]
+    fn should_judge_height_by_the_middle_not_the_one_hill() {
+        let points = place(40.94, 29.14, &[2.0, 3.0, 400.0]);
+        assert_eq!(local_biome(&points), Some(Biome::Coast));
+    }
+
+    #[test]
+    fn should_fall_back_to_the_countryside_on_nonsense() {
+        for points in [
+            Vec::new(),
+            place(40.0, 29.0, &[f32::NAN]),
+            place(f64::NAN, 29.0, &[2.0]),
+            place(40.0, 999.0, &[2.0]),
+        ] {
+            assert_eq!(Scenery::Location.on(&points), Scenery::Countryside);
+        }
+    }
+
+    #[test]
+    fn should_keep_location_matching_out_of_the_workout_choices() {
+        assert!(!Scenery::WORKOUT_CHOICES.contains(&Scenery::Location));
+        assert_eq!(Scenery::WORKOUT_CHOICES.len() + 1, Scenery::CHOICES.len());
     }
 }
