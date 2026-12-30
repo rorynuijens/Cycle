@@ -79,6 +79,8 @@ pub struct PlayerPage {
     /// The compact window the rider can pin over a film, while it is open.
     /// `None` whenever it is closed, which is the usual case.
     overlay: Rc<RefCell<Option<RideOverlay>>>,
+    /// Whose turn the one-second timer is.
+    turn: crate::ui::RideTurn,
     /// Fires when the overlay button is pressed; installed by `start_timer`,
     /// which is where the ride being overlaid is known.
     overlay_cb: ButtonCb,
@@ -113,6 +115,8 @@ pub struct PlayerPage {
     /// Playback-control callbacks — set (and replaced) each time `start_timer` is called,
     /// so that buttons are wired exactly once in `new()` and never accumulate handlers.
     end_cb: ButtonCb,
+    /// Ends the ride as the End button does, once that has been confirmed.
+    finish_cb: ButtonCb,
     pause_cb: ButtonCb,
     skip_cb: ButtonCb,
     cancel_cb: ButtonCb,
@@ -676,8 +680,10 @@ impl PlayerPage {
             start_now_cb,
             cancel_btn,
             overlay: Rc::new(RefCell::new(None)),
+            turn: crate::ui::RideTurn::default(),
             overlay_cb,
             end_cb,
+            finish_cb: Rc::new(RefCell::new(None)),
             pause_cb,
             skip_cb,
             cancel_cb,
@@ -1047,6 +1053,10 @@ impl PlayerPage {
         timer_alive: Rc<Cell<bool>>,
         auto_pause_on: Rc<Cell<bool>>,
     ) {
+        // A ride this one replaces has its timer stopped, and its overlay closed here: that
+        // timer must not touch the page again.
+        page.borrow().close_overlay();
+        let my_turn = page.borrow().turn.take();
         timer_alive.set(true);
         let on_complete: Rc<dyn Fn(Session)> = Rc::new(on_complete);
         let completed = Rc::new(Cell::new(false));
@@ -1135,9 +1145,23 @@ impl PlayerPage {
         // ── End Workout ──────────────────────────────────────────────────────
         {
             let end_btn = page.borrow().end_btn.clone();
-            let engine_end = Rc::clone(&engine);
-            let on_complete_end = Rc::clone(&on_complete);
-            let completed_end = Rc::clone(&completed);
+            let finish: Rc<dyn Fn()> = {
+                let engine = Rc::clone(&engine);
+                let on_complete = Rc::clone(&on_complete);
+                let completed = Rc::clone(&completed);
+                Rc::new(move || {
+                    if completed.replace(true) {
+                        return;
+                    }
+                    let session = {
+                        let mut eng = engine.borrow_mut();
+                        eng.stop();
+                        eng.session.clone()
+                    };
+                    on_complete(session);
+                })
+            };
+            *page.borrow().finish_cb.borrow_mut() = Some(Rc::clone(&finish));
             let testing = page.borrow().is_test_mode();
             *page.borrow().end_cb.borrow_mut() = Some(Rc::new(move || {
                 // Kept in test mode too: a mis-tap part-way up the ladder would
@@ -1169,18 +1193,10 @@ impl PlayerPage {
                 dialog.set_default_response(Some("cancel"));
                 dialog.set_close_response("cancel");
 
-                let engine_resp = Rc::clone(&engine_end);
-                let on_complete_resp = Rc::clone(&on_complete_end);
-                let completed_resp = Rc::clone(&completed_end);
+                let finish = Rc::clone(&finish);
                 dialog.connect_response(None, move |_, response| {
-                    if response == "end" && !completed_resp.get() {
-                        completed_resp.set(true);
-                        let session = {
-                            let mut eng = engine_resp.borrow_mut();
-                            eng.stop();
-                            eng.session.clone()
-                        };
-                        on_complete_resp(session);
+                    if response == "end" {
+                        finish();
                     }
                 });
                 dialog.present(Some(&end_btn));
@@ -1201,6 +1217,9 @@ impl PlayerPage {
         let timer_alive_in_timer = Rc::clone(&timer_alive);
 
         glib::timeout_add_local(Duration::from_secs(1), move || {
+            if !my_turn() {
+                return glib::ControlFlow::Break;
+            }
             if !timer_alive_in_timer.get() {
                 page_clone.borrow().close_overlay();
                 page_clone.borrow().course_view.set_riding(false);
@@ -1337,6 +1356,11 @@ impl PlayerPage {
     /// Whether the compact overlay window is open.
     pub fn overlay_is_open(&self) -> bool {
         self.overlay.borrow().is_some()
+    }
+
+    /// End the ride under way without asking: saved, with its summary shown.
+    pub fn end_ride(&self) {
+        crate::ui::call_reload(&self.finish_cb);
     }
 
     /// Close the overlay if it is open, and forget it.

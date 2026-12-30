@@ -27,7 +27,7 @@ const HEIGHT: i32 = 1000;
 /// Drawn at twice the logical size, so text is sharp on a high-DPI screen.
 const SCALE: f64 = 2.0;
 
-fn drain(ms: u64) {
+pub(super) fn drain(ms: u64) {
     let end = std::time::Instant::now() + std::time::Duration::from_millis(ms);
     while std::time::Instant::now() < end {
         while glib::MainContext::default().iteration(false) {}
@@ -76,7 +76,7 @@ pub(crate) fn descendants(w: &gtk::Widget) -> Vec<gtk::Widget> {
     out
 }
 
-fn sidebar(window: &gtk::Widget) -> gtk::ListBox {
+pub(super) fn sidebar(window: &gtk::Widget) -> gtk::ListBox {
     descendants(window)
         .into_iter()
         .filter_map(|w| w.downcast::<gtk::ListBox>().ok())
@@ -84,15 +84,15 @@ fn sidebar(window: &gtk::Widget) -> gtk::ListBox {
         .expect("the sidebar list")
 }
 
-fn go(list: &gtk::ListBox, index: i32) {
+pub(super) fn go(list: &gtk::ListBox, index: i32) {
     let row = list.row_at_index(index).expect("a sidebar row");
     list.select_row(Some(&row));
 }
 
 /// Feed the window what a ride would: devices up, live numbers arriving.
-struct Rig {
-    events: async_channel::Sender<crate::devices::manager::DeviceEvent>,
-    tick: std::cell::Cell<u32>,
+pub(super) struct Rig {
+    pub(super) events: async_channel::Sender<crate::devices::manager::DeviceEvent>,
+    pub(super) tick: std::cell::Cell<u32>,
 }
 
 impl Rig {
@@ -129,7 +129,7 @@ impl Rig {
     }
 
     /// Drain the loop for `ms`, a reading every quarter second.
-    fn ride(&self, ms: u64) {
+    pub(super) fn ride(&self, ms: u64) {
         let end = std::time::Instant::now() + std::time::Duration::from_millis(ms);
         while std::time::Instant::now() < end {
             self.read();
@@ -153,7 +153,7 @@ fn tidy(root: &gtk::Widget) {
     drain(600);
 }
 
-fn button(root: &gtk::Widget, label: &str) -> Option<gtk::Button> {
+pub(super) fn button(root: &gtk::Widget, label: &str) -> Option<gtk::Button> {
     descendants(root)
         .into_iter()
         .filter(|w| w.is_mapped())

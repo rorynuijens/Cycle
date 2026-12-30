@@ -2,12 +2,10 @@
 //!
 //! A key is either configured — shown as a status row with edit and remove
 //! buttons — or not, in which case a password entry takes its place. The rows
-//! swap as the rider moves between those states; the key itself never leaves
-//! the keyring except to prefill the entry when editing.
+//! swap as the rider moves between those states. The key is read from the keyring
+//! to describe it, and again when Edit is pressed; no copy is kept in between.
 
 use adw::prelude::*;
-use std::cell::RefCell;
-use std::rc::Rc;
 
 use crate::data::keystore;
 
@@ -35,9 +33,6 @@ pub struct ApiKeyRow {
     status: adw::ActionRow,
     entry: adw::PasswordEntryRow,
     cancel: gtk::Button,
-    /// The current key, so Edit can prefill the entry without going back to
-    /// the keyring on every click.
-    stored: Rc<RefCell<String>>,
 }
 
 impl ApiKeyRow {
@@ -93,7 +88,6 @@ impl ApiKeyRow {
             status,
             entry,
             cancel,
-            stored: Rc::new(RefCell::new(current)),
         };
         row.connect(&edit, &remove, win, keystore_key);
         row
@@ -112,41 +106,70 @@ impl ApiKeyRow {
         win: &adw::PreferencesWindow,
         keystore_key: &'static str,
     ) {
+        let Self {
+            status,
+            entry,
+            cancel,
+        } = self;
+        // Weak throughout: the buttons are inside these rows, and the rows inside the
+        // preferences window (CLAUDE.md §2.4).
+
         // Edit — prefill the entry and switch to edit mode.
-        let (status, entry, cancel, stored) = self.handles();
-        edit.connect_clicked(move |_| {
-            entry.set_text(&stored.borrow());
-            status.set_visible(false);
-            entry.set_visible(true);
-            cancel.set_visible(true);
-        });
+        edit.connect_clicked(glib::clone!(
+            #[weak]
+            win,
+            #[weak]
+            status,
+            #[weak]
+            entry,
+            #[weak]
+            cancel,
+            move |_| {
+                let key = match keystore::get_secret(keystore_key) {
+                    Ok(key) => key.unwrap_or_default(),
+                    Err(e) => {
+                        tracing::error!("Could not read {keystore_key}: {e}");
+                        toast(&win, "Could not read the API key");
+                        return;
+                    }
+                };
+                fill(&entry, &key);
+                status.set_visible(false);
+                entry.set_visible(true);
+                cancel.set_visible(true);
+            }
+        ));
 
         // Cancel — back to view mode without saving.
-        let (status, entry, _, _) = self.handles();
-        self.cancel.connect_clicked(move |btn| {
-            entry.set_visible(false);
-            status.set_visible(true);
-            btn.set_visible(false);
-        });
+        cancel.connect_clicked(glib::clone!(
+            #[weak]
+            status,
+            #[weak]
+            entry,
+            move |btn| {
+                entry.set_visible(false);
+                fill(&entry, "");
+                status.set_visible(true);
+                btn.set_visible(false);
+            }
+        ));
 
         // Remove — clear the key and return to entry mode.
-        let (status, entry, cancel, stored) = self.handles();
-        // Weak: this row lives inside the preferences window (CLAUDE.md §2.4).
         remove.connect_clicked(glib::clone!(
             #[weak]
             win,
+            #[weak]
+            status,
+            #[weak]
+            entry,
+            #[weak]
+            cancel,
             move |_| {
-                stored.borrow_mut().clear();
-                entry.set_text("");
+                fill(&entry, "");
                 status.set_visible(false);
                 entry.set_visible(true);
                 cancel.set_visible(false);
-                win.add_toast(
-                    adw::Toast::builder()
-                        .title("API key removed")
-                        .timeout(3)
-                        .build(),
-                );
+                toast(&win, "API key removed");
                 if let Err(e) = keystore::delete_secret(keystore_key) {
                     tracing::error!("Could not clear {keystore_key}: {e}");
                 }
@@ -154,52 +177,60 @@ impl ApiKeyRow {
         ));
 
         // Apply — store the key and switch to view mode.
-        let (status, entry, cancel, stored) = self.handles();
-        // Weak: this row lives inside the preferences window (CLAUDE.md §2.4).
-        self.entry.connect_apply(glib::clone!(
+        entry.connect_apply(glib::clone!(
             #[weak]
             win,
-            move |row| {
-                let key = row.text().trim().to_string();
+            #[weak]
+            status,
+            #[weak]
+            cancel,
+            move |entry| {
+                let key = entry.text().trim().to_string();
                 if key.is_empty() {
                     return;
                 }
+                // Kept in the field on a failure: it is the only copy there is.
+                if let Err(e) = keystore::set_secret(keystore_key, &key) {
+                    tracing::error!("Could not save {keystore_key}: {e}");
+                    toast(&win, "Could not save the API key");
+                    offer_again(entry);
+                    return;
+                }
+                // Never log the key itself (CLAUDE.md §5.6).
+                tracing::debug!("{keystore_key} saved (not logged)");
                 status.set_subtitle(&key_subtitle(&key));
                 status.set_visible(true);
                 entry.set_visible(false);
+                fill(entry, "");
                 cancel.set_visible(false);
-                win.add_toast(
-                    adw::Toast::builder()
-                        .title("API key saved")
-                        .timeout(3)
-                        .build(),
-                );
-                match keystore::set_secret(keystore_key, &key) {
-                    // Never log the key itself (CLAUDE.md §5.6).
-                    Ok(()) => tracing::debug!("{keystore_key} saved (not logged)"),
-                    Err(e) => tracing::error!("Could not save {keystore_key}: {e}"),
-                }
-                *stored.borrow_mut() = key;
+                toast(&win, "API key saved");
             }
         ));
     }
+}
 
-    /// Fresh handles on the same widgets, for moving into a callback.
-    fn handles(
-        &self,
-    ) -> (
-        adw::ActionRow,
-        adw::PasswordEntryRow,
-        gtk::Button,
-        Rc<RefCell<String>>,
-    ) {
-        (
-            self.status.clone(),
-            self.entry.clone(),
-            self.cancel.clone(),
-            Rc::clone(&self.stored),
-        )
-    }
+/// Put `text` in the field as the app's doing, not the rider's: no tick to save it.
+///
+/// The row takes any change to a focused field for the rider's, but not while its tick is
+/// off, and turning that off also forgets an earlier change.
+fn fill(entry: &adw::PasswordEntryRow, text: &str) {
+    entry.set_show_apply_button(false);
+    entry.set_text(text);
+    entry.set_show_apply_button(true);
+}
+
+/// Bring back the tick for the key in the field, which pressing it took away.
+fn offer_again(entry: &adw::PasswordEntryRow) {
+    let key = entry.text();
+    // Only a change to a focused field brings it back.
+    entry.grab_focus();
+    entry.set_text("");
+    entry.set_text(&key);
+    entry.set_position(-1);
+}
+
+fn toast(win: &adw::PreferencesWindow, title: &str) {
+    win.add_toast(adw::Toast::builder().title(title).timeout(3).build());
 }
 
 #[cfg(test)]
@@ -255,5 +286,103 @@ mod tests {
         // Five characters, but ten bytes — a byte-length test would wrongly
         // treat this as long enough to show a tail.
         assert_eq!(key_subtitle("şğüöç"), "Configured");
+    }
+
+    fn buttons(widget: &gtk::Widget, into: &mut Vec<gtk::Button>) {
+        if let Some(button) = widget.downcast_ref::<gtk::Button>() {
+            into.push(button.clone());
+        }
+        let mut child = widget.first_child();
+        while let Some(c) = child {
+            child = c.next_sibling();
+            buttons(&c, into);
+        }
+    }
+
+    fn button(row: &impl IsA<gtk::Widget>, icon: &str) -> gtk::Button {
+        let mut all = Vec::new();
+        buttons(row.upcast_ref(), &mut all);
+        all.into_iter()
+            .find(|b| b.icon_name().as_deref() == Some(icon))
+            .unwrap_or_else(|| panic!("no {icon} button"))
+    }
+
+    fn settle() {
+        let start = std::time::Instant::now();
+        while start.elapsed() < std::time::Duration::from_millis(200) {
+            while glib::MainContext::default().iteration(false) {}
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// The row counts a change as the rider's only while its field has the focus, so this
+    /// needs a real window.
+    #[test]
+    #[ignore = "needs a display"]
+    fn should_offer_to_save_only_what_the_rider_typed() {
+        adw::init().expect("a display");
+        #[allow(deprecated)]
+        let win = adw::PreferencesWindow::new();
+        let page = adw::PreferencesPage::new();
+        let group = adw::PreferencesGroup::new();
+        let row = ApiKeyRow::new(&win, "API Key", "test");
+        row.add_to(&group);
+        page.add(&group);
+        win.add(&page);
+        win.present();
+        settle();
+
+        let tick = button(&row.entry, "adw-entry-apply-symbolic");
+        let edit = button(&row.status, "document-edit-symbolic");
+        let remove = button(&row.status, "user-trash-symbolic");
+        let press = |b: &gtk::Button| {
+            b.emit_clicked();
+            settle();
+        };
+        // What the rider types, with the field focused as it is then.
+        let type_key = || {
+            row.entry.grab_focus();
+            settle();
+            row.entry.set_text("a-new-key-1234");
+            settle();
+            assert!(tick.is_child_visible(), "typing must offer the tick");
+        };
+        let mut wrong = Vec::new();
+        let mut check = |step: &str, wanted: bool| {
+            if tick.is_child_visible() != wanted {
+                wrong.push(format!("{step}: tick {}", tick.is_child_visible()));
+            }
+        };
+
+        type_key();
+        press(&tick);
+        assert!(row.status.is_visible(), "saved");
+        press(&edit);
+        check("save, edit", false);
+        row.entry.grab_focus();
+        press(&row.cancel);
+        press(&edit);
+        check("cancel untouched, edit", false);
+        type_key();
+        press(&row.cancel);
+        press(&edit);
+        check("type, cancel, edit", false);
+        type_key();
+        press(&tick);
+        press(&remove);
+        check("save, remove", false);
+
+        type_key();
+        // Pressing the tick takes it away before the save is tried.
+        row.entry.set_show_apply_button(false);
+        row.entry.set_show_apply_button(true);
+        assert!(!tick.is_child_visible());
+        offer_again(&row.entry);
+        settle();
+        check("failed save", true);
+        assert_eq!(row.entry.text(), "a-new-key-1234");
+
+        win.destroy();
+        assert!(wrong.is_empty(), "{}", wrong.join("; "));
     }
 }

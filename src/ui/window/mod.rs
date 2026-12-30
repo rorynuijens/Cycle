@@ -2,6 +2,7 @@ mod actions;
 mod awake;
 mod chrome;
 mod events;
+mod ride_guard;
 mod session;
 
 #[cfg(test)]
@@ -309,6 +310,26 @@ impl CycleGtkWindow {
             })
         };
 
+        // ── One ride at a time ───────────────────────────────────────────────
+        // Everything that starts a new ride goes through this. The route page is
+        // built further down, and adds itself there.
+        let ride_guard = ride_guard::RideGuard::new(&self.window);
+        {
+            let (active, engine) = (Rc::clone(&workout_active), Rc::clone(&engine_rc));
+            let player = Rc::clone(&player_rc);
+            let (loaded, alive) = (Rc::clone(&workout_active), Rc::clone(&timer_alive));
+            let start_btn = start_btn.clone();
+            ride_guard.watch(
+                move || active.get() && !engine.borrow().session.data_points.is_empty(),
+                move || player.borrow().end_ride(),
+                move || {
+                    alive.set(false);
+                    loaded.set(false);
+                    start_btn.set_visible(false);
+                },
+            );
+        }
+
         // ── Library "start a specific workout" callback ──────────────────────
         let on_library_start: Rc<dyn Fn(Workout)> = {
             let engine = Rc::clone(&engine_rc);
@@ -318,7 +339,7 @@ impl CycleGtkWindow {
             let do_start = Rc::clone(&do_start);
             let pool_for_cues = pool.clone();
             let rt_for_cues = rt_handle.clone();
-            Rc::new(move |workout: Workout| {
+            let start = Rc::new(move |workout: Workout| {
                 timer_alive.set(false); // stop any running timer on its next tick
                 engine.borrow_mut().reset_with_workout(workout.clone());
                 let ftp = engine.borrow().athlete.borrow().ftp_watts;
@@ -339,7 +360,9 @@ impl CycleGtkWindow {
                 );
                 timer_started.set(false);
                 do_start();
-            })
+            });
+            let guard = Rc::clone(&ride_guard);
+            Rc::new(move |workout| guard.start(|| start(workout)))
         };
 
         // ── Resume an interrupted ride ────────────────────────────────────────
@@ -525,6 +548,16 @@ impl CycleGtkWindow {
         let sim_max_grade = Rc::new(Cell::new(training.sim_max_gradient_pct));
         let trainer_addr: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
 
+        {
+            let (active, page) = (Rc::clone(&route_timer_alive), Rc::clone(&route_player_rc));
+            let (alive, player) = (Rc::clone(&route_timer_alive), Rc::clone(&route_player_rc));
+            ride_guard.watch(
+                move || active.get() && page.has_recorded(),
+                move || player.end_ride(),
+                move || alive.set(false),
+            );
+        }
+
         // on_start_route: called from the library when the user clicks "Ride this Route"
         let on_start_route: crate::ui::StartRoute = {
             let route_player = Rc::clone(&route_player_rc);
@@ -540,7 +573,7 @@ impl CycleGtkWindow {
             let athlete_for_route = Rc::clone(&athlete_rc);
             let (pool_for_ghost, rt_for_ghost) = (pool.clone(), rt_handle.clone());
             let toast_for_best = self.toast_overlay.clone();
-            Rc::new(move |ride: crate::ui::RouteRide| {
+            let start = Rc::new(move |ride: crate::ui::RouteRide| {
                 let crate::ui::RouteRide {
                     route,
                     route_id,
@@ -618,7 +651,9 @@ impl CycleGtkWindow {
                         );
                     }
                 }
-            })
+            });
+            let guard = Rc::clone(&ride_guard);
+            Rc::new(move |ride| guard.start(|| start(ride)))
         };
 
         // ── Library page — needs on_library_start, so built after it ────────

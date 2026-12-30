@@ -399,22 +399,31 @@ pub fn show(
 
     // Next from profile → save, push intervals page
     {
+        // Weak: these buttons are inside the navigation view (CLAUDE.md §2.4).
         let nav = nav_view.clone();
         let icu_page = icu_nav_page.clone();
         let save = Rc::clone(&save_profile);
-        next_profile_btn.connect_clicked(move |_| {
-            save();
-            nav.push(&icu_page);
-        });
+        next_profile_btn.connect_clicked(glib::clone!(
+            #[weak]
+            nav,
+            move |_| {
+                save();
+                nav.push(&icu_page);
+            }
+        ));
     }
 
     // Skip intervals → push AI page directly
     {
         let nav = nav_view.clone();
         let ai_page = ai_nav_page.clone();
-        skip_icu_btn.connect_clicked(move |_| {
-            nav.push(&ai_page);
-        });
+        skip_icu_btn.connect_clicked(glib::clone!(
+            #[weak]
+            nav,
+            move |_| {
+                nav.push(&ai_page);
+            }
+        ));
     }
 
     // Next from intervals → save, push AI page
@@ -422,10 +431,14 @@ pub fn show(
         let nav = nav_view.clone();
         let ai_page = ai_nav_page.clone();
         let save = Rc::clone(&save_icu);
-        next_icu_btn.connect_clicked(move |_| {
-            save();
-            nav.push(&ai_page);
-        });
+        next_icu_btn.connect_clicked(glib::clone!(
+            #[weak]
+            nav,
+            move |_| {
+                save();
+                nav.push(&ai_page);
+            }
+        ));
     }
 
     // Finish handler — shared by both Skip AI and Get Started

@@ -5,7 +5,7 @@
 // and the reload stay identical wherever the rider presses the button.
 pub(crate) mod actions;
 mod detail;
-mod dialogs;
+pub(crate) mod dialogs;
 pub(crate) mod marks;
 mod month;
 mod week;

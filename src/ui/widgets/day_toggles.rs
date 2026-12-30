@@ -118,10 +118,13 @@ impl DayToggles {
     pub fn connect_changed(&self, f: impl Fn(usize) + 'static) {
         let f = Rc::new(f);
         for toggle in self.toggles.iter() {
-            let toggles = Rc::clone(&self.toggles);
+            // Weak: a toggle holding them all would hold itself (CLAUDE.md §2.4).
+            let toggles = Rc::downgrade(&self.toggles);
             let f = Rc::clone(&f);
             toggle.connect_toggled(move |_| {
-                f(toggles.iter().filter(|t| t.is_active()).count());
+                if let Some(toggles) = toggles.upgrade() {
+                    f(toggles.iter().filter(|t| t.is_active()).count());
+                }
             });
         }
     }

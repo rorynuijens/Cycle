@@ -39,6 +39,7 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
 | 0.27.3 | after 0.27.2 | The Fitness page's memory: read synced rides one at a time and hand the memory back (rider, 2026-12-21); the trainer's cadence after a reconnect (rider, 2026-12-26) (**shipped** 26 Dec) |
 | 0.27.4 | after 0.27.3 | A lost trainer comes back during the ride, whatever else is connecting; coasting the trainer does not notice (rider, 2026-12-27) (**shipped** 27 Dec) |
 | 0.27.5 | after 0.27.4 | Smaller memory savings: the 3D world after a ride, silent sound loops, matching synced rides (rider, 2026-12-21); cadence as soon as the rider pedals after a coast (rider, 2026-12-27) |
+| 0.27.6 | after 0.27.5 | Dialogs that stayed in memory; API keys read only when needed; one timer per ride; a question before a new ride replaces one under way (rider, 2026-12-27) |
 | 0.28.0 | 15 Jan 2027 | Sounds of passing animals, with distance, pan and Doppler; wind that follows riding speed; the FTP check-in says what it is waiting for (rider, 2026-12-26) |
 | 0.29.0 | — | Folded into 0.27.0 (rider, 2026-12-16); later versions keep their numbers and dates |
 | 0.30.0 | 22 Jan 2027 | Spin-down (1c), FIT/TCX course import (3d); power match (1d) dropped (rider, 2026-12-17) |
@@ -309,6 +310,31 @@ All five are built, and none has been ridden yet. The memory savings (1–3) mov
    unfinished one's checkpoint. Leaving the page now does what the button does: the ride is
    saved and its summary shown. Closing the app with the card up still relies on the recovery
    offer at the next start, which can miss the last 30 seconds.
+
+#### 0.27.6: build status
+
+All four are built (2026-12-27), and the rider checked them in the app on 2026-12-30.
+The release waits for a ride with 0.27.5: power cuts, and a long coast after a hard effort.
+
+1. **Dialogs that stayed in memory.** Eight dialogs and windows were never freed after they
+   closed, because a handler inside them held its own widget: effort rating (about 19 MB a
+   time, in a debug build), schedule (about 7 MB), the workout editor, Preferences, time off,
+   the program builder, the first-run wizard and a planned session's details.
+   `src/ui/leak_tests.rs` opens and closes each one and checks that nothing is left. It needs
+   a display, so CI does not run it.
+2. **API keys.** Preferences kept a copy of each key for as long as the app ran. A key is now
+   read when Preferences describes it and again when Edit is pressed. A key that could not be
+   saved now says so; it used to say "API key saved". It stays in the field and can be saved
+   again. The save tick only shows for a key the rider typed.
+3. **One timer per ride.** Loading a second workout without cancelling the first left both
+   one-second timers running, so the ride recorded two points a second. `ui::RideTurn` ends
+   the earlier ride's timer. Routes had the same fault and use the same fix.
+4. **One ride at a time.** Starting a ride while another was under way replaced it without a
+   word, and the new one was written over its checkpoint. The rider is now asked, and can end
+   the current ride, which saves it and shows its summary; the new ride is then started by
+   hand. A workout loaded but never started is let go when another ride starts: pedalling used
+   to start it beside a route, and the route was not saved. `window::ride_guard`, tested in
+   the real window (needs a display).
 
 #### 0.28.0: passing animals, speed wind and the FTP check-in (15 Jan 2027)
 

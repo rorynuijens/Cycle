@@ -454,9 +454,13 @@ pub fn show(
     day_toggles.widget().set_halign(gtk::Align::Center);
     let days_next = step_button("Next", "Continue");
     days_next.set_sensitive(!snapshot.training_days.is_empty());
+    // Weak: the button's own handler holds the toggles (CLAUDE.md §2.4).
     day_toggles.connect_changed({
-        let days_next = days_next.clone();
-        move |count| days_next.set_sensitive(count > 0)
+        glib::clone!(
+            #[weak]
+            days_next,
+            move |count| days_next.set_sensitive(count > 0)
+        )
     });
     nav_view.add(&step_page(
         "Training Days",
