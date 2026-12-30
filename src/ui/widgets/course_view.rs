@@ -36,6 +36,7 @@ use crate::data::props::{self, Prop, Shape};
 use crate::data::rider;
 use crate::data::route::Route;
 use crate::ui::widgets::ride_hud::{self, FinishedCard, HudReadings, RideHud, WorkoutHudReadings};
+use crate::ui::widgets::screen_pixels::ScreenPixels;
 
 /// Vertical field of view, in degrees, at the least. Wide enough that a
 /// bend does not leave the frame.
@@ -138,7 +139,8 @@ void main() {
     v_rel = world - u_eye;
     v_colour = a_colour;
     v_anchor = world;
-    gl_Position = u_mvp * vec4(world, 1.0);
+    // From the eye too: see `course3d::look_from`.
+    gl_Position = u_mvp * vec4(v_rel, 1.0);
 }
 "#;
 
@@ -318,7 +320,8 @@ void main() {
     v_world = world;
     v_rel = world - u_eye;
     v_anchor = world;
-    gl_Position = u_mvp * vec4(world, 1.0);
+    // From the eye too: see `course3d::look_from`.
+    gl_Position = u_mvp * vec4(v_rel, 1.0);
 }
 "#;
 
@@ -768,11 +771,19 @@ struct MeshGl {
     index_count: i32,
 }
 
-/// The offscreen framebuffer the scene is drawn into, at the view's size.
+/// Samples in each pixel of the scene. A birch's band or a cow's patch is a pixel or two
+/// across from the road, and with one sample it blinked as the view moved.
+const SAMPLES: i32 = 4;
+
+/// The offscreen framebuffers, at the view's size: the scene is drawn into `scene`, with
+/// [`SAMPLES`] in each pixel, and averaged into `flat`, whose `colour` the finishing pass
+/// reads.
 struct Target {
-    fbo: glow::Framebuffer,
+    scene: glow::Framebuffer,
+    scene_colour: glow::Renderbuffer,
+    scene_depth: glow::Renderbuffer,
+    flat: glow::Framebuffer,
     colour: glow::Texture,
-    depth: glow::Texture,
     size: (i32, i32),
 }
 
@@ -990,6 +1001,34 @@ struct Inner {
     caller: RefCell<ambience::Caller>,
     /// Whether a ride is on along this road: the land is heard only then.
     riding: Cell<bool>,
+    /// The frame clock's time at the last frame drawn, for the frame limit.
+    drawn_us: Cell<i64>,
+    /// Drawn in place of the road on the refreshes it sits out.
+    beat: gtk::DrawingArea,
+    /// Every frame drawn: its place in the frame clock, and its time.
+    #[cfg(test)]
+    frames: RefCell<Vec<(i64, i64)>>,
+}
+
+/// The longest a frame may stay up, in µs: a 60th of a second, and a little for screens that
+/// run at 59.94 Hz.
+const FRAME_US: i64 = 16_800;
+
+/// How many of the screen's refreshes, each `refresh_us` long, one frame of the road stays up
+/// for: as many as still give 60 frames a second. A whole number, so that every frame is up
+/// for as long as the next: 72 a second on a 144 Hz screen, where 60 would stutter.
+fn refreshes_per_frame(refresh_us: i64) -> i64 {
+    if refresh_us <= 0 {
+        return 1;
+    }
+    (FRAME_US / refresh_us).max(1)
+}
+
+/// Whether the next frame is due at `now_us`, the last having been drawn at `drawn_us`. A
+/// refresh can come early by part of one, so three quarters of one short still counts.
+fn frame_is_due(now_us: i64, drawn_us: i64, refresh_us: i64) -> bool {
+    let refreshes = refreshes_per_frame(refresh_us);
+    refreshes == 1 || 4 * (now_us - drawn_us) >= (4 * refreshes - 3) * refresh_us
 }
 
 /// Runs `tick` every frame while `widget` is on the screen, so a hidden view
@@ -1121,8 +1160,27 @@ impl CourseView {
             .margin_start(12)
             .visible(false)
             .build();
-        let root = gtk::Overlay::builder().child(&area).build();
+        let root = gtk::Overlay::builder()
+            .child(&ScreenPixels::new(&area))
+            .build();
         root.add_overlay(&status);
+        // One pixel, too faint to see. With nothing to draw, GTK stops following the screen's
+        // refreshes and guesses at them, and frames were then up for one to five of them.
+        let beat = gtk::DrawingArea::builder()
+            .content_width(1)
+            .content_height(1)
+            .halign(gtk::Align::Start)
+            .valign(gtk::Align::Start)
+            .can_target(false)
+            .accessible_role(gtk::AccessibleRole::Presentation)
+            .build();
+        beat.set_draw_func(|_, cr, _, _| {
+            cr.set_source_rgba(0.0, 0.0, 0.0, 0.004);
+            if let Err(e) = cr.paint() {
+                tracing::warn!("3D view could not keep the screen's beat: {e}");
+            }
+        });
+        root.add_overlay(&beat);
         let finish_btn = gtk::Button::builder()
             .label("See Ride Summary")
             .tooltip_text("Save the ride and see its summary")
@@ -1162,6 +1220,10 @@ impl CourseView {
                 glib::monotonic_time() as u64 ^ 0xCA11,
             )),
             riding: Cell::new(false),
+            drawn_us: Cell::new(0),
+            beat: beat.clone(),
+            #[cfg(test)]
+            frames: RefCell::default(),
         });
 
         // Handlers hold the inner state weakly: the area owns these closures,
@@ -1205,8 +1267,10 @@ impl CourseView {
             }
             glib::Propagation::Stop
         });
-        // Animals and clouds move, so a shown scene is drawn every frame; the
-        // frame clock stops when the window is hidden or minimised.
+        // Animals and clouds move, so a shown scene is always being drawn, about
+        // 60 times a second: each refresh of a 144 Hz screen kept the graphics
+        // chip 85 % busy. The frame clock stops when the window is hidden or
+        // minimised.
         let weak = Rc::downgrade(&inner);
         tick_while_shown(&area, move |area| {
             let Some(inner) = weak.upgrade() else {
@@ -1219,8 +1283,17 @@ impl CourseView {
                 .drawn_m
                 .get()
                 .is_none_or(|drawn| (d - drawn).abs() > REDRAW_EPSILON_M);
-            if moved || inner.needs_upload.get() || inner.scene.borrow().is_some() {
+            if !(moved || inner.needs_upload.get() || inner.scene.borrow().is_some()) {
+                return;
+            }
+            let due = area.frame_clock().is_none_or(|clock| {
+                let now = clock.frame_time();
+                frame_is_due(now, inner.drawn_us.get(), clock.refresh_info(now).0)
+            });
+            if due {
                 area.queue_render();
+            } else {
+                inner.beat.queue_draw();
             }
         });
 
@@ -1541,8 +1614,9 @@ impl Inner {
 
     /// Lay the finished card's button on the card's button row.
     fn place_finish_button(&self) {
-        let scale = self.area.scale_factor().max(1);
-        let (w, h) = (self.area.width() * scale, self.area.height() * scale);
+        // The view's own size, not the area's, which is laid out enlarged.
+        let scale = self.root.scale_factor().max(1);
+        let (w, h) = (self.root.width() * scale, self.root.height() * scale);
         let pill = self
             .hud
             .borrow()
@@ -1633,6 +1707,11 @@ impl Inner {
         let now = area
             .frame_clock()
             .map_or_else(glib::monotonic_time, |clock| clock.frame_time());
+        self.drawn_us.set(now);
+        #[cfg(test)]
+        if let Some(clock) = area.frame_clock() {
+            self.frames.borrow_mut().push((clock.frame_counter(), now));
+        }
         let progress = self.progress.get();
         let speed = progress.speed_at(now);
         let mut glide = self.glide.get();
@@ -1726,7 +1805,9 @@ impl Inner {
                 paints.borrow_mut().busy = true;
                 let (profile, blocks) = (profile.clone(), blocks.clone());
                 let paints = Rc::clone(paints);
-                let area = area.downgrade();
+                // With a road up the next frame is on its way, and one more would
+                // break the beat.
+                let area = self.scene.borrow().is_none().then(|| area.downgrade());
                 glib::spawn_future_local(async move {
                     let painted = gtk::gio::spawn_blocking(move || {
                         let pixels = paint_hud(&want, (w, h), &profile, &blocks);
@@ -1742,7 +1823,7 @@ impl Inner {
                     }
                     drop(paints);
                     // Drawn in the next frame, even with nothing else moving.
-                    if let Some(area) = area.upgrade() {
+                    if let Some(area) = area.and_then(|a| a.upgrade()) {
                         area.queue_render();
                     }
                 });
@@ -2123,17 +2204,17 @@ impl GlState {
             std::num::NonZeroU32::new(id as u32).map(glow::NativeFramebuffer)
         };
         let target = match self.target(width, height) {
-            Ok(t) => (t.fbo, t.colour),
+            Ok(t) => (t.scene, t.flat, t.colour),
             Err(e) => {
                 tracing::error!("3D view could not make its framebuffer: {e}");
                 return;
             }
         };
-        let (fbo, colour_tex) = target;
+        let (scene_fbo, flat_fbo, colour_tex) = target;
         let gl = &self.gl;
         let u = &self.u;
         unsafe {
-            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(scene_fbo));
             gl.draw_buffers(&[glow::COLOR_ATTACHMENT0]);
             // GTK renders with the same context and leaves its own state
             // behind. Nothing here may be assumed: set everything the scene
@@ -2168,7 +2249,7 @@ impl GlState {
                 let fov_deg = vertical_fov_deg(aspect);
                 let mvp = course3d::mul4(
                     &course3d::perspective(fov_deg, aspect, NEAR_M, FAR_M),
-                    &course3d::look_at(camera.eye, camera.target),
+                    &course3d::look_from(&camera),
                 );
                 gl.enable(glow::DEPTH_TEST);
                 gl.depth_func(glow::LEQUAL);
@@ -2282,6 +2363,21 @@ impl GlState {
                 gl.disable(glow::DEPTH_TEST);
             }
 
+            // Each pixel's samples averaged into one.
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(scene_fbo));
+            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(flat_fbo));
+            gl.blit_framebuffer(
+                0,
+                0,
+                width,
+                height,
+                0,
+                0,
+                width,
+                height,
+                glow::COLOR_BUFFER_BIT,
+                glow::NEAREST,
+            );
             // Into GTK's framebuffer, finished.
             gl.bind_framebuffer(glow::FRAMEBUFFER, screen);
             gl.viewport(0, 0, width, height);
@@ -2562,67 +2658,91 @@ impl PropShape {
 }
 
 impl Target {
-    /// A framebuffer with a colour texture, which the finishing pass reads,
-    /// and a depth texture, both `size`.
+    /// Framebuffers `size` across, the scene's with as many samples as the graphics card
+    /// has, up to [`SAMPLES`].
     unsafe fn new(gl: &glow::Context, size: (i32, i32)) -> Result<Self, String> {
-        let texture = |internal: u32, format: u32, kind: u32| -> Result<glow::Texture, String> {
-            let t = gl.create_texture()?;
-            gl.bind_texture(glow::TEXTURE_2D, Some(t));
-            gl.tex_image_2d(
-                glow::TEXTURE_2D,
-                0,
-                internal as i32,
+        let samples = SAMPLES.min(gl.get_parameter_i32(glow::MAX_SAMPLES));
+        let buffer = |format: u32| -> Result<glow::Renderbuffer, String> {
+            let b = gl.create_renderbuffer()?;
+            gl.bind_renderbuffer(glow::RENDERBUFFER, Some(b));
+            gl.renderbuffer_storage_multisample(
+                glow::RENDERBUFFER,
+                samples,
+                format,
                 size.0,
                 size.1,
-                0,
-                format,
-                kind,
-                glow::PixelUnpackData::Slice(None),
             );
-            for (k, v) in [
-                (glow::TEXTURE_MIN_FILTER, glow::NEAREST),
-                (glow::TEXTURE_MAG_FILTER, glow::NEAREST),
-                (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
-                (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
-            ] {
-                gl.tex_parameter_i32(glow::TEXTURE_2D, k, v as i32);
-            }
-            Ok(t)
+            Ok(b)
         };
-        let colour = texture(glow::RGBA8, glow::RGBA, glow::UNSIGNED_BYTE)?;
-        let depth = texture(
-            glow::DEPTH_COMPONENT24,
-            glow::DEPTH_COMPONENT,
-            glow::UNSIGNED_INT,
-        )?;
-        gl.bind_texture(glow::TEXTURE_2D, None);
-        let fbo = gl.create_framebuffer()?;
-        gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
-        for (attachment, t) in [
-            (glow::COLOR_ATTACHMENT0, colour),
-            (glow::DEPTH_ATTACHMENT, depth),
+        let scene_colour = buffer(glow::RGBA8)?;
+        let scene_depth = buffer(glow::DEPTH_COMPONENT24)?;
+        gl.bind_renderbuffer(glow::RENDERBUFFER, None);
+        let scene = gl.create_framebuffer()?;
+        gl.bind_framebuffer(glow::FRAMEBUFFER, Some(scene));
+        for (attachment, b) in [
+            (glow::COLOR_ATTACHMENT0, scene_colour),
+            (glow::DEPTH_ATTACHMENT, scene_depth),
         ] {
-            gl.framebuffer_texture_2d(glow::FRAMEBUFFER, attachment, glow::TEXTURE_2D, Some(t), 0);
+            gl.framebuffer_renderbuffer(glow::FRAMEBUFFER, attachment, glow::RENDERBUFFER, Some(b));
         }
-        let status = gl.check_framebuffer_status(glow::FRAMEBUFFER);
+        let scene_status = gl.check_framebuffer_status(glow::FRAMEBUFFER);
+
+        let colour = gl.create_texture()?;
+        gl.bind_texture(glow::TEXTURE_2D, Some(colour));
+        gl.tex_image_2d(
+            glow::TEXTURE_2D,
+            0,
+            glow::RGBA8 as i32,
+            size.0,
+            size.1,
+            0,
+            glow::RGBA,
+            glow::UNSIGNED_BYTE,
+            glow::PixelUnpackData::Slice(None),
+        );
+        for (k, v) in [
+            (glow::TEXTURE_MIN_FILTER, glow::NEAREST),
+            (glow::TEXTURE_MAG_FILTER, glow::NEAREST),
+            (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+            (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
+        ] {
+            gl.tex_parameter_i32(glow::TEXTURE_2D, k, v as i32);
+        }
+        gl.bind_texture(glow::TEXTURE_2D, None);
+        let flat = gl.create_framebuffer()?;
+        gl.bind_framebuffer(glow::FRAMEBUFFER, Some(flat));
+        gl.framebuffer_texture_2d(
+            glow::FRAMEBUFFER,
+            glow::COLOR_ATTACHMENT0,
+            glow::TEXTURE_2D,
+            Some(colour),
+            0,
+        );
+        let flat_status = gl.check_framebuffer_status(glow::FRAMEBUFFER);
         let target = Self {
-            fbo,
+            scene,
+            scene_colour,
+            scene_depth,
+            flat,
             colour,
-            depth,
             size,
         };
-        if status != glow::FRAMEBUFFER_COMPLETE {
-            target.destroy(gl);
-            return Err(format!("framebuffer incomplete: 0x{status:X}"));
+        for status in [scene_status, flat_status] {
+            if status != glow::FRAMEBUFFER_COMPLETE {
+                target.destroy(gl);
+                return Err(format!("framebuffer incomplete: 0x{status:X}"));
+            }
         }
         Ok(target)
     }
 
     fn destroy(self, gl: &glow::Context) {
         unsafe {
-            gl.delete_framebuffer(self.fbo);
+            gl.delete_framebuffer(self.scene);
+            gl.delete_framebuffer(self.flat);
+            gl.delete_renderbuffer(self.scene_colour);
+            gl.delete_renderbuffer(self.scene_depth);
             gl.delete_texture(self.colour);
-            gl.delete_texture(self.depth);
         }
     }
 }
@@ -2724,6 +2844,49 @@ fn egl_get_proc_address() -> Option<GetProcAddress> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn should_place_every_point_from_the_eye() {
+        for shader in [VERTEX_SHADER, PROP_VERTEX_SHADER] {
+            assert!(shader.contains("v_rel = world - u_eye;"));
+            assert!(shader.contains("gl_Position = u_mvp * vec4(v_rel, 1.0);"));
+        }
+    }
+
+    #[test]
+    fn should_draw_at_least_sixty_even_frames_a_second() {
+        for (hz, refreshes) in [
+            (30.0, 1),
+            (59.94, 1),
+            (60.0, 1),
+            (75.0, 1),
+            (119.88, 2),
+            (120.0, 2),
+            (144.0, 2),
+            (165.0, 2),
+            (240.0, 4),
+        ] {
+            let refresh_us = (1e6_f64 / hz).round() as i64;
+            assert_eq!(refreshes_per_frame(refresh_us), refreshes, "{hz} Hz");
+        }
+        // No screen to follow yet.
+        assert_eq!(refreshes_per_frame(0), 1);
+    }
+
+    #[test]
+    fn should_draw_every_refresh_of_a_60_hz_screen_however_early_it_comes() {
+        assert!(frame_is_due(1_000, 1_000, 16_667));
+        assert!(frame_is_due(1_001, 1_000, 16_667));
+    }
+
+    #[test]
+    fn should_sit_out_every_other_refresh_at_144_hz() {
+        // 5 × 6944 ÷ 4 = 8680: between one refresh late and two refreshes early.
+        assert!(!frame_is_due(6_944, 0, 6_944));
+        assert!(!frame_is_due(8_679, 0, 6_944));
+        assert!(frame_is_due(8_680, 0, 6_944));
+        assert!(frame_is_due(13_888, 0, 6_944));
+    }
 
     /// Words GLSL keeps for itself — in OpenGL ES 3.0, which GTK may hand
     /// the view, and in desktop GL — that a shader may not name anything.
@@ -3678,6 +3841,142 @@ mod shown {
         stack.set_visible_child_name("3d");
         draw_frames();
         assert!(ticks.get() > hidden_at, "a view shown again must tick");
+    }
+
+    /// The render engine's busy and total cycles, and CPU ticks, of process `pid`.
+    fn load_of(pid: &str) -> (u64, u64, u64) {
+        let mut seen = std::collections::HashSet::new();
+        let (mut busy, mut total) = (0, 0);
+        for e in std::fs::read_dir(format!("/proc/{pid}/fdinfo"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let text = std::fs::read_to_string(e.path()).unwrap_or_default();
+            let field = |name: &str| {
+                text.lines()
+                    .find_map(|l| l.strip_prefix(name))
+                    .and_then(|v| v.trim().parse::<u64>().ok())
+            };
+            let Some(id) = field("drm-client-id:") else {
+                continue;
+            };
+            if seen.insert(id) {
+                busy += field("drm-cycles-rcs:").unwrap_or(0);
+                total = total.max(field("drm-total-cycles-rcs:").unwrap_or(0));
+            }
+        }
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        let ticks = stat.rsplit(')').next().map_or(0, |rest| {
+            let f: Vec<&str> = rest.split_whitespace().collect();
+            f[11].parse::<u64>().unwrap() + f[12].parse::<u64>().unwrap()
+        });
+        (busy, total, ticks)
+    }
+
+    /// What the view costs, fullscreen, and how evenly its frames reach the screen: run it
+    /// before and after a change to the drawing. `CYCLE_3D_GPX` names a route,
+    /// `CYCLE_3D_SECS` how long to measure. Reads Intel's `xe` driver; on another the
+    /// graphics chip reads 0.
+    #[test]
+    #[ignore = "a measurement; needs a display and a graphics card"]
+    fn measure_the_3d_views_load() {
+        adw::init().unwrap();
+        let view = CourseView::new();
+        let window = adw::Window::builder().content(view.widget()).build();
+        window.fullscreen();
+        window.present();
+        view.set_route(&test_route(), biome::WorldLook::default());
+        let secs: u64 = std::env::var("CYCLE_3D_SECS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(8);
+        let ctx = glib::MainContext::default();
+        while view.inner.scene.borrow().is_none() {
+            ctx.iteration(true);
+        }
+        let mut compositor = String::new();
+        for e in std::fs::read_dir("/proc").unwrap().flatten() {
+            let comm = std::fs::read_to_string(e.path().join("comm")).unwrap_or_default();
+            if matches!(comm.trim(), "mutter" | "gnome-shell") {
+                compositor = e.file_name().to_string_lossy().into_owned();
+            }
+        }
+        let start = std::time::Instant::now();
+        let mut told = 0;
+        let mut before = None;
+        let mut mhz = Vec::new();
+        let mut sampled = 0;
+        // When each frame reached the screen, in µs, and how long a refresh is.
+        let mut shown = Vec::new();
+        let mut asked = 0;
+        let mut refresh_us = 1;
+        // Three seconds to settle, then the measurement.
+        while start.elapsed().as_secs() < 3 + secs {
+            ctx.iteration(true);
+            let s = start.elapsed().as_secs();
+            if s >= told {
+                told = s + 1;
+                view.set_progress(300.0 + s as f32 * 9.0, 9.0);
+            }
+            // Asked a few frames later: the clock keeps no more than its last hundred or so.
+            if let Some(clock) = view.inner.area.frame_clock() {
+                refresh_us = clock.refresh_info(clock.frame_time()).0.max(1);
+                let drawn = view.inner.frames.borrow();
+                while asked + 8 < drawn.len() {
+                    let timings = clock.timings(drawn[asked].0);
+                    if let Some(t) = timings.filter(|t| t.is_complete() && s >= 3) {
+                        shown.push(t.presentation_time());
+                    }
+                    asked += 1;
+                }
+            }
+            let tenth = start.elapsed().as_millis() / 100;
+            if s >= 3 && tenth != sampled {
+                sampled = tenth;
+                if let Ok(f) =
+                    std::fs::read_to_string("/sys/class/drm/card0/device/tile0/gt0/freq0/act_freq")
+                {
+                    mhz.push(f.trim().parse::<f64>().unwrap_or(0.0));
+                }
+            }
+            if s >= 3 && before.is_none() {
+                before = Some((
+                    std::time::Instant::now(),
+                    view.inner.frames.borrow().len(),
+                    load_of("self"),
+                    load_of(&compositor),
+                ));
+            }
+        }
+        let (at, frames, app, comp) = before.unwrap();
+        let t = at.elapsed().as_secs_f64();
+        let (app2, comp2) = (load_of("self"), load_of(&compositor));
+        let gpu = |a: (u64, u64, u64), b: (u64, u64, u64)| {
+            100.0 * (b.0 - a.0) as f64 / (b.1 - a.1).max(1) as f64
+        };
+        let cpu = |a: (u64, u64, u64), b: (u64, u64, u64)| (b.2 - a.2) as f64 / t;
+        let area = &view.inner.area;
+        let mut on_screen = std::collections::BTreeMap::new();
+        for pair in shown.windows(2) {
+            let refreshes = (pair[1] - pair[0]) as f64 / refresh_us as f64;
+            *on_screen.entry(refreshes.round() as i64).or_insert(0) += 1;
+        }
+        println!("SHOWN refreshes between frames: {on_screen:?}");
+        println!(
+            "MEASURE {:.0} fps, view {}x{} at {} (screen {:.2}); app GPU {:.1} % CPU {:.1} %; \
+             compositor GPU {:.1} % CPU {:.1} %; mean GPU MHz {:.0}",
+            (view.inner.frames.borrow().len() - frames) as f64 / t,
+            area.width(),
+            area.height(),
+            area.scale_factor(),
+            window.surface().unwrap().scale(),
+            gpu(app, app2),
+            cpu(app, app2),
+            gpu(comp, comp2),
+            cpu(comp, comp2),
+            mhz.iter().sum::<f64>() / mhz.len().max(1) as f64,
+        );
     }
 
     /// The road to test with: `CYCLE_3D_GPX`'s, or a short straight one.

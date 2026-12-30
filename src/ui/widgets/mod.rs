@@ -12,6 +12,7 @@ pub mod ride_hud;
 pub mod rider_preview;
 pub mod route_map;
 pub mod rpe_dialog;
+pub mod screen_pixels;
 pub mod sparkline;
 pub mod workout_graph;
 pub mod zone_bar;

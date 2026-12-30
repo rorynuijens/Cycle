@@ -420,17 +420,25 @@ pub fn mesh(shape: Shape) -> Mesh {
             m.extend(spike(-0.21, 0.0, 0.055, 0.8, 0.85, 6, OWN));
         }
         Shape::Birch => {
-            m.extend(tube(0.0, 0.0, 0.026, 0.02, 0.0, 0.6, 6, c(b.birch_bark)));
-            for y in [0.12, 0.26, 0.41] {
+            // The black bands are lengths of the trunk itself. Round it, they bent another
+            // way than the trunk in the wind, which then showed through them.
+            let radius = |y: f32| 0.026 - 0.01 * y;
+            let cuts = [0.0, 0.12, 0.145, 0.26, 0.285, 0.41, 0.435, 0.6];
+            for (k, cut) in cuts.windows(2).enumerate() {
+                let colour = if k % 2 == 0 {
+                    b.birch_bark
+                } else {
+                    b.animal_dark
+                };
                 m.extend(tube(
                     0.0,
                     0.0,
-                    0.028,
-                    0.028,
-                    y,
-                    y + 0.025,
+                    radius(cut[0]),
+                    radius(cut[1]),
+                    cut[0],
+                    cut[1],
                     6,
-                    c(b.animal_dark),
+                    c(colour),
                 ));
             }
             m.extend(ball([0.0, 0.7, 0.0], [0.2, 0.3, 0.2], LEAF));
@@ -1281,6 +1289,28 @@ mod tests {
             "faces too close to tell apart:\n{}",
             close.join("\n")
         );
+    }
+
+    #[test]
+    fn should_make_a_birchs_bands_part_of_its_trunk() {
+        let m = mesh(Shape::Birch);
+        let ring = |colour: Rgb, y: f32| {
+            let mut at: Vec<[u32; 3]> = m
+                .vertices
+                .iter()
+                .filter(|v| v.colour == c(colour) && v.pos[1] == y && v.pos[0] != 0.0)
+                .map(|v| v.pos.map(f32::to_bits))
+                .collect();
+            at.sort_unstable();
+            at.dedup();
+            at
+        };
+        let b = palette::BASE;
+        for y in [0.12, 0.145, 0.26, 0.285, 0.41, 0.435] {
+            let band = ring(b.animal_dark, y);
+            assert_eq!(band.len(), 6, "at {y}");
+            assert_eq!(band, ring(b.birch_bark, y), "at {y}");
+        }
     }
 
     #[test]

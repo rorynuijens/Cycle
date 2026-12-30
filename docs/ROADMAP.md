@@ -365,7 +365,8 @@ rides come out the same as before.
 
 #### 0.27.8: the 3D view's battery use
 
-Found on the ride of 2026-12-30, not started. The laptop drew a steady 21–22 W during the ride, against
+Found on the ride of 2026-12-30. **Built** and reviewed by the rider in the app (2026-12-30),
+waiting for a reading on battery. The laptop drew a steady 21–22 W during the ride, against
 about 9 W shortly before it, and the battery went from about 69 % to 17 % in 80 minutes. The
 3D view is the likely cause, not a proven one: the graphics chip's load was not recorded.
 
@@ -373,9 +374,28 @@ about 9 W shortly before it, and the battery went from about 69 % to 17 % in 80 
   screen can show.
 - It asks for a frame at every refresh, and the screen runs at 144 Hz.
 
-To do: measure the power first, then with each change on its own. Limit the view to about 60
-frames a second, and draw no more pixels than the screen has. The rider judges whether it is
-still smooth; the fullscreen work of October 2026 must not be undone.
+Measured on the laptop's own graphics chip, on a private display like its screen, with
+`measure_the_3d_views_load` (`ui/widgets/course_view.rs`): the 3D view kept the chip 85 % busy
+at its top speed and still reached only 124 to 132 of the 144 frames. Drawing the scene itself
+was the smaller part: at next to no pixels the view still took 59 %.
+
+1. **The screen's own pixels: built.** `ui/widgets/screen_pixels.rs` lays the view out so that
+   one of its pixels is one of the screen's, the finishing pass and the HUD included. The
+   oversized picture used to soften the edges; four samples in each pixel now do that, for
+   one to three points more of the chip.
+2. **About 60 frames a second: built.** A frame stays up for a whole number of refreshes, so a
+   144 Hz screen gets an even 72. GTK stops following the screen when a refresh has nothing to
+   draw, and frames were then up for one to five refreshes; one faint pixel drawn on those
+   refreshes keeps it in step (851 of 858 frames up for exactly two).
+3. **Flickering birch bands and cow patches: fixed.** The rider saw both on 2026-12-30, in
+   review. They were older faults that the softer picture partly hid. A birch's bands were
+   rings around the trunk that bent differently from it in the wind, so the trunk showed
+   through; they are now lengths of the trunk. Depths were worked out from the route's start,
+   and kilometres away the rounding put a cow's patch behind its flank; they are now worked
+   out from the eye, for everything in the scene.
+
+With all three, the chip is 42 to 47 % busy. The saving in watts is not measured yet. The rider
+found it as smooth and sharp as before, and the flicker gone (2026-12-30).
 
 #### 0.28.0: passing animals, speed wind and the FTP check-in (15 Jan 2027)
 
