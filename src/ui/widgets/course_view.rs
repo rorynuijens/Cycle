@@ -274,6 +274,13 @@ void main() {
         } else {
             p = vec3(0.0);
         }
+    } else if (motion == 13.0) {
+        // A ferry: 500 m straight ahead at a walking-boat's pace, shrinking
+        // away at the end of its run and growing back at the start.
+        float run = fract(u_time / 130.0 + phase * 0.15915494);
+        base += vec3(cos(yaw), 0.0, sin(yaw)) * (run - 0.5) * 500.0;
+        base.y += 0.08 * sin(u_time * 1.1 + phase);
+        p *= smoothstep(0.0, 0.05, run) * (1.0 - smoothstep(0.95, 1.0, run));
     } else if (motion == 8.0) {
         // Rolling forward about its centre, half a unit up.
         float a = -(u_time * 5.0 + phase);

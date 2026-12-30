@@ -839,6 +839,20 @@ pub const HAIRS: [Swatch; 4] = [
     swatch("red", "Red", hex(0xB0532A)),
 ];
 
+/// The Istanbul ferry, the vapur.
+pub const VAPUR_WHITE: Rgb = [0.955, 0.945, 0.915];
+pub const VAPUR_HULL: Rgb = [0.135, 0.150, 0.185];
+pub const VAPUR_KEEL: Rgb = [0.640, 0.190, 0.160];
+pub const VAPUR_FUNNEL: Rgb = [0.960, 0.710, 0.180];
+
+/// Islands seen across the water.
+pub const ISLAND_SHORE: Rgb = [0.880, 0.800, 0.610];
+pub const ISLAND_GREENS: [Rgb; 3] = [
+    [0.290, 0.540, 0.270],
+    [0.230, 0.470, 0.250],
+    [0.360, 0.600, 0.290],
+];
+
 /// Buildings beside the road (the stylized-route skill, §3), picked per building.
 pub const BUILDING_WALLS: [Rgb; 5] = [
     [0.945, 0.890, 0.784],

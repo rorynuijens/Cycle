@@ -15,7 +15,7 @@ const PAD_DEG: f64 = 0.0025;
 /// The most boxes asked for: 400 km of route.
 const MAX_BOXES: usize = 200;
 const MAX_BUILDINGS: usize = 20_000;
-const MAX_SHORE_POINTS: usize = 20_000;
+const MAX_SHORE_POINTS: usize = 150_000;
 /// A feature further than this from the route is not placed.
 const REACH_M: f64 = 300.0;
 
@@ -28,6 +28,62 @@ pub struct MapData {
     pub coast: Vec<Vec<LatLng>>,
     /// Building outlines and their height to the eaves, in metres.
     pub buildings: Vec<(Vec<LatLng>, f32)>,
+}
+
+/// How far out islands are looked for, in degrees (about 10 km).
+const ISLAND_PAD_DEG: f64 = 0.09;
+/// Smaller ones are rocks, in square metres.
+const ISLAND_MIN_M2: f64 = 30_000.0;
+const MAX_ISLANDS: usize = 30;
+
+impl MapData {
+    /// The closed rings of coastline, largest first: coastline ways joined end
+    /// to end.
+    pub fn islands(&self) -> Vec<Vec<LatLng>> {
+        let mut ways: std::collections::HashMap<(u64, u64), &Vec<LatLng>> = Default::default();
+        let key = |p: LatLng| (p.0.to_bits(), p.1.to_bits());
+        for w in self.coast.iter().filter(|w| w.len() > 1) {
+            ways.insert(key(w[0]), w);
+        }
+        let mut starts: Vec<_> = ways.keys().copied().collect();
+        starts.sort_unstable();
+        let mut rings = Vec::new();
+        for start in starts {
+            let Some(first) = ways.remove(&start) else {
+                continue;
+            };
+            let mut ring = first.clone();
+            while key(ring[ring.len() - 1]) != start {
+                let Some(next) = ways.remove(&key(ring[ring.len() - 1])) else {
+                    break;
+                };
+                ring.extend_from_slice(&next[1..]);
+            }
+            let size = area_m2(&ring);
+            if key(ring[ring.len() - 1]) == start && size >= ISLAND_MIN_M2 {
+                rings.push((size, ring));
+            }
+        }
+        rings.sort_by(|a, b| b.0.total_cmp(&a.0));
+        rings.into_iter().take(MAX_ISLANDS).map(|r| r.1).collect()
+    }
+}
+
+/// The area a closed ring holds, in square metres.
+pub fn area_m2(ring: &[LatLng]) -> f64 {
+    let Some(&(lat0, lng0)) = ring.first() else {
+        return 0.0;
+    };
+    let east = 111_320.0 * lat0.to_radians().cos();
+    let at = |p: LatLng| ((p.1 - lng0) * east, (p.0 - lat0) * 110_540.0);
+    ring.windows(2)
+        .map(|w| {
+            let (a, b) = (at(w[0]), at(w[1]));
+            a.0 * b.1 - b.0 * a.1
+        })
+        .sum::<f64>()
+        .abs()
+        / 2.0
 }
 
 /// The boxes `(south, west, north, east)` covering the route, rounded outwards
@@ -67,9 +123,28 @@ pub fn boxes(points: &[RoutePoint]) -> Vec<[f64; 4]> {
 /// The Overpass query for `boxes`.
 pub fn query(boxes: &[[f64; 4]]) -> String {
     let mut q = String::from("[out:json][timeout:60][maxsize:67108864];(");
+    // Coastline from far wider round, for the islands out at sea.
+    if let Some(first) = boxes.first() {
+        let [s, w, n, e] = boxes.iter().fold(*first, |a, b| {
+            [
+                a[0].min(b[0]),
+                a[1].min(b[1]),
+                a[2].max(b[2]),
+                a[3].max(b[3]),
+            ]
+        });
+        let p = ISLAND_PAD_DEG;
+        q.push_str(&format!(
+            "way[natural=coastline]({:.3},{:.3},{:.3},{:.3});",
+            s - p,
+            w - p,
+            n + p,
+            e + p
+        ));
+    }
     for [s, w, n, e] in boxes {
         let b = format!("({s:.3},{w:.3},{n:.3},{e:.3})");
-        q.push_str(&format!("way[natural=coastline]{b};way[building]{b};"));
+        q.push_str(&format!("way[building]{b};"));
     }
     q.push_str(");out tags geom;");
     q
@@ -163,6 +238,9 @@ pub fn save(boxes: &[[f64; 4]], map: &MapData) -> std::io::Result<()> {
 /// An outline's middle (along, right) and its corners (forward, right) of it.
 pub type Shape = (f32, f32, Vec<(f32, f32)>);
 
+/// An island as seen: distance along, middle and corners (forward, right).
+pub type Sight = (f32, (f32, f32), Vec<(f32, f32)>);
+
 /// Places a position on the map against the route: how far along it, and how
 /// far to the right (negative: left), in metres.
 pub struct Placer {
@@ -209,6 +287,40 @@ impl Placer {
             (p.1 - self.lng0) * 111_320.0 * self.lat0.to_radians().cos(),
             (p.0 - self.lat0) * 110_540.0,
         )
+    }
+
+    /// A far-off outline seen from the nearest point of the whole route,
+    /// however far: that point's distance along, the outline's middle as metres
+    /// forward and right of it, and each corner the same way from the middle.
+    pub fn sight(&self, outline: &[LatLng]) -> Option<Sight> {
+        let k = outline.len() as f64;
+        let mid = outline
+            .iter()
+            .fold((0.0, 0.0), |s, p| (s.0 + p.0 / k, s.1 + p.1 / k));
+        let (mx, my) = self.local(mid);
+        let from = |p: &(f64, f64, f32)| (p.0 - mx).hypot(p.1 - my);
+        let i = (0..self.line.len())
+            .min_by(|&a, &b| from(&self.line[a]).total_cmp(&from(&self.line[b])))?;
+        // The route's heading over a few hundred metres about there.
+        let here = self.line[i].2;
+        let a = self.line[..=i].iter().rev().find(|p| here - p.2 >= 200.0);
+        let b = self.line[i..].iter().find(|p| p.2 - here >= 200.0);
+        let (a, b) = (a.unwrap_or(&self.line[0]), b.unwrap_or(self.line.last()?));
+        let len = (b.0 - a.0).hypot(b.1 - a.1);
+        if len.is_nan() || len <= 1.0 {
+            return None;
+        }
+        let (fx, fy) = ((b.0 - a.0) / len, (b.1 - a.1) / len);
+        let turned = |dx: f64, dy: f64| ((dx * fx + dy * fy) as f32, (dx * fy - dy * fx) as f32);
+        let middle = turned(mx - self.line[i].0, my - self.line[i].1);
+        let corners = outline
+            .iter()
+            .map(|&p| {
+                let (x, y) = self.local(p);
+                turned(x - mx, y - my)
+            })
+            .collect();
+        Some((here, middle, corners))
     }
 
     /// A whole outline, kept in one piece: where its middle stands (along, right)
@@ -336,6 +448,21 @@ mod tests {
         let map = parse(json).expect("an answer");
         assert_eq!(map.coast.len(), 1);
         assert_eq!(map.buildings[0].1, 12.0);
+    }
+
+    #[test]
+    fn should_join_coastline_ways_into_an_island() {
+        let c = [(0.0, 0.0), (0.0, 0.01), (0.01, 0.01), (0.01, 0.0)];
+        let map = MapData {
+            coast: vec![
+                vec![c[0], c[1], c[2]],
+                vec![c[2], c[3], c[0]],
+                vec![c[1], c[3]],
+            ],
+            buildings: Vec::new(),
+        };
+        assert_eq!(map.islands().len(), 1);
+        assert_eq!(map.islands()[0].len(), 5);
     }
 
     #[test]

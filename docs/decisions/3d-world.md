@@ -77,3 +77,13 @@ The rider saw trial renders and asked for this to be built, which reverses the 1
 - Scenery only: road, distance, elevation and resistance are untouched.
 - Credit "© OpenStreetMap contributors" in the About dialog and on the scenery row.
 - tile.openstreetmap.org is still never prefetched.
+
+### Islands and the vapur (added 2026-12-30, awaiting review)
+
+- Islands from the map's coastline (the Princes' Islands off Maltepe) are part of the
+  horizon, not of the land: their real shapes, on their own side of the road, sized as they
+  look from the route. Ones too far round to be seen are turned forward, and the mountains
+  behind them are lowered, so they are not where a compass would put them.
+- Finding them takes one wider coastline query, about 10 km round the route.
+- Routes that start in Istanbul get vapur ferries sailing on the sea. They are scenery and
+  not in their real places or timetables.

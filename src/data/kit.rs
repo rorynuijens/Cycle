@@ -709,6 +709,60 @@ pub fn mesh(shape: Shape) -> Mesh {
                 c(b.patch),
             ));
         }
+        Shape::Vapur => {
+            // A unit long, bow to +x: red keel line, black hull, two white
+            // decks of windows, a wheelhouse and the yellow funnel.
+            let white = c(palette::VAPUR_WHITE);
+            let hull = c(palette::VAPUR_HULL);
+            let glass = c(palette::BUILDING_GLASS);
+            for (y0, y1, colour) in [(0.0, 0.018, c(palette::VAPUR_KEEL)), (0.018, 0.085, hull)] {
+                m.extend(cuboid([-0.38, y0, -0.11], [0.34, y1, 0.11], colour));
+                for (from, to) in [(0.34, 0.5), (-0.38, -0.5)] {
+                    let (l0, l1) = ([from, y0, -0.11], [from, y0, 0.11]);
+                    let (u0, u1) = ([from, y1, -0.11], [from, y1, 0.11]);
+                    let (b0, b1) = ([to, y0, 0.0], [to, y1, 0.0]);
+                    tri(&mut m, [l0, b0, b1], colour);
+                    tri(&mut m, [l0, b1, u0], colour);
+                    tri(&mut m, [l1, b1, b0], colour);
+                    tri(&mut m, [l1, u1, b1], colour);
+                    tri(&mut m, [u0, b1, u1], white);
+                }
+            }
+            m.extend(cuboid([-0.37, 0.085, -0.1], [0.32, 0.15, 0.1], white));
+            m.extend(cuboid([-0.31, 0.15, -0.085], [0.24, 0.215, 0.085], white));
+            for (y, x0, count, half) in [(0.105, -0.34, 12, 0.1), (0.17, -0.28, 9, 0.085)] {
+                for k in 0..count {
+                    let x = x0 + k as f32 * 0.052;
+                    for side in [-half - STANDS_PROUD, half] {
+                        m.extend(cuboid(
+                            [x, y, side],
+                            [x + 0.03, y + 0.028, side + STANDS_PROUD],
+                            glass,
+                        ));
+                    }
+                }
+            }
+            m.extend(cuboid([0.12, 0.215, -0.05], [0.22, 0.27, 0.05], white));
+            m.extend(cuboid(
+                [0.22, 0.232, -0.045],
+                [0.22 + STANDS_PROUD, 0.258, 0.045],
+                glass,
+            ));
+            m.extend(tube(
+                -0.07,
+                0.0,
+                0.045,
+                0.042,
+                0.215,
+                0.33,
+                10,
+                c(palette::VAPUR_FUNNEL),
+            ));
+            m.extend(tube(-0.07, 0.0, 0.043, 0.043, 0.33, 0.365, 10, hull));
+            for x in [-0.27, 0.27] {
+                m.extend(beam([x, 0.15, 0.0], [x, 0.36, 0.0], 0.008, 0.008, hull));
+            }
+        }
         Shape::Boat => {
             m.extend(cuboid([-0.5, 0.0, -0.18], [0.36, 0.18, 0.18], OWN));
             let (bow, s, t) = ([0.56, 0.18, 0.0], [0.36, 0.0, 0.0], 0.18);

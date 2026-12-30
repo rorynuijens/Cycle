@@ -90,10 +90,12 @@ pub enum Shape {
     Fountain,
     /// A cliff with water falling down the face it turns to +x.
     Waterfall,
+    /// An Istanbul ferry, sailing by.
+    Vapur,
 }
 
 impl Shape {
-    pub const ALL: [Shape; 54] = [
+    pub const ALL: [Shape; 55] = [
         Shape::Round,
         Shape::Cone,
         Shape::Poplar,
@@ -148,6 +150,7 @@ impl Shape {
         Shape::Fence,
         Shape::Fountain,
         Shape::Waterfall,
+        Shape::Vapur,
     ];
 
     /// The shape's mesh, one unit in size, standing on the origin and
@@ -298,7 +301,13 @@ pub enum Motion {
     Drift = 11,
     /// Under the water, leaping out in an arc now and then: a fish.
     Leap = 12,
+    /// Steaming slowly ahead for [`SAIL_M`], then round again from the start.
+    Sail = 13,
 }
+
+/// How far a sailing prop goes before starting again — the view's shader
+/// carries it this far, centred on its spot.
+pub const SAIL_M: f32 = 500.0;
 
 /// How far an orbiting prop strays from its spot, in metres — the view's
 /// shader circles at this radius.

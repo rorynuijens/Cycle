@@ -18,7 +18,7 @@ use crate::data::biome::{self, BiomeDef, BiomeMap, Scenery};
 use crate::data::buildings;
 use crate::data::mapdata::{MapData, Placer};
 use crate::data::palette::Palette;
-use crate::data::props::{Prop, Shape};
+use crate::data::props::{Motion, Prop, Shape, SAIL_M};
 use crate::data::roadway;
 use crate::data::route::Route;
 use crate::data::world::{splitmix, AreaKind, World};
@@ -581,6 +581,7 @@ impl CourseScene {
         mesh.extend(finish::arch(&road));
         if let (Some(map), Some(placer)) = (map, &placer) {
             add_buildings(&road, &world, map, placer, &mut mesh, &mut props);
+            add_ferries(&road, &world, route, &mut props);
         }
         let length = road.last().map_or(0.0, |p| p.distance_m);
         let segments = if scenery == Scenery::Mixed {
@@ -592,7 +593,7 @@ impl CourseScene {
         let skies = skies_along(&road, &look.biomes, &backdrop);
         let lands = steps_along(&road, |_, p| look.biomes.weights_at(p[0], p[2]));
         // A horizon for every biome that stands round the rider anywhere.
-        let horizons = biome::Biome::ALL
+        let mut horizons: Vec<(biome::Biome, Mesh)> = biome::Biome::ALL
             .into_iter()
             .filter(|&b| skies.iter().any(|s| s.backdrop[b as usize] > 0.0))
             .map(|b| {
@@ -602,6 +603,20 @@ impl CourseScene {
                 )
             })
             .collect();
+        if let (Some(map), Some(placer)) = (map, &placer) {
+            let islands = island_horizon(&road, map, placer);
+            for (_, horizon) in &mut horizons {
+                // Lower mountains behind, so the islands stand out against them.
+                if !islands.vertices.is_empty() {
+                    for v in &mut horizon.vertices {
+                        if v.pos[1] > 0.0 {
+                            v.pos[1] *= ISLAND_BEHIND;
+                        }
+                    }
+                }
+                horizon.extend(islands.clone());
+            }
+        }
         let open = |x: f32, z: f32| matches!(world.land(x, z), None | Some(AreaKind::Farmland));
         let encounters = encounters::triggers(
             &road,
@@ -667,6 +682,122 @@ impl CourseScene {
 const BUILDING_CLEAR_M: f32 = 7.0;
 /// Windows and doors only this close to the road: further off they can't be seen.
 const BUILDING_DETAIL_M: f32 = 180.0;
+
+/// How far off the islands stand on the horizon: past the edge of the land,
+/// short of the mountains.
+const ISLAND_AT_M: f32 = 3_600.0;
+/// What is left of the mountains' height behind the islands.
+const ISLAND_BEHIND: f32 = 0.55;
+/// Further round than this from straight ahead, an island would never be in
+/// view: it is turned forward to between here and [`ISLAND_TURN_TO`].
+const ISLAND_TURN_FROM: f32 = 0.28;
+const ISLAND_TURN_TO: f32 = 0.75;
+
+/// The map's islands, as part of the horizon round the rider: each as large as
+/// it looks from the route, on its own side of the road, but turned forward
+/// where it lies too far round to be seen (both in radians from dead ahead).
+fn island_horizon(road: &[RoadPoint], map: &MapData, placer: &Placer) -> Mesh {
+    let mut mesh = Mesh::default();
+    for ring in map.islands() {
+        let Some((along, (f, r), corners)) = placer.sight(&ring) else {
+            continue;
+        };
+        let far = f.hypot(r);
+        let (Some(at), Some(back), Some(on)) = (
+            position_at(road, along),
+            position_at(road, along - 200.0),
+            position_at(road, along + 200.0),
+        ) else {
+            continue;
+        };
+        let (fx, fz) = (on[0] - back[0], on[2] - back[2]);
+        if !(far > 500.0 && at[0].is_finite() && fx.hypot(fz) > 1.0) {
+            continue;
+        }
+        let real = r.atan2(f);
+        let turned = if real.abs() <= ISLAND_TURN_FROM {
+            real
+        } else {
+            let t = (real.abs() - ISLAND_TURN_FROM) / (std::f32::consts::PI - ISLAND_TURN_FROM);
+            lerp(ISLAND_TURN_FROM, ISLAND_TURN_TO, t).copysign(real)
+        };
+        // Right of travel is +angle from the road's heading in (x, z).
+        let bearing = fz.atan2(fx) + turned;
+        let (bx, bz) = (bearing.cos(), bearing.sin());
+        let scale = ISLAND_AT_M / far;
+        // Narrowed, so that a near one does not fill the horizon.
+        let ring_at: Vec<(f32, f32)> = corners
+            .iter()
+            .map(|&(cf, cr)| {
+                let across = (cr * f - cf * r) / far * scale * 0.5;
+                let deep = (cf * f + cr * r) / far * scale * 0.2;
+                let d = ISLAND_AT_M + deep;
+                (bx * d - bz * across, bz * d + bx * across)
+            })
+            .collect();
+        let size = (crate::data::mapdata::area_m2(&ring) as f32).sqrt();
+        let height = (size * 0.09).clamp(20.0, 200.0) * scale * 1.3;
+        let mut island = buildings::island(&ring_at, -4.5, height);
+        for v in &mut island.vertices {
+            v.colour[3] = MATERIAL_BACKDROP;
+        }
+        mesh.extend(island);
+    }
+    mesh
+}
+
+/// Route between one ferry and the next.
+const FERRY_EVERY_M: f32 = 1_500.0;
+
+/// Istanbul's ferries, on rides that are there: off the shore wherever the
+/// whole of their run is water.
+fn add_ferries(road: &[RoadPoint], world: &World, route: &Route, props: &mut Vec<Prop>) {
+    let istanbul = route
+        .points
+        .first()
+        .is_some_and(|p| (40.8..41.3).contains(&p.lat) && (28.5..29.5).contains(&p.lng));
+    if !istanbul {
+        return;
+    }
+    let water = |x: f32, z: f32| world.land(x, z) == Some(AreaKind::Water);
+    let length = road.last().map_or(0.0, |p| p.distance_m);
+    let mut along = 300.0_f32;
+    let mut n = 0_u32;
+    while along < length {
+        // The nearest stretch of open water on either side, 150 m or more out.
+        let spot = (3..14)
+            .flat_map(|k| [k as f32 * 50.0, k as f32 * -50.0])
+            .find_map(|off| {
+                let (x, z) = crate::data::world::beside(road, along, off)?;
+                let (ax, az) = crate::data::world::beside(road, along + 20.0, off)?;
+                let yaw = (az - z).atan2(ax - x);
+                let clear = [-0.5, -0.25, 0.0, 0.25, 0.5]
+                    .iter()
+                    .map(|t| t * SAIL_M)
+                    .all(|d| water(x + yaw.cos() * d, z + yaw.sin() * d));
+                clear.then_some((x, z, yaw))
+            });
+        if let (Some((x, z, yaw)), Some(at)) = (spot, position_at(road, along)) {
+            // Every other one comes the other way.
+            let yaw = if n.is_multiple_of(2) {
+                yaw
+            } else {
+                yaw + std::f32::consts::PI
+            };
+            props.push(Prop {
+                shape: Shape::Vapur,
+                pos: [x, at[1] - 1.8, z],
+                size: 48.0,
+                yaw,
+                colour: crate::data::palette::VAPUR_WHITE,
+                motion: Motion::Sail,
+                phase: 3.0 + n as f32 * 2.3,
+            });
+            n += 1;
+        }
+        along += FERRY_EVERY_M;
+    }
+}
 
 /// A building's centre and the ground it clears.
 type Taken = (f32, f32, f32);

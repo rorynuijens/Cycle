@@ -846,6 +846,7 @@ fn import_workout_file(path: &Path) -> anyhow::Result<Workout> {
 //   Anthropic (ai/coach.rs), Intervals.icu (ai/intervals.rs), Garmin Connect (ai/garmin.rs).
 // OpenStreetMap's Overpass servers (ai/osm.rs) take no key and are sent only the boxes
 // round a route whose scenery is Match Location.
+// plus one wider box (about 10 km) asking for coastline only, for the islands on the horizon.
 // Never embed a secret in the binary; every key is the rider's own, typed into Preferences.
 // Garmin's personal key is exchanged for a short-lived access token: keep the token in
 // memory only, and never log a key or token — tracing::debug!("Token acquired (not logged)")

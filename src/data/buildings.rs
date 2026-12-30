@@ -211,6 +211,66 @@ pub fn mesh(ring: &[(f32, f32)], ground: f32, height: f32, seed: u64, detail: bo
     m
 }
 
+/// An island from its shore `ring`: a sandy edge and wooded slopes to a top
+/// `height` over the water at `sea`.
+pub fn island(ring: &[(f32, f32)], sea: f32, height: f32) -> Mesh {
+    let mut m = Mesh::default();
+    // Thinned, not simplified: an island keeps more corners than a house.
+    let step = (ring.len() / 28).max(1);
+    let mut p: Vec<(f32, f32)> = ring.iter().copied().step_by(step).collect();
+    if p.len() < 3 || !(sea.is_finite() && height > 0.0) {
+        return m;
+    }
+    if area(&p) < 0.0 {
+        p.reverse();
+    }
+    let n = p.len();
+    let k = n as f32;
+    let c = p
+        .iter()
+        .fold((0.0, 0.0), |s, q| (s.0 + q.0 / k, s.1 + q.1 / k));
+    // (share of the way out from the middle, share of the height)
+    let tiers = [(1.0, -0.05), (0.95, 0.1), (0.62, 0.55), (0.28, 0.88)];
+    let at = |i: usize, t: usize| {
+        let (out, up) = tiers[t];
+        let q = p[i % n];
+        // Ridges: every corner a little higher or lower above the shore.
+        let jag = if t > 1 {
+            0.8 + 0.1 * ((i % n * 7) % 5) as f32
+        } else {
+            1.0
+        };
+        [
+            c.0 + (q.0 - c.0) * out,
+            sea + height * up * jag,
+            c.1 + (q.1 - c.1) * out,
+        ]
+    };
+    for t in 0..tiers.len() - 1 {
+        for i in 0..n {
+            let colour = if t == 0 {
+                palette::ISLAND_SHORE
+            } else {
+                palette::ISLAND_GREENS[(i + t) % 3]
+            };
+            face(
+                &mut m,
+                &[at(i, t), at(i + 1, t), at(i + 1, t + 1), at(i, t + 1)],
+                colour,
+            );
+        }
+    }
+    for i in 0..n {
+        let top = tiers.len() - 1;
+        face(
+            &mut m,
+            &[at(i, top), at(i + 1, top), [c.0, sea + height, c.1]],
+            palette::ISLAND_GREENS[i % 3],
+        );
+    }
+    m
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
