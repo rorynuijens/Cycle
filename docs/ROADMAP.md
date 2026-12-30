@@ -365,8 +365,8 @@ rides come out the same as before.
 
 #### 0.27.8: the 3D view's battery use
 
-Found on the ride of 2026-12-30. **Built** and reviewed by the rider in the app (2026-12-30),
-waiting for a reading on battery. The laptop drew a steady 21–22 W during the ride, against
+Found on the ride of 2026-12-30. **Built**, reviewed by the rider in the app and measured
+on battery (2026-12-30); not released yet. The laptop drew a steady 21–22 W during the ride, against
 about 9 W shortly before it, and the battery went from about 69 % to 17 % in 80 minutes. The
 3D view is the likely cause, not a proven one: the graphics chip's load was not recorded.
 
@@ -394,7 +394,9 @@ was the smaller part: at next to no pixels the view still took 59 %.
    and kilometres away the rounding put a cow's patch behind its flank; they are now worked
    out from the eye, for everything in the scene.
 
-With all three, the chip is 42 to 47 % busy. The saving in watts is not measured yet. The rider
+With all three, the chip is 42 to 47 % busy. On battery, fullscreen, old and new
+in turn twice: 21.6 and 19.9 W before, 14.5 and 13.4 W now, about a third less. The laptop
+at rest drew about 8 W. Not measured on a real ride yet. The rider
 found it as smooth and sharp as before, and the flicker gone (2026-12-30).
 
 #### 0.28.0: passing animals, speed wind and the FTP check-in (15 Jan 2027)
