@@ -17,4 +17,17 @@ ignore = [
     # Revisit if a fixed `rsa` ships, or if sqlx features ever change: the moment
     # it enters the build graph this ignore is wrong.
     "RUSTSEC-2023-0071",
+
+    # RUSTSEC-2026-0724, -0740 (`zbus` 4.4.0) and -0741 (`zvariant` 4.2.0): a D-Bus
+    # message can cut a program off, use up its memory or make it panic.
+    #
+    # Neither crate is compiled into Cycle. They sit in Cargo.lock as an optional D-Bus
+    # backend of the `keyring` dependency tree; Cycle uses the synchronous
+    # secret-service one. `cargo tree --target all -i zbus` and `-i zvariant` find nothing.
+    #
+    # Approved by the rider on 2026-12-30. Revisit if `keyring` or its features change:
+    # the moment either crate enters the build graph these ignores are wrong.
+    "RUSTSEC-2026-0724",
+    "RUSTSEC-2026-0740",
+    "RUSTSEC-2026-0741",
 ]
