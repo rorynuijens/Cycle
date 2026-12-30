@@ -91,6 +91,16 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.27.7" date="2026-12-30">
+      <description>
+        <p>Cadence after a change of chainring:</p>
+        <ul>
+          <li>With a Bluetooth trainer, the cadence settles much sooner after
+              you shift to the big ring or back. It could read far too high
+              for minutes.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.27.6" date="2026-12-30">
       <description>
         <p>Safer rides, quicker cadence and less memory:</p>

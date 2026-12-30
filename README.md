@@ -114,7 +114,7 @@ Run this whenever you like. It updates Tour du Salon along with everything else 
 Every [release](https://github.com/rorynuijens/Cycle/releases) also has a `.flatpak` file attached. Download it and run:
 
 ```bash
-flatpak install ./cycle-0.27.6.flatpak
+flatpak install ./cycle-0.27.7.flatpak
 ```
 
 This is handy for a machine that cannot reach the repository, but it is a one-off: `flatpak update` will not find new versions, so you have to repeat the download for each release. The repository in step 1 is the better option if it works for you.
@@ -246,7 +246,7 @@ The application assumes familiarity with power-based training concepts: FTP, TSS
 
 - **One radio at a time.** The app connects over either Bluetooth or ANT+, chosen on the Devices page, never both at once.
 - ANT+ covers FE-C trainers, heart rate straps, speed and cadence sensors, and cadence sensors. ANT+ power meters are not supported; use their BLE mode instead. Running the ANT+ stick outside Flatpak may require a udev rule granting USB access.
-- After you change chainring on the bike, the cadence worked out for a Bluetooth trainer can be well off, for up to a minute or two, until the app has learnt the new gear.
+- After you change chainring on the bike, the cadence worked out for a Bluetooth trainer can be well off until the app has learnt the new gear: usually some 10 to 15 seconds, sometimes longer.
 - Trainers cannot be calibrated (spin-down) from the app; use the manufacturer's app.
 
 ### Simulation
@@ -289,4 +289,4 @@ Bundled assets keep their own terms, all of which allow this: the ambient sounds
 public domain (`data/sounds/CREDITS.md`), the Fredoka font is under the SIL Open Font License 1.1
 (`data/fonts/`), and the GNOME icon kit icons are CC0 (`data/icons/symbolic/README.md`).
 
-<!-- readme-reviewed-for: 0.27.6 -->
+<!-- readme-reviewed-for: 0.27.7 -->

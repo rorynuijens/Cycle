@@ -20,8 +20,11 @@
   and passes on ratio × speed. It takes the ratio most readings of the last five minutes
   agree on, one reading a second, and trusts it once 12 agree. The median used before
   0.27.3 failed when most readings were wrong. Twenty in a row that agree on a new ratio
-  are a change of chainring, followed at once. What it learnt is kept when the trainer
-  reconnects.
+  are a change of gear, followed at once. The D500's guess is seldom that steady after a
+  shift, so since 0.27.7 a bigger chainring is taken when 8 of the last 12 agree on it, and
+  the ring just left when 6 of the last 8 are back on it. The ratio is about 3.25 on the
+  small ring and 2.2 on the big one, checked against a crank sensor on 2026-12-22. What it
+  learnt is kept when the trainer reconnects.
 - **No power while the D500's cranks are stopped** (rider, 2026-12-18). It reports
   30–55 W at 0 rpm while the flywheel spins down, which is not the rider's effort.
   `devices::ftms::CoastingPower` zeroes it once the trainer's cadence has read 0 for

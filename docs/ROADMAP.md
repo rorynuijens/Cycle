@@ -21,7 +21,9 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
   after a reconnect, on 2026-12-26, before a ride with it (rider, 2026-12-26). 0.27.4, a
   lost trainer and unnoticed coasting, on 2026-12-27, before a ride with it (rider,
   2026-12-27). 0.27.5 and 0.27.6 together, as 0.27.6, on 2026-12-30, after a ride with them.
-- **Next:** 0.27.7, the cadence after a change of chainring.
+  0.27.7, the cadence after a change of chainring, also on 2026-12-30, before a ride with it
+  (rider, 2026-12-30).
+- **Next:** 0.27.8, the 3D view's battery use.
 - **Hardware:** the Van Rysel D500 arrived on 2026-12-16 and is the live trainer, over
   Bluetooth. See [decisions/hardware.md](decisions/hardware.md).
 
@@ -40,7 +42,8 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
 | 0.27.4 | after 0.27.3 | A lost trainer comes back during the ride, whatever else is connecting; coasting the trainer does not notice (rider, 2026-12-27) (**shipped** 27 Dec) |
 | 0.27.5 | after 0.27.4 | Smaller memory savings: the 3D world after a ride, silent sound loops, matching synced rides (rider, 2026-12-21); cadence as soon as the rider pedals after a coast (rider, 2026-12-27) (**shipped** 30 Dec, in 0.27.6) |
 | 0.27.6 | after 0.27.5 | Dialogs that stayed in memory; API keys read only when needed; one timer per ride; a question before a new ride replaces one under way (rider, 2026-12-27) (**shipped** 30 Dec) |
-| 0.27.7 | after 0.27.6 | The trainer's cadence after a change of chainring (rider, 2026-12-30) |
+| 0.27.7 | after 0.27.6 | The trainer's cadence after a change of chainring (rider, 2026-12-30) (**shipped** 30 Dec) |
+| 0.27.8 | after 0.27.7 | The 3D view's battery use (rider, 2026-12-30; moved from 0.27.7 the same day) |
 | 0.28.0 | 15 Jan 2027 | Sounds of passing animals, with distance, pan and Doppler; wind that follows riding speed; the FTP check-in says what it is waiting for (rider, 2026-12-26) |
 | 0.29.0 | — | Folded into 0.27.0 (rider, 2026-12-16); later versions keep their numbers and dates |
 | 0.30.0 | 22 Jan 2027 | Spin-down (1c), FIT/TCX course import (3d); power match (1d) dropped (rider, 2026-12-17) |
@@ -343,14 +346,36 @@ rider can't cut it while riding; and a drop while the cadence sensor is connecti
    to start it beside a route, and the route was not saved. `window::ride_guard`, tested in
    the real window (needs a display).
 
-#### 0.27.7: the cadence after a change of chainring
+#### 0.27.7: cadence after a change of chainring
 
-Found on the ride of 2026-12-30, in code older than 0.27.5; not started. The rider shifted to
+**Shipped 2026-12-30**, not yet ridden. Found on the ride of that day, in code older than 0.27.5. The rider shifted to
 the big ring, and the recorded cadence was about 40 % too high (some 145 rpm for a real 105)
 for some three minutes in all. `devices::ftms::TrainerCadence` works cadence out from the
-trainer's speed and the gear it has learnt. It takes a new gear only after 20 readings in a
+trainer's speed and the gear it has learnt. It took a new gear only after 20 readings in a
 row that agree within 6 %, and the D500's own cadence is seldom that steady. The ratio went
 from about 3.27 to 2.3 rpm per km/h, the size of a chainring change.
+
+Built: a bigger chainring is taken when 8 of the last 12 readings agree on it, and the ring the
+rider left is taken again when 6 of the last 8 are back on it. Any other change still needs the
+20 in a row. Replayed on the logs, the average error on that ride goes from 2.3 to 0.9 rpm
+(measured against gears worked out afterwards, as no crank sensor was logged). The shift takes
+some 10 to 15 seconds to follow, longer when the guesses are wild. The ride of 2026-12-22 did have
+a crank sensor: it shows 2.2 on the big ring and 3.25 on the small one. The other three logged
+rides come out the same as before.
+
+#### 0.27.8: the 3D view's battery use
+
+Found on the ride of 2026-12-30, not started. The laptop drew a steady 21–22 W during the ride, against
+about 9 W shortly before it, and the battery went from about 69 % to 17 % in 80 minutes. The
+3D view is the likely cause, not a proven one: the graphics chip's load was not recorded.
+
+- It drew 3840×2400 pixels on a 2560×1600 screen at 133 % scaling, 2.25 times what the
+  screen can show.
+- It asks for a frame at every refresh, and the screen runs at 144 Hz.
+
+To do: measure the power first, then with each change on its own. Limit the view to about 60
+frames a second, and draw no more pixels than the screen has. The rider judges whether it is
+still smooth; the fullscreen work of October 2026 must not be undone.
 
 #### 0.28.0: passing animals, speed wind and the FTP check-in (15 Jan 2027)
 
