@@ -236,7 +236,7 @@ The application assumes familiarity with power-based training concepts: FTP, TSS
 - BlueZ accessible via D-Bus (standard on Fedora, Ubuntu, Arch, and most common distributions)
 - Optional: PipeWire or PulseAudio for the ambient sound; the app records nothing
 - GNOME Secret Service daemon (gnome-keyring or equivalent) for credential storage
-- Network access for Garmin Connect and Intervals.icu sync, AI features, and map tile rendering
+- Network access for Garmin Connect and Intervals.icu sync, AI features, map tile rendering, and the Match Location scenery, which fetches the coast and buildings round a route from © OpenStreetMap contributors
 
 ---
 

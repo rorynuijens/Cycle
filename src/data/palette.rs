@@ -839,6 +839,23 @@ pub const HAIRS: [Swatch; 4] = [
     swatch("red", "Red", hex(0xB0532A)),
 ];
 
+/// Buildings beside the road (the stylized-route skill, §3), picked per building.
+pub const BUILDING_WALLS: [Rgb; 5] = [
+    [0.945, 0.890, 0.784],
+    [0.910, 0.788, 0.651],
+    [0.851, 0.886, 0.925],
+    [0.925, 0.690, 0.565],
+    [0.965, 0.945, 0.900],
+];
+pub const BUILDING_ROOFS: [Rgb; 3] = [
+    [0.784, 0.333, 0.239],
+    [0.549, 0.369, 0.345],
+    [0.361, 0.420, 0.478],
+];
+pub const BUILDING_FLAT_ROOF: Rgb = [0.700, 0.680, 0.650];
+pub const BUILDING_PLINTH: Rgb = [0.560, 0.530, 0.500];
+pub const BUILDING_GLASS: Rgb = [0.270, 0.420, 0.560];
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -63,3 +63,17 @@ colour rules.
   from behind.
 - Settings store swatch names, and an unknown name falls back to the default.
 - The ghost keeps its pale colours but takes the rider's hair style.
+
+## Map data for Match Location (2026-12-30, awaiting review)
+
+The rider saw trial renders and asked for this to be built, which reverses the 15 October
+"no map data" decision **for Match Location only**. Every other scenery stays map-free.
+
+- The coastline and building outlines come from OpenStreetMap through Overpass, fetched
+  once per route and kept in `<data dir>/maps/`. Only boxes round the route are sent,
+  rounded outwards to 0.001°.
+- Buildings are low-poly, in the world's own style (`data/buildings.rs`). A height the map
+  does not give is made up. The sea lies on the side the real coast does.
+- Scenery only: road, distance, elevation and resistance are untouched.
+- Credit "© OpenStreetMap contributors" in the About dialog and on the scenery row.
+- tile.openstreetmap.org is still never prefetched.

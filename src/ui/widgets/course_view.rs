@@ -1472,7 +1472,15 @@ impl Inner {
         let weak = Rc::downgrade(this);
         glib::spawn_future_local(async move {
             let built = gtk::gio::spawn_blocking(move || {
-                let mut scene = CourseScene::build(&route, scenery);
+                // Match Location draws the real shore and buildings; without
+                // a map (offline, say) it is the land alone.
+                let map = (scenery == biome::Scenery::Location)
+                    .then(|| crate::ai::osm::map_for(&route.points))
+                    .flatten();
+                let mut scene = match &map {
+                    Some(map) => CourseScene::build_mapped(&route, scenery, map),
+                    None => CourseScene::build(&route, scenery),
+                };
                 if let Some(scene) = scene.as_mut() {
                     scene.add_signs(&signs);
                 }

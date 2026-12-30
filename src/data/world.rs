@@ -11,6 +11,7 @@
 
 use crate::data::biome::{Biome, BiomeMap, LandRules, Relief, WaterKind};
 use crate::data::course3d::RoadPoint;
+use crate::data::mapdata::Placer;
 
 /// What covers the land at a place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -129,6 +130,28 @@ pub struct World {
     /// Which biome is where, once the look is decided; until then the
     /// land is the countryside's.
     biomes: Option<BiomeMap>,
+    /// The real shore, where a map was given.
+    shore: Option<Shore>,
+}
+
+/// Where the real sea lies beside the road.
+#[derive(Debug, Clone, PartialEq)]
+struct Shore {
+    /// Every [`SHORE_STEP_M`] of route: how far off the sea starts, to the
+    /// right (negative: left); `None` where no coast is near.
+    off: Vec<Option<f32>>,
+    /// The road's line with its distances, in square cells.
+    line: std::collections::HashMap<(i64, i64), Vec<Segment>>,
+}
+
+/// A stretch of road: start `x` and `z`, its run in each, and distance along.
+type Segment = (f32, f32, f32, f32, f32);
+
+const SHORE_STEP_M: f32 = 50.0;
+const SHORE_CELL_M: f32 = 100.0;
+
+fn shore_cell(v: f32) -> i64 {
+    (v / SHORE_CELL_M).floor() as i64
 }
 
 impl World {
@@ -220,6 +243,7 @@ impl World {
             along,
             left,
             biomes: None,
+            shore: None,
         }
     }
 
@@ -398,22 +422,103 @@ impl World {
         }
     }
 
-    /// The land `h` brought down to a beach on the sea side of the road.
-    fn shore(&self, h: f32, base: f32, x: f32, z: f32, from_road: f32) -> f32 {
-        if !self.sea_side(x, z) {
-            return h;
+    /// Lay the sea where `coast` says it is, seen from the road.
+    pub fn set_shore(&mut self, road: &[RoadPoint], coast: &[Vec<(f64, f64)>], placer: &Placer) {
+        let mut off: Vec<Option<f32>> = Vec::new();
+        for line in coast {
+            for w in line.windows(2) {
+                // Coastline nodes can be far apart: walk each stretch.
+                let metres = (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1) * 111_000.0;
+                let steps = (metres / 20.0).ceil().clamp(1.0, 500.0) as usize;
+                for k in 0..=steps {
+                    let t = k as f64 / steps as f64;
+                    let p = (
+                        w[0].0 + (w[1].0 - w[0].0) * t,
+                        w[0].1 + (w[1].1 - w[0].1) * t,
+                    );
+                    let Some((along, right)) = placer.place(p) else {
+                        continue;
+                    };
+                    let i = (along / SHORE_STEP_M).max(0.0) as usize;
+                    if off.len() <= i {
+                        off.resize(i + 1, None);
+                    }
+                    if off[i].is_none_or(|o| right.abs() < o.abs()) {
+                        off[i] = Some(right);
+                    }
+                }
+            }
         }
-        lerp(
-            h,
-            base - BEACH_DROP_M,
-            smoothstep(SEA_FROM_M - 50.0, SEA_FROM_M - 10.0, from_road),
-        )
+        let mut cells: std::collections::HashMap<(i64, i64), Vec<_>> = Default::default();
+        for w in road.windows(2) {
+            let (a, b) = (w[0].pos, w[1].pos);
+            cells
+                .entry((shore_cell(a[0]), shore_cell(a[2])))
+                .or_default()
+                .push((a[0], a[2], b[0] - a[0], b[2] - a[2], w[0].distance_m));
+        }
+        self.shore = Some(Shore { off, line: cells });
     }
 
-    /// Whether the sea lies this side of the road at `(x, z)`: one side,
-    /// seeded, for the whole ride, as a coast road runs.
-    fn sea_side(&self, x: f32, z: f32) -> bool {
-        self.left_of_road(x, z) == (splitmix(self.seed ^ 0x5EA) & 1 == 0)
+    /// How far off the sea starts at `(x, z)`, if it is this side of the road.
+    fn sea_from(&self, x: f32, z: f32) -> Option<f32> {
+        let Some(shore) = &self.shore else {
+            let side = self.left_of_road(x, z) == (splitmix(self.seed ^ 0x5EA) & 1 == 0);
+            return side.then_some(SEA_FROM_M);
+        };
+        // The nearest road, ring by ring; of passes about as near, the first.
+        let (ci, cj) = (shore_cell(x), shore_cell(z));
+        let mut found: Vec<(f32, f32, bool)> = Vec::new();
+        let mut last_ring = 3_i64;
+        let mut n = 0;
+        while n <= last_ring {
+            for i in -n..=n {
+                for j in -n..=n {
+                    if i.abs().max(j.abs()) != n {
+                        continue;
+                    }
+                    for &(ax, az, dx, dz, d) in
+                        shore.line.get(&(ci + i, cj + j)).into_iter().flatten()
+                    {
+                        let dist = (x - ax).hypot(z - az);
+                        // Right of travel is (−dz, dx).
+                        let right = (x - ax) * -dz + (z - az) * dx > 0.0;
+                        found.push((dist, d, right));
+                    }
+                }
+            }
+            if !found.is_empty() {
+                last_ring = last_ring.min(n + 1);
+            }
+            n += 1;
+        }
+        let best = found.iter().map(|f| f.0).fold(f32::MAX, f32::min);
+        let (along, right) = found
+            .into_iter()
+            .filter(|f| f.0 <= best + 30.0)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            // Far out, the coarse grid's answer is close enough.
+            .map_or_else(
+                || (self.road_along(x, z), !self.left_of_road(x, z)),
+                |f| (f.1, f.2),
+            );
+        let off = (*shore.off.get((along / SHORE_STEP_M).max(0.0) as usize)?)?;
+        // Never so near that the sea reaches the road's own banks.
+        ((off > 0.0) == right).then(|| off.abs().clamp(16.0, 250.0))
+    }
+
+    /// The land `h` brought down to a beach on the sea side of the road.
+    fn shore(&self, h: f32, base: f32, x: f32, z: f32, from_road: f32) -> f32 {
+        let Some(sea) = self.sea_from(x, z) else {
+            return h;
+        };
+        // With no map the beach is the wide one the world has always had.
+        let (from, to) = if self.shore.is_some() {
+            (sea - 14.0, sea - 3.0)
+        } else {
+            (sea - 50.0, sea - 10.0)
+        };
+        lerp(h, base - BEACH_DROP_M, smoothstep(from, to, from_road))
     }
 
     /// Open water at `(x, z)`, if its biome has any there: its flat level
@@ -435,7 +540,7 @@ impl World {
         let rules = self.biomes.as_ref()?;
         let rules = &rules.dominant_at(x, z).def().land;
         match rules.water {
-            WaterKind::Sea if from_road > SEA_FROM_M && self.sea_side(x, z) => {
+            WaterKind::Sea if self.sea_from(x, z).is_some_and(|s| from_road > s) => {
                 Some((base - SEA_DROP_M, AreaKind::Water))
             }
             WaterKind::Pools
@@ -456,7 +561,9 @@ impl World {
     /// Sand at `(x, z)`: the beach before the sea, the ring round an oasis.
     fn sand_at(&self, x: f32, z: f32, rules: &LandRules, from_road: f32) -> bool {
         match rules.water {
-            WaterKind::Sea => from_road > SEA_FROM_M - 40.0 && self.sea_side(x, z),
+            WaterKind::Sea => self
+                .sea_from(x, z)
+                .is_some_and(|s| from_road > s - if self.shore.is_some() { 10.0 } else { 40.0 }),
             WaterKind::Oasis => {
                 from_road > OASIS_FROM_M - 20.0
                     && fbm(self.seed ^ 0x0A51, x, z, 160.0, 2) > OASIS_SAND

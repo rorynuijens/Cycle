@@ -15,6 +15,8 @@
 //! road, never the other way round.
 
 use crate::data::biome::{self, BiomeDef, BiomeMap, Scenery};
+use crate::data::buildings;
+use crate::data::mapdata::{MapData, Placer};
 use crate::data::palette::Palette;
 use crate::data::props::{Prop, Shape};
 use crate::data::roadway;
@@ -535,6 +537,20 @@ impl CourseScene {
     /// Build the world, with the land shaped by `terrain` — any height for
     /// any scene position — instead of the world's own hills.
     pub fn build_from(route: &Route, terrain: Option<Terrain>, scenery: Scenery) -> Option<Self> {
+        Self::build_all(route, terrain, scenery, None)
+    }
+
+    /// Build the world with the real shore and buildings from `map`.
+    pub fn build_mapped(route: &Route, scenery: Scenery, map: &MapData) -> Option<Self> {
+        Self::build_all(route, None, scenery, Some(map))
+    }
+
+    fn build_all(
+        route: &Route,
+        terrain: Option<Terrain>,
+        scenery: Scenery,
+        map: Option<&MapData>,
+    ) -> Option<Self> {
         let road = track::lay(route);
         if road.len() < 2 {
             return None;
@@ -543,6 +559,10 @@ impl CourseScene {
         let mut world = World::new(&road);
         let look = look_for(&road, route.points[0].lat, &world, scenery);
         world.set_biomes(look.biomes.clone());
+        let placer = map.map(|_| Placer::new(&route.points));
+        if let (Some(map), Some(placer)) = (map, &placer) {
+            world.set_shore(&road, &map.coast, placer);
+        }
         let own = |x: f32, z: f32| Some(world.height(x, z));
         let terrain = terrain.unwrap_or(&own);
         let mut props = Vec::new();
@@ -559,6 +579,9 @@ impl CourseScene {
         );
         mesh.extend(roadway::ridden_mesh(&drawn));
         mesh.extend(finish::arch(&road));
+        if let (Some(map), Some(placer)) = (map, &placer) {
+            add_buildings(&road, &world, map, placer, &mut mesh, &mut props);
+        }
         let length = road.last().map_or(0.0, |p| p.distance_m);
         let segments = if scenery == Scenery::Mixed {
             biome::mix_segments(world.seed(), length)
@@ -638,6 +661,114 @@ impl CourseScene {
         let t = k - k.floor();
         std::array::from_fn(|b| lerp(self.lands[i][b], self.lands[j][b], t))
     }
+}
+
+/// No building stands closer to the road's line than this.
+const BUILDING_CLEAR_M: f32 = 7.0;
+/// Windows and doors only this close to the road: further off they can't be seen.
+const BUILDING_DETAIL_M: f32 = 180.0;
+
+/// A building's centre and the ground it clears.
+type Taken = (f32, f32, f32);
+
+/// The map's buildings, each set beside the drawn road as it stands beside the
+/// real one, and the props that would grow through them cleared away.
+fn add_buildings(
+    road: &[RoadPoint],
+    world: &World,
+    map: &MapData,
+    placer: &Placer,
+    mesh: &mut Mesh,
+    props: &mut Vec<Prop>,
+) {
+    const CELL_M: f32 = 40.0;
+    let cell = |v: f32| (v / CELL_M).floor() as i64;
+    let mut roadside: std::collections::HashMap<(i64, i64), Vec<(f32, f32)>> = Default::default();
+    for d in (0..).map(|i| road[0].distance_m + i as f32 * 4.0) {
+        let Some(p) = position_at(road, d) else { break };
+        roadside
+            .entry((cell(p[0]), cell(p[2])))
+            .or_default()
+            .push((p[0], p[2]));
+        if d >= road[road.len() - 1].distance_m {
+            break;
+        }
+    }
+    // Centre and clear radius of every building placed, by cell.
+    let mut taken: std::collections::HashMap<(i64, i64), Vec<Taken>> = Default::default();
+    for (n, (outline, height)) in map.buildings.iter().enumerate() {
+        let Some((along, right, corners)) = placer.shape(outline) else {
+            continue;
+        };
+        // The road's heading over a stretch, so that one kink in it does not
+        // swing a building that stands far off.
+        let (Some(at), Some(back), Some(on)) = (
+            position_at(road, along),
+            position_at(road, along - 40.0),
+            position_at(road, along + 40.0),
+        ) else {
+            continue;
+        };
+        let (fx, fz) = (on[0] - back[0], on[2] - back[2]);
+        let len = fx.hypot(fz);
+        if len.is_nan() || len <= 1.0 {
+            continue;
+        }
+        let (fx, fz) = (fx / len, fz / len);
+        // Right of travel is (−fz, fx).
+        let ring: Vec<(f32, f32)> = corners
+            .iter()
+            .map(|&(f, r)| {
+                let (f, r) = (f, right + r);
+                (at[0] + fx * f - fz * r, at[2] + fz * f + fx * r)
+            })
+            .collect();
+        let k = ring.len() as f32;
+        let c = ring
+            .iter()
+            .fold((0.0, 0.0), |s, p| (s.0 + p.0 / k, s.1 + p.1 / k));
+        let r = ring
+            .iter()
+            .map(|p| (p.0 - c.0).hypot(p.1 - c.1))
+            .fold(0.0, f32::max);
+        // A larger one is an outline that broke apart where the road bends.
+        if !(r > 0.0 && r < 60.0) {
+            continue;
+        }
+        let reach = r + BUILDING_CLEAR_M;
+        let steps = (reach / CELL_M).ceil() as i64;
+        let on_road = (-steps..=steps).any(|i| {
+            (-steps..=steps).any(|j| {
+                roadside
+                    .get(&(cell(c.0) + i, cell(c.1) + j))
+                    .is_some_and(|v| v.iter().any(|p| (p.0 - c.0).hypot(p.1 - c.1) < reach))
+            })
+        });
+        if on_road {
+            continue;
+        }
+        // Stood on the lowest ground under it, so no corner hangs in the air.
+        let y = ring
+            .iter()
+            .map(|p| world.height(p.0, p.1))
+            .fold(f32::MAX, f32::min);
+        let near = right.abs() < BUILDING_DETAIL_M;
+        mesh.extend(buildings::mesh(&ring, y, *height, splitmix(n as u64), near));
+        taken
+            .entry((cell(c.0), cell(c.1)))
+            .or_default()
+            .push((c.0, c.1, r + 2.0));
+    }
+    props.retain(|p| {
+        let (x, z) = (p.pos[0], p.pos[2]);
+        !(-2..=2).any(|i| {
+            (-2..=2).any(|j| {
+                taken
+                    .get(&(cell(x) + i, cell(z) + j))
+                    .is_some_and(|v| v.iter().any(|b| (b.0 - x).hypot(b.1 - z) < b.2))
+            })
+        })
+    });
 }
 
 /// Clears every solid prop off the ground the encounters' animals cross:

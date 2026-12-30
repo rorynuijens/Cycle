@@ -97,6 +97,10 @@ pub fn install(
         let sounds = crate::audio::beds::credits();
         let sounds: Vec<&str> = sounds.iter().map(String::as_str).collect();
         dialog.add_credit_section(Some("Sounds"), &sounds);
+        dialog.add_credit_section(
+            Some("Map data"),
+            &["© OpenStreetMap contributors (ODbL) https://www.openstreetmap.org/copyright"],
+        );
         dialog.present(Some(&window_for_about));
     });
     app.add_action(&about_action);

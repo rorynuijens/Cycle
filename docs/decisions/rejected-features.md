@@ -35,7 +35,8 @@ different justification. Each entry gives the date and, where one was given, the
 
 ## 3D world
 
-- **Real-world map data for the 3D world:** OpenStreetMap, terrain tiles, satellite photos
+- **Real-world map data for the 3D world** (except Match Location since 2026-12-30, see
+  3d-world.md)**:** OpenStreetMap, terrain tiles, satellite photos
   (2026-10-15). The world is made up, seeded from the GPX file.
 - **Outlines of any kind** on the 3D world (2026-10-22). The black ones were "jarring".
 - **Mist** as a weather type (2026-11-07).

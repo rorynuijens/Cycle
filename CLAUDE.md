@@ -842,8 +842,10 @@ fn import_workout_file(path: &Path) -> anyhow::Result<Workout> {
 ### 5.4 Network / API
 
 ```rust
-// The app talks to three services, all from ai/, all with keys from data::keystore:
+// The app talks to four services, all from ai/. Three use keys from data::keystore:
 //   Anthropic (ai/coach.rs), Intervals.icu (ai/intervals.rs), Garmin Connect (ai/garmin.rs).
+// OpenStreetMap's Overpass servers (ai/osm.rs) take no key and are sent only the boxes
+// round a route whose scenery is Match Location.
 // Never embed a secret in the binary; every key is the rider's own, typed into Preferences.
 // Garmin's personal key is exchanged for a short-lived access token: keep the token in
 // memory only, and never log a key or token — tracing::debug!("Token acquired (not logged)")
