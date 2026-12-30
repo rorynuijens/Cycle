@@ -22,8 +22,9 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
   lost trainer and unnoticed coasting, on 2026-12-27, before a ride with it (rider,
   2026-12-27). 0.27.5 and 0.27.6 together, as 0.27.6, on 2026-12-30, after a ride with them.
   0.27.7, the cadence after a change of chainring, also on 2026-12-30, before a ride with it
-  (rider, 2026-12-30).
-- **Next:** 0.27.8, the 3D view's battery use.
+  (rider, 2026-12-30). 0.27.8, the 3D view's battery use, the same day, after the rider's
+  review in the app.
+- **Next:** 0.28.0, passing animals, speed wind and the FTP check-in.
 - **Hardware:** the Van Rysel D500 arrived on 2026-12-16 and is the live trainer, over
   Bluetooth. See [decisions/hardware.md](decisions/hardware.md).
 
@@ -43,7 +44,7 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
 | 0.27.5 | after 0.27.4 | Smaller memory savings: the 3D world after a ride, silent sound loops, matching synced rides (rider, 2026-12-21); cadence as soon as the rider pedals after a coast (rider, 2026-12-27) (**shipped** 30 Dec, in 0.27.6) |
 | 0.27.6 | after 0.27.5 | Dialogs that stayed in memory; API keys read only when needed; one timer per ride; a question before a new ride replaces one under way (rider, 2026-12-27) (**shipped** 30 Dec) |
 | 0.27.7 | after 0.27.6 | The trainer's cadence after a change of chainring (rider, 2026-12-30) (**shipped** 30 Dec) |
-| 0.27.8 | after 0.27.7 | The 3D view's battery use (rider, 2026-12-30; moved from 0.27.7 the same day) |
+| 0.27.8 | after 0.27.7 | The 3D view's battery use (rider, 2026-12-30; moved from 0.27.7 the same day) (**shipped** 30 Dec) |
 | 0.28.0 | 15 Jan 2027 | Sounds of passing animals, with distance, pan and Doppler; wind that follows riding speed; the FTP check-in says what it is waiting for (rider, 2026-12-26) |
 | 0.29.0 | — | Folded into 0.27.0 (rider, 2026-12-16); later versions keep their numbers and dates |
 | 0.30.0 | 22 Jan 2027 | Spin-down (1c), FIT/TCX course import (3d); power match (1d) dropped (rider, 2026-12-17) |
@@ -365,8 +366,8 @@ rides come out the same as before.
 
 #### 0.27.8: the 3D view's battery use
 
-Found on the ride of 2026-12-30. **Built**, reviewed by the rider in the app and measured
-on battery (2026-12-30); not released yet. The laptop drew a steady 21–22 W during the ride, against
+Found on the ride of 2026-12-30. **Shipped 2026-12-30**, reviewed by the rider in the
+app and measured on battery. The laptop drew a steady 21–22 W during the ride, against
 about 9 W shortly before it, and the battery went from about 69 % to 17 % in 80 minutes. The
 3D view is the likely cause, not a proven one: the graphics chip's load was not recorded.
 
