@@ -388,7 +388,7 @@ const SPIN_DOWN_RATE: f32 = 0.4;
 /// The power limit is absolute. One relative to the power before would also catch a rider
 /// easing off to half the target after an interval, whose speed falls for 20 seconds.
 #[derive(Debug, Default)]
-pub struct SpinDown {
+struct SpinDown {
     run: Option<SpinDownRun>,
 }
 
@@ -467,6 +467,20 @@ pub struct CoastingPower {
 }
 
 impl CoastingPower {
+    /// Whether the rider is pedalling although the trainer reports 0 rpm, given the power
+    /// passed on for the packet: more than a flywheel can make up by itself, or any at all
+    /// once it has sped up.
+    fn is_driven(&self, power_watts: Option<u32>) -> bool {
+        self.cadence_is_real
+            && power_watts.is_some_and(|w| w > SPIN_DOWN_MAX_W || (w > 0 && self.pushing))
+    }
+
+    /// The flywheel is spinning down again: a push has to be seen anew.
+    fn end_push(&mut self) {
+        self.pushing = false;
+        self.lowest_speed_kmh = None;
+    }
+
     /// The power to pass on for one packet, given the trainer's `reported_cadence`,
     /// `power_watts` and `speed_kmh`, arriving at `now`. Never invents a reading: `None` stays `None`.
     pub fn update(
@@ -501,6 +515,58 @@ impl CoastingPower {
             power_watts.map(|_| 0)
         } else {
             power_watts
+        }
+    }
+}
+
+/// Power and cadence of one packet, made fit to record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrainerEffort {
+    pub power_watts: Option<u32>,
+    pub cadence_rpm: Option<u32>,
+    /// The flywheel is spinning down by itself, whatever the trainer reported.
+    pub spinning_down: bool,
+}
+
+/// Puts the rules for a trainer's own power and cadence together, for one connection.
+#[derive(Debug, Default)]
+pub struct EffortFilter {
+    coasting: CoastingPower,
+    spin_down: SpinDown,
+}
+
+impl EffortFilter {
+    /// The effort to pass on for one packet arriving at `now`. `cadence` is what has been
+    /// learnt about this trainer, which outlives the connection. A value the trainer did not
+    /// send stays `None`.
+    pub fn update(
+        &mut self,
+        data: &IndoorBikeData,
+        cadence: &mut TrainerCadence,
+        now: Instant,
+    ) -> TrainerEffort {
+        let spinning_down = self.spin_down.update(data.power_watts, data.speed_kmh, now);
+        // A coast the trainer has not noticed is taken as the 0 rpm it should have sent.
+        let reported = data
+            .cadence_rpm
+            .map(|rpm| if spinning_down { 0 } else { rpm });
+        if spinning_down {
+            self.coasting.end_push();
+        }
+        let power_watts = self
+            .coasting
+            .update(reported, data.power_watts, data.speed_kmh, now);
+        let steadied = cadence.update(reported, data.speed_kmh, now);
+        // And the 0 rpm it goes on sending while the rider pedals again is not one.
+        let cadence_rpm = if reported == Some(0) && self.coasting.is_driven(power_watts) {
+            cadence.at_speed(data.speed_kmh).or(steadied)
+        } else {
+            steadied
+        };
+        TrainerEffort {
+            power_watts,
+            cadence_rpm,
+            spinning_down,
         }
     }
 }
@@ -603,10 +669,14 @@ impl TrainerCadence {
                 self.learnt = Some(ratio);
             }
         }
-        let Some(ratio) = self.learnt else {
-            return Some(reported);
-        };
-        Some(((ratio * speed).round() as u32).min(MAX_PLAUSIBLE_CADENCE_RPM))
+        self.at_speed(speed_kmh).or(Some(reported))
+    }
+
+    /// The cadence that turns the flywheel at `speed_kmh`, or `None` while the ratio is not
+    /// known. Only for a rider known to be pedalling: a coasting flywheel turns no cranks.
+    fn at_speed(&self, speed_kmh: Option<f32>) -> Option<u32> {
+        let speed = speed_kmh.filter(|s| *s >= RATIO_MIN_SPEED_KMH)?;
+        Some(((self.learnt? * speed).round() as u32).min(MAX_PLAUSIBLE_CADENCE_RPM))
     }
 
     /// When the last [`GEAR_SAMPLES`] ratios agree with one another and have moved off the
@@ -1151,6 +1221,121 @@ mod tests {
             cp.update(Some(0), None, None, start + Duration::from_secs(1)),
             None
         );
+    }
+
+    /// Feed the whole filter (reported cadence, power, speed) once a second, after a warm-up
+    /// at 3.28 rpm per km/h, and return the (power, cadence) passed on.
+    fn effort(rows: &[(u32, u32, f32)]) -> Vec<(u32, u32)> {
+        let start = Instant::now();
+        let mut filter = EffortFilter::default();
+        let mut cadence = TrainerCadence::default();
+        let warm_up = [(82, 97, 25.0); 20];
+        warm_up
+            .iter()
+            .chain(rows)
+            .enumerate()
+            .map(|(i, &(rpm, power, speed))| {
+                let data = IndoorBikeData {
+                    cadence_rpm: Some(rpm),
+                    power_watts: Some(power),
+                    speed_kmh: Some(speed),
+                    ..Default::default()
+                };
+                let at = start + Duration::from_secs(i as u64);
+                let out = filter.update(&data, &mut cadence, at);
+                (out.power_watts.unwrap(), out.cadence_rpm.unwrap())
+            })
+            .skip(warm_up.len())
+            .collect()
+    }
+
+    #[test]
+    fn should_give_a_cadence_as_soon_as_the_rider_pedals_after_a_coast() {
+        // Session 34, seconds 2119–2129: the D500 said 0 rpm for seven seconds of pedalling.
+        let push = [
+            (0, 0, 9.18),
+            (0, 0, 7.72),
+            (0, 0, 6.07),
+            (0, 63, 10.52),
+            (0, 136, 15.62),
+            (0, 111, 18.23),
+            (0, 79, 18.80),
+            (0, 100, 18.87),
+            (0, 96, 19.22),
+            (0, 99, 19.75),
+            (70, 146, 21.43),
+        ];
+        assert_eq!(
+            effort(&push),
+            [
+                (0, 0),
+                (0, 0),
+                (0, 0),
+                (63, 35),
+                (136, 51),
+                (111, 60),
+                (79, 62),
+                (100, 62),
+                (96, 63),
+                (99, 65),
+                (146, 70)
+            ]
+        );
+    }
+
+    #[test]
+    fn should_give_no_cadence_for_phantom_power_during_a_coast() {
+        let coast = [
+            (0, 55, 24.0),
+            (0, 55, 23.4),
+            (0, 48, 22.8),
+            (0, 55, 22.2),
+            (0, 50, 21.6),
+        ];
+        assert!(effort(&coast).iter().all(|&(_, rpm)| rpm == 0));
+        // One watt more than a flywheel makes up is the rider.
+        assert_eq!(effort(&[(0, 56, 25.0)]), [(56, 82)]);
+    }
+
+    #[test]
+    fn should_bridge_a_second_of_no_cadence_in_the_middle_of_an_effort() {
+        // Session 29, second 258, with 115 W in it.
+        let ride = [(82, 97, 25.0), (0, 115, 25.0), (82, 97, 25.0)];
+        assert_eq!(effort(&ride), [(97, 82), (115, 82), (97, 82)]);
+    }
+
+    #[test]
+    fn should_read_zero_again_when_a_push_ends_in_a_coast_nobody_noticed() {
+        // The trainer never sends the 0 W that ends a push: only the slowing flywheel does.
+        let ride = [
+            (0, 0, 20.0),
+            (0, 90, 22.0),
+            (0, 40, 21.5),
+            (0, 40, 20.5),
+            (0, 40, 19.5),
+            (0, 40, 18.5),
+            (0, 40, 17.5),
+        ];
+        let out = effort(&ride);
+        assert_eq!(out[1], (90, 72));
+        assert_eq!(out[5..], [(0, 0), (0, 0)]);
+    }
+
+    #[test]
+    fn should_not_invent_a_cadence_for_a_trainer_that_only_ever_sends_zero() {
+        let mut filter = EffortFilter::default();
+        let mut cadence = TrainerCadence::default();
+        let start = Instant::now();
+        for s in 0..30 {
+            let data = IndoorBikeData {
+                cadence_rpm: Some(0),
+                power_watts: Some(200),
+                speed_kmh: Some(30.0),
+                ..Default::default()
+            };
+            let out = filter.update(&data, &mut cadence, start + Duration::from_secs(s));
+            assert_eq!((out.power_watts, out.cadence_rpm), (Some(200), Some(0)));
+        }
     }
 
     /// Feed `SpinDown` (power, speed) once a second and return what it said each time.

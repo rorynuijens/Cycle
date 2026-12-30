@@ -10,6 +10,9 @@ pub mod startup_error;
 pub mod widgets;
 pub mod window;
 
+#[cfg(test)]
+mod leak_tests;
+
 /// App-wide stylesheet defining the `display` typography class from the
 /// CLAUDE.md §1.5 type scale (hero numbers, e.g. live power), which libadwaita
 /// itself does not ship, plus the three cockpit classes above it.
@@ -332,9 +335,38 @@ pub fn spawn_write<F, Fut>(
     });
 }
 
+/// Which ride a page's one-second timer belongs to.
+///
+/// "Is a ride under way" is one flag for every ride, so a second ride raises it again
+/// before the first one's timer has seen it drop, and both would go on ticking.
+#[derive(Clone, Default)]
+pub struct RideTurn(std::rc::Rc<std::cell::Cell<u64>>);
+
+impl RideTurn {
+    /// Start a ride: every earlier one's turn is over. The answer says whether this one's
+    /// still is not.
+    pub fn take(&self) -> impl Fn() -> bool {
+        let mine = self.0.get().wrapping_add(1);
+        self.0.set(mine);
+        let now = std::rc::Rc::clone(&self.0);
+        move || now.get() == mine
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn should_end_the_turn_of_a_ride_when_the_next_one_starts() {
+        let turn = RideTurn::default();
+        let first = turn.take();
+        assert!(first());
+        // A clone is the same turn: the page hands them to closures.
+        let second = turn.clone().take();
+        assert!(!first());
+        assert!(second());
+    }
 
     // ── Calling a callback a widget holds inside itself ───────────────────────
 

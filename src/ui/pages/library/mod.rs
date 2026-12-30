@@ -5,7 +5,7 @@
 //! screen rather than several trying to patch it.
 
 mod detail;
-mod editor;
+pub(crate) mod editor;
 mod filter;
 mod routes;
 // The calendar's scheduling picker reuses this module's row helpers rather than

@@ -315,6 +315,8 @@ pub struct RoutePlayerPage {
     shift_cb: ButtonCb,
     pub last_readings: Rc<RefCell<ReadingsTracker>>,
     end_cb: ButtonCb,
+    /// Ends the ride as the End button does, once that has been confirmed.
+    finish_cb: ButtonCb,
     pause_cb: ButtonCb,
     /// Current distance_m for the playhead marker on the chart.
     playhead_dist: Rc<Cell<f32>>,
@@ -326,6 +328,8 @@ pub struct RoutePlayerPage {
     live_session: RefCell<Option<Rc<RefCell<Session>>>>,
     /// The compact window, while it is open. Fed from this page's tick.
     overlay: Rc<RefCell<Option<RideOverlay>>>,
+    /// Whose turn the one-second timer is.
+    turn: crate::ui::RideTurn,
     /// Builds and opens the overlay; installed by [`attach_overlay`], which is
     /// the only place that knows the application and the database.
     overlay_cb: ButtonCb,
@@ -819,11 +823,13 @@ impl RoutePlayerPage {
             shift_cb,
             last_readings: Rc::new(RefCell::new(ReadingsTracker::default())),
             end_cb,
+            finish_cb: Rc::new(RefCell::new(None)),
             pause_cb,
             playhead_dist,
             ele_pts: ele_pts_rc,
             live_session: RefCell::new(None),
             overlay: Rc::new(RefCell::new(None)),
+            turn: crate::ui::RideTurn::default(),
             overlay_cb: Rc::new(RefCell::new(None)),
         }
     }
@@ -878,6 +884,11 @@ impl RoutePlayerPage {
     /// Whether the compact overlay window is open.
     pub fn overlay_is_open(&self) -> bool {
         self.overlay.borrow().is_some()
+    }
+
+    /// End the ride under way without asking: saved, with its summary shown.
+    pub fn end_ride(&self) {
+        crate::ui::call_reload(&self.finish_cb);
     }
 
     /// Close the overlay if it is open, and forget it.
@@ -1009,6 +1020,15 @@ impl RoutePlayerPage {
         }
 
         root.add_controller(controller);
+    }
+
+    /// Whether the last ride started here has recorded anything. Says nothing about whether
+    /// it is still going.
+    pub fn has_recorded(&self) -> bool {
+        self.live_session
+            .borrow()
+            .as_ref()
+            .is_some_and(|s| !s.borrow().data_points.is_empty())
     }
 
     /// A snapshot of the ride in progress, or `None` when no route ride is
@@ -1161,6 +1181,13 @@ impl RoutePlayerPage {
         self.course_view.set_route(route, look);
     }
 
+    /// The ride is over and the rider has gone to another page: save it if the
+    /// finished card was never answered, and let go of its 3D world. Shows the
+    /// summary when it saves, so not to be called while the page is changing.
+    pub fn leave_ride(&self) {
+        self.course_view.leave();
+    }
+
     /// The ghost of the saved route `route_id`, if that is the ride under
     /// way — a ghost that took a while to load for a ride since replaced is
     /// dropped. Raced when `race`; kept either way, to tell whether this
@@ -1204,6 +1231,10 @@ impl RoutePlayerPage {
         on_complete: impl Fn(Session) + 'static,
         timer_alive: Rc<Cell<bool>>,
     ) {
+        // A ride this one replaces has its timer stopped, and its overlay closed here: that
+        // timer must not touch the page again.
+        page.close_overlay();
+        let my_turn = page.turn.take();
         timer_alive.set(true);
         let on_complete: Rc<dyn Fn(Session)> = Rc::new(on_complete);
         let completed = Rc::new(Cell::new(false));
@@ -1357,13 +1388,27 @@ impl RoutePlayerPage {
         // ── End Ride ─────────────────────────────────────────────────────────
         {
             let end_btn = page.end_btn.clone();
-            let session_end = Rc::clone(&session);
-            let on_complete_end = Rc::clone(&on_complete);
-            let completed_end = Rc::clone(&completed);
-            let timer_alive_end = Rc::clone(&timer_alive);
-            let paused_time_end = Rc::clone(&paused_time);
-            let cmd_tx_end = cmd_tx.clone();
-            let sim_capable_end = Rc::clone(&sim_capable);
+            let finish: Rc<dyn Fn()> = {
+                let session = Rc::clone(&session);
+                let on_complete = Rc::clone(&on_complete);
+                let completed = Rc::clone(&completed);
+                let timer_alive = Rc::clone(&timer_alive);
+                let paused_time = Rc::clone(&paused_time);
+                let cmd_tx = cmd_tx.clone();
+                let sim_capable = Rc::clone(&sim_capable);
+                Rc::new(move || {
+                    if completed.replace(true) {
+                        return;
+                    }
+                    timer_alive.set(false);
+                    let _ = cmd_tx.try_send(route_engine::release_command(sim_capable.get()));
+                    let mut sess = session.borrow().clone();
+                    let now = chrono::Utc::now();
+                    sess.ended_at = Some(now - paused_time.borrow().total(now));
+                    on_complete(sess);
+                })
+            };
+            *page.finish_cb.borrow_mut() = Some(Rc::clone(&finish));
             *page.end_cb.borrow_mut() = Some(Rc::new(move || {
                 let dialog = adw::AlertDialog::builder()
                     .heading("End Ride?")
@@ -1375,23 +1420,10 @@ impl RoutePlayerPage {
                 dialog.set_default_response(Some("cancel"));
                 dialog.set_close_response("cancel");
 
-                let session_r = Rc::clone(&session_end);
-                let on_complete_r = Rc::clone(&on_complete_end);
-                let completed_r = Rc::clone(&completed_end);
-                let timer_r = Rc::clone(&timer_alive_end);
-                let paused_time_r = Rc::clone(&paused_time_end);
-                let cmd_tx_r = cmd_tx_end.clone();
-                let sim_capable_r = Rc::clone(&sim_capable_end);
+                let finish = Rc::clone(&finish);
                 dialog.connect_response(None, move |_, resp| {
-                    if resp == "end" && !completed_r.get() {
-                        completed_r.set(true);
-                        timer_r.set(false);
-                        let _ =
-                            cmd_tx_r.try_send(route_engine::release_command(sim_capable_r.get()));
-                        let mut sess = session_r.borrow().clone();
-                        let now = chrono::Utc::now();
-                        sess.ended_at = Some(now - paused_time_r.borrow().total(now));
-                        on_complete_r(sess);
+                    if resp == "end" {
+                        finish();
                     }
                 });
                 dialog.present(Some(&end_btn));
@@ -1410,9 +1442,11 @@ impl RoutePlayerPage {
         let auto_pause = RefCell::new(AutoPause::default());
 
         glib::timeout_add_local(Duration::from_secs(1), move || {
+            if !my_turn() {
+                return glib::ControlFlow::Break;
+            }
             if !timer_alive_tick.get() {
-                // Ended, or replaced by another ride: the overlay has nothing
-                // left to say about this one.
+                // Ended: the overlay has nothing left to say.
                 page.close_overlay();
                 page.course_view.set_riding(false);
                 return glib::ControlFlow::Break;

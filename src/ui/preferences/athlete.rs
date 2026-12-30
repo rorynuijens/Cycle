@@ -202,34 +202,47 @@ pub fn build(
         let pool = pool.clone();
         let rt_handle = rt_handle.clone();
 
-        Rc::new(move || {
-            let typed_name = name_row.text().to_string();
-            let max_hr = max_hr_row.value() as u32;
-            let profile = AthleteProfile {
-                id: athlete_id,
-                // An empty name is a half-finished edit, not a request to be
-                // anonymous — keep the one they had.
-                name: if typed_name.trim().is_empty() {
-                    original_name.clone()
-                } else {
-                    typed_name.trim().to_string()
-                },
-                ftp_watts: ftp_row.value() as u32,
-                weight_kg: weight_row.value() as f32,
-                max_hr,
-                resting_hr: (resting_hr_row.value() as u32)
-                    .min(max_hr.saturating_sub(MIN_HR_RESERVE)),
-            };
+        // Weak: the rows' own handlers run this (CLAUDE.md §2.4).
+        Rc::new(glib::clone!(
+            #[weak]
+            name_row,
+            #[weak]
+            ftp_row,
+            #[weak]
+            weight_row,
+            #[weak]
+            max_hr_row,
+            #[weak]
+            resting_hr_row,
+            move || {
+                let typed_name = name_row.text().to_string();
+                let max_hr = max_hr_row.value() as u32;
+                let profile = AthleteProfile {
+                    id: athlete_id,
+                    // An empty name is a half-finished edit, not a request to be
+                    // anonymous — keep the one they had.
+                    name: if typed_name.trim().is_empty() {
+                        original_name.clone()
+                    } else {
+                        typed_name.trim().to_string()
+                    },
+                    ftp_watts: ftp_row.value() as u32,
+                    weight_kg: weight_row.value() as f32,
+                    max_hr,
+                    resting_hr: (resting_hr_row.value() as u32)
+                        .min(max_hr.saturating_sub(MIN_HR_RESERVE)),
+                };
 
-            on_saved(profile.clone());
+                on_saved(profile.clone());
 
-            let pool = pool.clone();
-            rt_handle.spawn(async move {
-                if let Err(e) = db::update_athlete(&pool, &profile).await {
-                    tracing::error!("update_athlete failed: {e}");
-                }
-            });
-        })
+                let pool = pool.clone();
+                rt_handle.spawn(async move {
+                    if let Err(e) = db::update_athlete(&pool, &profile).await {
+                        tracing::error!("update_athlete failed: {e}");
+                    }
+                });
+            }
+        ))
     };
 
     {

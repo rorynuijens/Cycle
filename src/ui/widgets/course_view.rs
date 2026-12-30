@@ -1169,12 +1169,7 @@ impl CourseView {
         let weak = Rc::downgrade(&inner);
         finish_btn.connect_clicked(move |_| {
             if let Some(inner) = weak.upgrade() {
-                inner.finish_btn.set_visible(false);
-                // Taken before it runs: it may set a new route on this view.
-                let done = inner.on_finish.borrow_mut().take();
-                if let Some(done) = done {
-                    done();
-                }
+                inner.finish_ride();
             }
         });
         let weak = Rc::downgrade(&inner);
@@ -1255,9 +1250,7 @@ impl CourseView {
         inner.riding.set(false);
         inner.fall_quiet();
         *inner.signs.borrow_mut() = signs;
-        inner.generation.set(inner.generation.get() + 1);
-        *inner.scene.borrow_mut() = None;
-        *inner.director.borrow_mut() = None;
+        inner.drop_world();
         inner.needs_upload.set(true);
         inner.progress.set(Progress::default());
         inner.glide.set(Glide::default());
@@ -1280,6 +1273,33 @@ impl CourseView {
         *inner.ghost.borrow_mut() = None;
         inner.ride_clock.set(None);
         Inner::rebuild(inner);
+    }
+
+    /// The ride is over and the rider has gone to another page.
+    ///
+    /// A finished card still waiting for its button is answered for them: the
+    /// ride is only saved by that, there is no way back to the card, and the
+    /// next ride would be written over this one's checkpoint. Answering shows
+    /// the summary, so never call this while the page is still changing.
+    ///
+    /// Then the world is let go of, here and on the graphics card. A long
+    /// route's takes tens of megabytes, and the next ride sets its own.
+    pub fn leave(&self) {
+        let inner = &self.inner;
+        inner.finish_ride();
+        inner.riding.set(false);
+        inner.fall_quiet();
+        inner.drop_world();
+        *inner.route.borrow_mut() = None;
+        inner.signs.borrow_mut().clear();
+        *inner.ghost.borrow_mut() = None;
+        inner.update_status();
+        // Now, not at the next render: a hidden view has none.
+        if let Some(state) = inner.gl.borrow_mut().as_mut() {
+            inner.area.make_current();
+            state.upload(None, false);
+        }
+        inner.needs_upload.set(false);
     }
 
     /// Race `ghost` on this route, or nothing.
@@ -1457,6 +1477,23 @@ impl Inner {
         if let Some(player) = audio::get() {
             player.release(self.sound);
         }
+    }
+
+    /// Run what the finished card is waiting to do, if it still is.
+    fn finish_ride(&self) {
+        self.finish_btn.set_visible(false);
+        // Taken before it runs: it may set a new route on this view.
+        let done = self.on_finish.borrow_mut().take();
+        if let Some(done) = done {
+            done();
+        }
+    }
+
+    /// Forget the world, and any still being built.
+    fn drop_world(&self) {
+        self.generation.set(self.generation.get() + 1);
+        *self.scene.borrow_mut() = None;
+        *self.director.borrow_mut() = None;
     }
 
     /// Build the world from the route, off the main thread — a long route
@@ -3641,5 +3678,109 @@ mod shown {
         stack.set_visible_child_name("3d");
         draw_frames();
         assert!(ticks.get() > hidden_at, "a view shown again must tick");
+    }
+
+    /// The road to test with: `CYCLE_3D_GPX`'s, or a short straight one.
+    fn test_route() -> Route {
+        if let Ok(gpx) = std::env::var("CYCLE_3D_GPX") {
+            return Route::from_gpx_path(std::path::Path::new(&gpx)).expect("a GPX");
+        }
+        let points: String = (0..200)
+            .map(|i| {
+                let lat = 52.0 + f64::from(i) * 1e-4;
+                format!("<trkpt lat=\"{lat}\" lon=\"6.0\"><ele>10</ele></trkpt>")
+            })
+            .collect();
+        let gpx = format!("<gpx version=\"1.1\"><trk><trkseg>{points}</trkseg></trk></gpx>");
+        let path = std::env::temp_dir().join(format!("cycle-view-{}.gpx", std::process::id()));
+        std::fs::write(&path, gpx).unwrap();
+        let route = Route::from_gpx_path(&path);
+        let _ = std::fs::remove_file(&path);
+        route.expect("a GPX")
+    }
+
+    /// What the app holds in memory now, in MB.
+    fn held_mb() -> u64 {
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        let line = status.lines().find(|l| l.starts_with("VmRSS")).unwrap();
+        let kb: u64 = line.split_whitespace().nth(1).unwrap().parse().unwrap();
+        kb / 1024
+    }
+
+    /// Run with `CYCLE_3D_GPX` at a long route to see the memory come back.
+    #[test]
+    #[ignore = "needs a display"]
+    fn should_let_go_of_the_world_when_the_ride_is_left() {
+        adw::init().unwrap();
+        let view = CourseView::new();
+        let stack = gtk::Stack::new();
+        stack.add_named(view.widget(), Some("ride"));
+        stack.add_named(&gtk::Label::new(None), Some("summary"));
+        let window = adw::Window::builder().content(&stack).build();
+        window.present();
+        draw_frames();
+        let route = test_route();
+        let inner = Rc::clone(&view.inner);
+        let on_gpu = || {
+            let gl = inner.gl.borrow();
+            gl.as_ref().expect("a GL context").world.index_count
+        };
+        let ride = || {
+            stack.set_visible_child_name("ride");
+            view.set_route(&route, biome::WorldLook::default());
+            let start = std::time::Instant::now();
+            while inner.scene.borrow().is_none() || on_gpu() == 0 {
+                glib::MainContext::default().iteration(false);
+                assert!(start.elapsed().as_secs() < 60, "no world was built");
+            }
+        };
+
+        for round in 1..=2 {
+            let before = held_mb();
+            ride();
+            let riding = held_mb();
+            stack.set_visible_child_name("summary");
+            view.leave();
+            assert!(inner.scene.borrow().is_none());
+            assert_eq!(on_gpu(), 0);
+            draw_frames();
+            eprintln!(
+                "ride {round}: {before} MB before, {riding} riding, {} after",
+                held_mb()
+            );
+        }
+
+        // Left while the world was still being built: it must not arrive later.
+        view.set_route(&route, biome::WorldLook::default());
+        view.leave();
+        for _ in 0..4 {
+            draw_frames();
+        }
+        assert!(inner.scene.borrow().is_none());
+        assert!(!inner.status.is_visible());
+
+        // Left with the finished card unanswered: the ride is saved all the
+        // same, once, and its world is let go.
+        ride();
+        let card = FinishedCard {
+            route_name: "Test".into(),
+            elapsed_secs: 60,
+            distance_m: 500.0,
+            avg_power_watts: None,
+            climbed_m: 0.0,
+            avg_heart_rate_bpm: None,
+            best: None,
+        };
+        let saved = Rc::new(Cell::new(0));
+        let count = Rc::clone(&saved);
+        view.show_finished(card, move || count.set(count.get() + 1));
+        assert_eq!(saved.get(), 0);
+        view.leave();
+        assert_eq!(saved.get(), 1);
+        assert!(inner.scene.borrow().is_none());
+        assert!(!inner.finish_btn.is_visible());
+        view.leave();
+        inner.finish_btn.emit_clicked();
+        assert_eq!(saved.get(), 1);
     }
 }

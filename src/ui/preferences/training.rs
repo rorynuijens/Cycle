@@ -448,19 +448,28 @@ pub fn build(
         })
     };
 
+    // Weak: each row reads the other, and strong both would never go (CLAUDE.md §2.4).
     {
         let apply = Rc::clone(&apply_sim);
         let max_grade_row = max_grade_row.clone();
-        difficulty_row.connect_value_notify(move |row| {
-            apply(row.value() as u32, max_grade_row.value() as u32);
-        });
+        difficulty_row.connect_value_notify(glib::clone!(
+            #[weak]
+            max_grade_row,
+            move |row| {
+                apply(row.value() as u32, max_grade_row.value() as u32);
+            }
+        ));
     }
     {
         let apply = Rc::clone(&apply_sim);
         let difficulty_row = difficulty_row.clone();
-        max_grade_row.connect_value_notify(move |row| {
-            apply(difficulty_row.value() as u32, row.value() as u32);
-        });
+        max_grade_row.connect_value_notify(glib::clone!(
+            #[weak]
+            difficulty_row,
+            move |row| {
+                apply(difficulty_row.value() as u32, row.value() as u32);
+            }
+        ));
     }
 
     page

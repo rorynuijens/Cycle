@@ -121,7 +121,8 @@ pub fn show(parent: &impl IsA<gtk::Widget>, on_submit: impl Fn(u8) + 'static) {
         let label = label.to_string();
         let sel = Rc::clone(&selected);
         let feedback_ref = feedback.clone();
-        let buttons_ref = buttons.clone();
+        // Weak: each button restyles all of them, itself included (CLAUDE.md §2.4).
+        let buttons_ref: Vec<_> = buttons.iter().map(|b| b.downgrade()).collect();
         let save_ref = save_btn.clone();
 
         buttons[i].connect_clicked(move |_| {
@@ -129,6 +130,7 @@ pub fn show(parent: &impl IsA<gtk::Widget>, on_submit: impl Fn(u8) + 'static) {
             save_ref.set_sensitive(true);
             feedback_ref.set_label(&format!("{rpe} — {label}"));
             for (j, btn) in buttons_ref.iter().enumerate() {
+                let Some(btn) = btn.upgrade() else { continue };
                 if j + 1 == rpe as usize {
                     btn.set_css_classes(&["suggested-action"]);
                 } else {

@@ -11,7 +11,7 @@ there will be a 1.0 has not been decided.
 The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled on
 2026-12-01.
 
-## Status (2026-12-26)
+## Status (2026-12-30)
 
 - **Shipped:** 0.26.0 and 0.26.1, both on 2026-12-16. 0.26.1 holds the rider's own sounds,
   which just missed 0.26.0. 0.27.0, virtual shifting with the Di2 hood buttons, and 0.27.1,
@@ -20,8 +20,8 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
   Bluetooth recovery, on 2026-12-26. 0.27.3, the Fitness page's memory and the cadence
   after a reconnect, on 2026-12-26, before a ride with it (rider, 2026-12-26). 0.27.4, a
   lost trainer and unnoticed coasting, on 2026-12-27, before a ride with it (rider,
-  2026-12-27).
-- **Next:** 0.27.5, the smaller memory savings.
+  2026-12-27). 0.27.5 and 0.27.6 together, as 0.27.6, on 2026-12-30, after a ride with them.
+- **Next:** 0.27.7, the cadence after a change of chainring.
 - **Hardware:** the Van Rysel D500 arrived on 2026-12-16 and is the live trainer, over
   Bluetooth. See [decisions/hardware.md](decisions/hardware.md).
 
@@ -38,7 +38,9 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
 | 0.27.2 | 8 Jan 2027 | Gear presets: chainring, cassette and reference gear in Preferences → Training (moved from 0.27.0, then from 0.27.1, rider 2026-12-17); publish planned workouts to the Intervals.icu calendar (rider, 2026-12-19); sensor choice and Bluetooth recovery (**shipped** 26 Dec) |
 | 0.27.3 | after 0.27.2 | The Fitness page's memory: read synced rides one at a time and hand the memory back (rider, 2026-12-21); the trainer's cadence after a reconnect (rider, 2026-12-26) (**shipped** 26 Dec) |
 | 0.27.4 | after 0.27.3 | A lost trainer comes back during the ride, whatever else is connecting; coasting the trainer does not notice (rider, 2026-12-27) (**shipped** 27 Dec) |
-| 0.27.5 | after 0.27.4 | Smaller memory savings: the 3D world after a ride, silent sound loops, matching synced rides (rider, 2026-12-21) |
+| 0.27.5 | after 0.27.4 | Smaller memory savings: the 3D world after a ride, silent sound loops, matching synced rides (rider, 2026-12-21); cadence as soon as the rider pedals after a coast (rider, 2026-12-27) (**shipped** 30 Dec, in 0.27.6) |
+| 0.27.6 | after 0.27.5 | Dialogs that stayed in memory; API keys read only when needed; one timer per ride; a question before a new ride replaces one under way (rider, 2026-12-27) (**shipped** 30 Dec) |
+| 0.27.7 | after 0.27.6 | The trainer's cadence after a change of chainring (rider, 2026-12-30) |
 | 0.28.0 | 15 Jan 2027 | Sounds of passing animals, with distance, pan and Doppler; wind that follows riding speed; the FTP check-in says what it is waiting for (rider, 2026-12-26) |
 | 0.29.0 | — | Folded into 0.27.0 (rider, 2026-12-16); later versions keep their numbers and dates |
 | 0.30.0 | 22 Jan 2027 | Spin-down (1c), FIT/TCX course import (3d); power match (1d) dropped (rider, 2026-12-17) |
@@ -267,24 +269,88 @@ while the cadence sensor is connecting, and a long coast after a hard effort. Th
 checks the cadence fix of 0.27.3.
 
 **Not fixed:** the opposite error. After a coast the D500 goes on saying 0 rpm for seconds
-while the rider pushes (86 seconds of session 34 have power at 0 rpm). The power is kept.
+while the rider pushes (86 seconds of session 34 have power at 0 rpm). The power is kept. Goes into 0.27.5.
 
 #### 0.27.5: build status
 
-Moved from 0.27.4 on 2026-12-27. All three were found on 2026-12-21; none is started.
+**Shipped 2026-12-30** in 0.27.6, with no release of its own. The memory savings (1–3) moved here from
+0.27.4 on 2026-12-27; they were found on 2026-12-21. The cadence fix (4) was added on
+2026-12-27.
 
-1. **The 3D world after a ride.** `CourseView` keeps the last world until another ride is
-   opened, and the workout page and the route page each hold their own. Measured: about
-   76 MB for a 67 km route and 16 MB for an 18 km one, plus a copy on the graphics card.
-   The fix: clear it when the rider leaves the ride.
-2. **Silent sound loops.** Each decoded loop of the rider's own set takes 5 MB, and
-   `audio/player.rs` frees silent ones only once the whole mix has rested for a minute. A
-   ride through every biome could hold about 55 MB (worked out, not measured). The fix:
-   free each loop once it has itself been silent for a minute.
-3. **Matching synced rides.** `reconcile_icu_links_within` (`data/db/sessions.rs`) loads
-   every sample of every recorded ride, even when one needs matching: about 30 MB for a
-   moment with 31 rides, and more with each ride. The fix: load only the rides that are
-   still unmatched.
+1. **The 3D world after a ride: built** (2026-12-27). `CourseView` kept the last world until
+   another ride was opened, and the workout page and the route page each hold their own.
+   `CourseView::leave` now drops it, on the graphics card too, once the ride is over and
+   another page is showing (`chrome::ride_is_left`). A world still being built is dropped as
+   well.
+   Measured on a long route (6,980 points) in a debug build, the 3D view alone: 354 MB while
+   riding, 210 MB after leaving, where all of it used to stay. The view started at 138 MB.
+   What is left above that is freed memory the allocator keeps: a second world built and
+   dropped adds almost nothing.
+   Leaving fullscreen now stays on the page that is showing. It used to go back to the page
+   fullscreen was entered on, which after a finished ride would now be an empty road.
+2. **Silent sound loops: built** (2026-12-27). Each decoded loop of the rider's own set takes
+   5 MB, and silent ones were freed only once the whole mix had rested for a minute. Each is
+   now timed on its own and freed after a minute of silence (`Mixer::forget_silent`), then
+   decoded again when next wanted. The beds playing when a ride was left were never freed at
+   all; they now are. Tested on the mixer, not measured in a ride. A ride through every biome
+   could hold about 55 MB before (worked out, not measured).
+3. **Matching synced rides: built** (2026-12-27). `reconcile_icu_links_within`
+   (`data/db/sessions.rs`) loaded every sample of every recorded ride, even when one needed
+   matching. It now loads only the unmatched rides, one at a time. Measured on a copy of the
+   rider's database, 34 rides with 2 unmatched, in a debug build: the peak went from 28.5 MB
+   to 5.4 MB, and the time from 0.34 s to 0.07 s.
+4. **Cadence after a coast: built** (rider, 2026-12-27), and seen to work on the ride of
+   2026-12-30: it was back within about a second of pedalling. The D500 goes on
+   saying 0 rpm for up to seven seconds once the rider pedals again. More than 55 W at 0 rpm,
+   or any power once the flywheel has sped up, is now taken as pedalling, and the cadence is
+   worked out from the flywheel's speed like the rest of the ride. A one-second 0 in the
+   middle of an effort is bridged the same way. `devices::ftms::EffortFilter` holds the
+   trainer's power and cadence rules together, so they are tested as one.
+5. **A finished route ride is always saved: built** (rider, 2026-12-27). With the 3D view
+   showing, a route ride was only saved when "See Ride Summary" was pressed. Going to another
+   page left no way back to that button, and the next ride was then written over the
+   unfinished one's checkpoint. Leaving the page now does what the button does: the ride is
+   saved and its summary shown. Closing the app with the card up still relies on the recovery
+   offer at the next start, which can miss the last 30 seconds.
+
+#### 0.27.6: build status
+
+**Shipped 2026-12-30**, together with 0.27.5. All four were built on 2026-12-27, and the
+rider checked them in the app on 2026-12-30.
+
+**The ride of 2026-12-30** (80 minutes, a route, Wi-Fi off), on this code: a script dropped the trainer's
+Bluetooth link three times, and it was back in 5 to 7 seconds each time. The ride was saved whole.
+**Still not tested:** a trainer without power for some seconds, as on 27 December, since the
+rider can't cut it while riding; and a drop while the cadence sensor is connecting.
+
+1. **Dialogs that stayed in memory.** Eight dialogs and windows were never freed after they
+   closed, because a handler inside them held its own widget: effort rating (about 19 MB a
+   time, in a debug build), schedule (about 7 MB), the workout editor, Preferences, time off,
+   the program builder, the first-run wizard and a planned session's details.
+   `src/ui/leak_tests.rs` opens and closes each one and checks that nothing is left. It needs
+   a display, so CI does not run it.
+2. **API keys.** Preferences kept a copy of each key for as long as the app ran. A key is now
+   read when Preferences describes it and again when Edit is pressed. A key that could not be
+   saved now says so; it used to say "API key saved". It stays in the field and can be saved
+   again. The save tick only shows for a key the rider typed.
+3. **One timer per ride.** Loading a second workout without cancelling the first left both
+   one-second timers running, so the ride recorded two points a second. `ui::RideTurn` ends
+   the earlier ride's timer. Routes had the same fault and use the same fix.
+4. **One ride at a time.** Starting a ride while another was under way replaced it without a
+   word, and the new one was written over its checkpoint. The rider is now asked, and can end
+   the current ride, which saves it and shows its summary; the new ride is then started by
+   hand. A workout loaded but never started is let go when another ride starts: pedalling used
+   to start it beside a route, and the route was not saved. `window::ride_guard`, tested in
+   the real window (needs a display).
+
+#### 0.27.7: the cadence after a change of chainring
+
+Found on the ride of 2026-12-30, in code older than 0.27.5; not started. The rider shifted to
+the big ring, and the recorded cadence was about 40 % too high (some 145 rpm for a real 105)
+for some three minutes in all. `devices::ftms::TrainerCadence` works cadence out from the
+trainer's speed and the gear it has learnt. It takes a new gear only after 20 readings in a
+row that agree within 6 %, and the D500's own cadence is seldom that steady. The ratio went
+from about 3.27 to 2.3 rpm per km/h, the size of a chainring change.
 
 #### 0.28.0: passing animals, speed wind and the FTP check-in (15 Jan 2027)
 

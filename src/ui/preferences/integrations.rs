@@ -602,6 +602,8 @@ fn connect_library(
     button.connect_clicked(glib::clone!(
         #[weak]
         win,
+        #[weak]
+        lib_row,
         move |btn| {
             let api_key = keystore::get_secret(keystore::KEY_INTERVALS_API)
                 .unwrap_or(None)

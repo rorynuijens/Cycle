@@ -2,13 +2,26 @@
 
 use adw::prelude::*;
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use crate::data::db;
 use crate::data::workout::{Workout, WorkoutCategory};
 use crate::ui::widgets::workout_graph::WorkoutGraph;
 
-use super::{RebuildHolder, SegmentDraft};
+use super::SegmentDraft;
+
+/// The segment list's redraw, for the rows it draws. Weak: the redraw owns the rows, so a
+/// strong one here would keep the whole editor (CLAUDE.md §2.4). The Add Segment button's
+/// handler is what keeps it alive.
+type RedrawHolder = Rc<RefCell<Weak<dyn Fn()>>>;
+
+/// Redraw the segment list, unless the editor has closed.
+fn redraw(holder: &RedrawHolder) {
+    let rebuild = holder.borrow().upgrade();
+    if let Some(rebuild) = rebuild {
+        rebuild();
+    }
+}
 
 /// Open the workout editor dialog. Pass `Some(workout)` to edit an existing workout,
 /// or `None` to create a new one.
@@ -136,7 +149,8 @@ pub fn show_workout_editor(
     let added_rows: Rc<RefCell<Vec<adw::ExpanderRow>>> = Rc::new(RefCell::new(Vec::new()));
 
     // Self-referential holder so delete and DnD drop callbacks can call rebuild_segments.
-    let rebuild_segs_holder: RebuildHolder = Rc::new(RefCell::new(None));
+    let nothing: Weak<dyn Fn()> = Weak::<fn()>::new();
+    let rebuild_segs_holder: RedrawHolder = Rc::new(RefCell::new(nothing));
 
     let rebuild_segments = segments_rebuild_closure(
         segments_group.clone(),
@@ -148,7 +162,7 @@ pub fn show_workout_editor(
     );
 
     // Seal the holder so delete/DnD callbacks can resolve it.
-    *rebuild_segs_holder.borrow_mut() = Some(Rc::clone(&rebuild_segments));
+    *rebuild_segs_holder.borrow_mut() = Rc::downgrade(&rebuild_segments);
 
     rebuild_segments();
 
@@ -369,7 +383,7 @@ fn segments_rebuild_closure(
     added_rows: Rc<RefCell<Vec<adw::ExpanderRow>>>,
     graph_rc: Rc<WorkoutGraph>,
     name_row: adw::EntryRow,
-    rebuild_segs_holder: RebuildHolder,
+    rebuild_segs_holder: RedrawHolder,
 ) -> Rc<dyn Fn()> {
     Rc::new(move || {
         for row in added_rows.borrow().iter() {
@@ -487,12 +501,7 @@ fn segments_rebuild_closure(
                         let cap = d.len();
                         d.insert(insert_at.min(cap), seg);
                         drop(d);
-                        let rebuild = rebuild_dnd
-                            .borrow()
-                            .as_ref()
-                            .expect("rebuild_segs set")
-                            .clone();
-                        rebuild();
+                        redraw(&rebuild_dnd);
                     }
                     true
                 });
@@ -564,12 +573,7 @@ fn segments_rebuild_closure(
                 if d.len() > 1 {
                     d.remove(del_idx);
                     drop(d);
-                    let rebuild = rebuild_del
-                        .borrow()
-                        .as_ref()
-                        .expect("rebuild_segs set")
-                        .clone();
-                    rebuild();
+                    redraw(&rebuild_del);
                 }
             });
         }

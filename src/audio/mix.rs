@@ -5,6 +5,7 @@
 //! no decoding, no allocation, no locks of its own.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::data::ambience::{Bed, Gains, BED_COUNT};
 
@@ -29,6 +30,8 @@ struct Voice {
     pos: usize,
     gain: f32,
     target: f32,
+    /// How long the loop has been held without being heard.
+    unheard_for: Duration,
 }
 
 /// Calls playing at once, at most: one more is let go rather than crowd in.
@@ -112,6 +115,7 @@ impl Mixer {
         v.pcm = Some(pcm);
         v.pos = 0;
         v.gain = 0.0;
+        v.unheard_for = Duration::ZERO;
     }
 
     /// Plays `pcm` — mono frames — once, at `gain` (0 to 1) from `pan`
@@ -145,14 +149,25 @@ impl Mixer {
         self.shots.iter().flatten().count()
     }
 
-    /// Lets go of the loops that are silent and asked to stay so, handing
-    /// them back so they are freed off the sound server's thread.
-    pub fn evict_silent(&mut self) -> Vec<Arc<[i16]>> {
-        self.voices
-            .iter_mut()
-            .filter(|v| v.gain == 0.0 && v.target == 0.0)
-            .filter_map(|v| v.pcm.take())
-            .collect()
+    /// `passed` has gone by since this was last asked. Lets go of each loop
+    /// that has now been silent for `limit`, and is asked to stay so, handing
+    /// it back so it is freed off the sound server's thread. Every bed is
+    /// timed on its own, and with the whole mix silent they all are: a ride
+    /// that was left still has its last beds' targets set.
+    pub fn forget_silent(&mut self, passed: Duration, limit: Duration) -> Vec<Arc<[i16]>> {
+        let muted = self.master == 0.0 && self.master_target == 0.0;
+        let mut freed = Vec::new();
+        for v in &mut self.voices {
+            if v.pcm.is_none() || !(muted || (v.gain == 0.0 && v.target == 0.0)) {
+                v.unheard_for = Duration::ZERO;
+                continue;
+            }
+            v.unheard_for += passed;
+            if v.unheard_for >= limit {
+                freed.extend(v.pcm.take());
+            }
+        }
+        freed
     }
 
     /// Whether the mix is silent and asked to stay so: the stream can rest.
@@ -368,11 +383,82 @@ mod tests {
         let mut m = Mixer::new();
         m.install(Bed::Alpine, flat(10, 1));
         m.install(Bed::Cicadas, flat(10, 1));
+        m.set_master(1.0);
         m.set_targets(&only(Bed::Cicadas, 1.0));
         m.voices[Bed::Cicadas as usize].gain = 0.0;
-        assert_eq!(m.evict_silent().len(), 1);
+        // The other bed plays on: the mix as a whole never rests.
+        assert_eq!(m.forget_silent(LIMIT, LIMIT).len(), 1);
+        assert!(!m.is_resting());
         assert!(m.voices[Bed::Alpine as usize].pcm.is_none());
         assert!(m.voices[Bed::Cicadas as usize].pcm.is_some());
+    }
+
+    const LIMIT: Duration = Duration::from_secs(60);
+    const LOOK: Duration = Duration::from_millis(500);
+
+    /// How many looks, [`LOOK`] apart, it takes for a loop to be let go.
+    fn looks_until_freed(m: &mut Mixer) -> Option<u32> {
+        (1..=1_000).find(|_| !m.forget_silent(LOOK, LIMIT).is_empty())
+    }
+
+    #[test]
+    fn should_keep_a_silent_loop_for_exactly_its_limit() {
+        let mut m = Mixer::new();
+        m.set_master(1.0);
+        m.install(Bed::Alpine, flat(10, 1));
+        assert_eq!(looks_until_freed(&mut m), Some(120));
+    }
+
+    #[test]
+    fn should_start_timing_again_when_a_silent_loop_was_heard_in_between() {
+        let mut m = Mixer::new();
+        m.set_master(1.0);
+        m.install(Bed::Alpine, flat(10, 1));
+        for _ in 0..119 {
+            assert!(m.forget_silent(LOOK, LIMIT).is_empty());
+        }
+        m.set_targets(&only(Bed::Alpine, 1.0));
+        assert!(m.forget_silent(LOOK, LIMIT).is_empty());
+        m.set_targets(&[0.0; BED_COUNT]);
+        assert_eq!(looks_until_freed(&mut m), Some(120));
+    }
+
+    #[test]
+    fn should_not_let_go_of_a_loop_still_fading_out() {
+        let mut m = Mixer::new();
+        m.set_master(1.0);
+        m.install(Bed::Alpine, flat(10, 1));
+        m.voices[Bed::Alpine as usize].gain = 0.1;
+        assert_eq!(looks_until_freed(&mut m), None);
+    }
+
+    #[test]
+    fn should_let_go_of_the_last_beds_when_the_ride_is_left() {
+        // Leaving a ride turns the whole mix down and leaves the targets be.
+        let mut m = Mixer::new();
+        m.set_master(1.0);
+        m.set_targets(&only(Bed::Alpine, 1.0));
+        m.install(Bed::Alpine, flat(100, 1));
+        run(&mut m, FADE_S + 1.0);
+        m.set_master(0.0);
+        // Still fading: not yet silent.
+        assert!(m.forget_silent(LIMIT, LIMIT).is_empty());
+        run(&mut m, MASTER_FADE_S + 0.1);
+        assert_eq!(looks_until_freed(&mut m), Some(120));
+    }
+
+    #[test]
+    fn should_ask_for_a_loop_again_when_it_was_let_go_and_is_wanted() {
+        let mut m = Mixer::new();
+        m.set_master(1.0);
+        m.install(Bed::Wind, flat(10, 1));
+        assert_eq!(m.forget_silent(LIMIT, LIMIT).len(), 1);
+        m.set_targets(&only(Bed::Wind, 1.0));
+        assert_eq!(m.wanted(), vec![Bed::Wind]);
+        m.install(Bed::Wind, flat(10, 1));
+        // Back, and timed from nothing.
+        m.set_targets(&[0.0; BED_COUNT]);
+        assert_eq!(looks_until_freed(&mut m), Some(120));
     }
 
     #[test]

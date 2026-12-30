@@ -558,25 +558,8 @@ pub async fn reconcile_icu_links_within(
         .map(|days| (Utc::now() - chrono::Duration::days(days)).to_rfc3339())
         .unwrap_or_default();
 
-    // Rides the rider has explicitly unlinked must not be paired up again.
-    let rejected: std::collections::HashSet<i64> =
-        sqlx::query("SELECT id FROM sessions WHERE icu_link_rejected = 1")
-            .fetch_all(pool)
-            .await?
-            .into_iter()
-            .map(|r| r.get::<i64, _>("id"))
-            .collect();
-
-    let sessions: Vec<SessionRecord> = load_session_records(pool)
-        .await?
-        .into_iter()
-        .filter(|r| {
-            r.session.icu_id.is_none()
-                && !rejected.contains(&r.session.id)
-                && r.session.started_at.to_rfc3339() >= cutoff
-        })
-        .collect();
-    if sessions.is_empty() {
+    let unmatched = unmatched_session_ids(pool, &cutoff).await?;
+    if unmatched.is_empty() {
         return Ok(0);
     }
 
@@ -592,7 +575,15 @@ pub async fn reconcile_icu_links_within(
     let activities = load_intervals_activities(pool).await?;
     let mut linked = 0;
 
-    for record in sessions {
+    // One ride's samples in memory at a time: they are megabytes each, and the
+    // match only wants a duration and a distance from them.
+    for id in unmatched {
+        let Some(record) = load_session_records_where(pool, "s.id = ?", Some(id))
+            .await?
+            .pop()
+        else {
+            continue;
+        };
         let candidates: Vec<&IntervalsActivity> = activities
             .iter()
             .filter(|a| !taken.contains(&a.icu_id))
@@ -610,6 +601,25 @@ pub async fn reconcile_icu_links_within(
     }
 
     Ok(linked)
+}
+
+/// The finished rides started at `cutoff` (RFC 3339, UTC) or later that no activity
+/// is linked to, newest first. Rides the rider has explicitly unlinked are left out:
+/// they must not be paired up again.
+async fn unmatched_session_ids(pool: &SqlitePool, cutoff: &str) -> Result<Vec<i64>> {
+    let rows = sqlx::query(
+        "SELECT id, started_at FROM sessions
+         WHERE ended_at IS NOT NULL AND icu_id IS NULL AND icu_link_rejected = 0
+         ORDER BY started_at DESC",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| (r.get::<i64, _>("id"), r.get::<String, _>("started_at")))
+        .filter(|(id, started)| parse_started_at(started, *id).to_rfc3339().as_str() >= cutoff)
+        .map(|(id, _)| id)
+        .collect())
 }
 
 /// The Intervals.icu activities already accounted for by a local session. Callers
@@ -1584,6 +1594,35 @@ mod tests {
         // A second pass finds nothing new — links are not remade or duplicated.
         assert_eq!(reconcile_icu_links(&pool).await.unwrap(), 0);
         assert_eq!(linked_icu_ids(&pool).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn should_read_only_the_rides_still_to_be_matched() {
+        let pool = test_pool().await;
+        let start = Utc::now();
+        let mut ids = Vec::new();
+        for days in 0..5 {
+            let mut s = hour_long_ride();
+            s.started_at = start - chrono::Duration::days(days);
+            // The third is still being ridden.
+            s.ended_at = (days != 2).then(|| s.started_at + chrono::Duration::hours(1));
+            ids.push(save_session(&pool, &s).await.unwrap());
+        }
+        set_session_icu_id(&pool, ids[0], Some("icu-1"))
+            .await
+            .unwrap();
+        unlink_session_from_icu(&pool, ids[1]).await.unwrap();
+
+        assert_eq!(
+            unmatched_session_ids(&pool, "").await.unwrap(),
+            vec![ids[3], ids[4]]
+        );
+        // The cutoff itself is still inside the window.
+        let cutoff = (start - chrono::Duration::days(3)).to_rfc3339();
+        assert_eq!(
+            unmatched_session_ids(&pool, &cutoff).await.unwrap(),
+            vec![ids[3]]
+        );
     }
 
     #[tokio::test]

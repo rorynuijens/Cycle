@@ -236,13 +236,18 @@ pub fn show_schedule_dialog(
         let picked_c = Rc::clone(&picked);
         let ids = workout_ids.clone();
         let other = route_list.clone();
-        workout_list.connect_row_selected(move |_, row| {
-            let Some(row) = row else { return };
-            if let Some(&id) = ids.get(row.index() as usize) {
-                picked_c.set(Some(Picked::Workout(id)));
-                other.unselect_all();
+        // Weak: each list clears the other, and strong both would never go (CLAUDE.md §2.4).
+        workout_list.connect_row_selected(glib::clone!(
+            #[weak]
+            other,
+            move |_, row| {
+                let Some(row) = row else { return };
+                if let Some(&id) = ids.get(row.index() as usize) {
+                    picked_c.set(Some(Picked::Workout(id)));
+                    other.unselect_all();
+                }
             }
-        });
+        ));
     }
 
     // ── Routes, loaded after the dialog is on screen ─────────────────────────
@@ -287,14 +292,18 @@ pub fn show_schedule_dialog(
                 let ids = Rc::clone(&route_ids_c);
                 let picked_sel = Rc::clone(&picked_c);
                 let other = workout_list_c.clone();
-                route_list_c.connect_row_selected(move |_, row| {
-                    let Some(row) = row else { return };
-                    let id = ids.borrow().get(row.index() as usize).copied();
-                    if let Some(id) = id {
-                        picked_sel.set(Some(Picked::Route(id)));
-                        other.unselect_all();
+                route_list_c.connect_row_selected(glib::clone!(
+                    #[weak]
+                    other,
+                    move |_, row| {
+                        let Some(row) = row else { return };
+                        let id = ids.borrow().get(row.index() as usize).copied();
+                        if let Some(id) = id {
+                            picked_sel.set(Some(Picked::Route(id)));
+                            other.unselect_all();
+                        }
                     }
-                });
+                ));
             },
         );
     }
@@ -326,37 +335,42 @@ pub fn show_schedule_dialog(
         let rt_p = rt_handle.clone();
         let plan_hint_c = plan_hint.clone();
         let cal_p = cal.clone();
-        let update = move || {
-            let dt = cal_p.date();
-            let date = format!(
-                "{:04}-{:02}-{:02}",
-                dt.year(),
-                dt.month(),
-                dt.day_of_month()
-            );
-            let pool_c = pool_p.clone();
-            let hint = plan_hint_c.clone();
-            crate::ui::spawn_to_main(
-                &rt_p,
-                async move {
-                    let program = db::active_program(&pool_c).await.ok().flatten()?;
-                    let sessions = db::load_program_sessions(&pool_c, program.id).await.ok()?;
-                    sessions
-                        .into_iter()
-                        .find(|s| s.date.format("%Y-%m-%d").to_string() == date)
-                        .map(|s| (s.workout_name, s.tss))
-                },
-                move |found| match found {
-                    Some((name, tss)) => {
-                        hint.set_label(&format!(
-                            "Your plan asks for {name} ({tss:.0} TSS) that day"
-                        ));
-                        hint.set_visible(true);
-                    }
-                    None => hint.set_visible(false),
-                },
-            );
-        };
+        // Weak: the calendar's own handler runs this (CLAUDE.md §2.4).
+        let update = glib::clone!(
+            #[weak]
+            cal_p,
+            move || {
+                let dt = cal_p.date();
+                let date = format!(
+                    "{:04}-{:02}-{:02}",
+                    dt.year(),
+                    dt.month(),
+                    dt.day_of_month()
+                );
+                let pool_c = pool_p.clone();
+                let hint = plan_hint_c.clone();
+                crate::ui::spawn_to_main(
+                    &rt_p,
+                    async move {
+                        let program = db::active_program(&pool_c).await.ok().flatten()?;
+                        let sessions = db::load_program_sessions(&pool_c, program.id).await.ok()?;
+                        sessions
+                            .into_iter()
+                            .find(|s| s.date.format("%Y-%m-%d").to_string() == date)
+                            .map(|s| (s.workout_name, s.tss))
+                    },
+                    move |found| match found {
+                        Some((name, tss)) => {
+                            hint.set_label(&format!(
+                                "Your plan asks for {name} ({tss:.0} TSS) that day"
+                            ));
+                            hint.set_visible(true);
+                        }
+                        None => hint.set_visible(false),
+                    },
+                );
+            }
+        );
         update();
         let update_on_change = update.clone();
         cal.connect_day_selected(move |_| update_on_change());
@@ -586,21 +600,29 @@ pub fn show_time_off_dialog(
         let cs = cal_start.clone();
         let ce = cal_end.clone();
         let lbl = range_label.clone();
-        move || {
-            let s = cs.date();
-            let e = ce.date();
-            let start =
-                NaiveDate::from_ymd_opt(s.year(), s.month() as u32, s.day_of_month() as u32)
-                    .unwrap_or_default();
-            let end = NaiveDate::from_ymd_opt(e.year(), e.month() as u32, e.day_of_month() as u32)
-                .unwrap_or_default();
-            let days = (end - start).num_days().max(0) + 1;
-            lbl.set_label(&format!(
-                "{} {}",
-                days,
-                if days == 1 { "day" } else { "days" }
-            ));
-        }
+        // Weak: the calendars' own handlers run this (CLAUDE.md §2.4).
+        glib::clone!(
+            #[weak]
+            cs,
+            #[weak]
+            ce,
+            move || {
+                let s = cs.date();
+                let e = ce.date();
+                let start =
+                    NaiveDate::from_ymd_opt(s.year(), s.month() as u32, s.day_of_month() as u32)
+                        .unwrap_or_default();
+                let end =
+                    NaiveDate::from_ymd_opt(e.year(), e.month() as u32, e.day_of_month() as u32)
+                        .unwrap_or_default();
+                let days = (end - start).num_days().max(0) + 1;
+                lbl.set_label(&format!(
+                    "{} {}",
+                    days,
+                    if days == 1 { "day" } else { "days" }
+                ));
+            }
+        )
     };
 
     {
@@ -1160,14 +1182,13 @@ pub fn show_workout_detail_dialog(
             let rt_m = rt_handle.clone();
             let reload_m = Rc::clone(&reload);
             let current_date = entry.scheduled_date.clone();
-            let move_btn_for_present = move_btn.clone();
             // Weak: this button is inside the dialog (CLAUDE.md §2.4).
             move_btn.connect_clicked(glib::clone!(
                 #[weak]
                 dialog,
-                move |_| {
+                move |btn| {
                     show_reschedule_dialog(
-                        &move_btn_for_present,
+                        btn,
                         entry_id,
                         &current_date,
                         pool_m.clone(),
@@ -1208,18 +1229,17 @@ pub fn show_workout_detail_dialog(
         let pool_r = pool.clone();
         let rt_r = rt_handle.clone();
         let reload_r = Rc::clone(&reload);
-        let remove_btn_for_present = remove_btn.clone();
         // Weak: this button is inside the dialog (CLAUDE.md §2.4).
         remove_btn.connect_clicked(glib::clone!(
             #[weak]
             dialog,
-            move |_| {
+            move |btn| {
                 let pool_c = pool_r.clone();
                 let rt_c = rt_r.clone();
                 let reload_c = Rc::clone(&reload_r);
                 let dialog_c2 = dialog.clone();
                 crate::ui::widgets::dialog::confirm_destructive(
-                    &remove_btn_for_present,
+                    btn,
                     "Remove workout?",
                     "This will remove this workout from your calendar.",
                     "_Remove",
