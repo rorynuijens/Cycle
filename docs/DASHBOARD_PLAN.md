@@ -143,6 +143,20 @@ looked into, because the reused totals stop the repeated reading that goes with 
 **The bar for the new page:** growth from visit 1 to visit 20 like the Dashboard's now (2 MB),
 0.3 s a visit when no ride has changed, and a launch no heavier than now.
 
+### Measured after (step 8, 2026-12-31)
+
+The same database and kind of build, the Fitness page gone, 60 visits. "In use" is what has
+been allocated and not freed, so a leak would show there.
+
+| | Launch | Visit 1 | Visit 10 | Visit 20 | Visit 30 | Visit 40 | Visit 60 |
+|---|---|---|---|---|---|---|---|
+| Held | 94 MB | 96 MB | 97 MB | 99 MB | 100 MB | 100 MB | 100 MB |
+| In use | 36.6 MB | 37.2 MB | 38.2 MB | 39.3 MB | 39.8 MB | 39.9 MB | 39.9 MB |
+
+It climbs for 30 visits and then stays put, so it is caches filling and not a leak. The growth
+to visit 20 is 3 MB held, against the bar's 2. A visit takes 0.1 to 0.3 s, launch is lighter,
+and the peak is 162 MB, from 195. The window's widgets stayed at 2,436.
+
 ## Build order
 
 Each step leaves the app working, with its tests, and is its own commit.

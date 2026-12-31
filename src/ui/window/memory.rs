@@ -10,6 +10,10 @@
 //! ```
 //!
 //! `CYCLE_MEMORY_VISITS` sets how many visits (20).
+//!
+//! "held" is what the system has given the app, and it can grow while nothing leaks: the
+//! allocator keeps freed memory for reuse. "in use" is what has been allocated and not freed.
+//! A leak shows there, as growth that does not level off.
 
 use adw::prelude::*;
 use std::time::{Duration, Instant};
@@ -30,6 +34,32 @@ fn status_mb(field: &str) -> u64 {
         / 1024
 }
 
+/// What glibc's allocator says of itself, in the order of `struct mallinfo2`.
+#[repr(C)]
+struct MallInfo {
+    arena: usize,
+    ordblks: usize,
+    smblks: usize,
+    hblks: usize,
+    hblkhd: usize,
+    usmblks: usize,
+    fsmblks: usize,
+    uordblks: usize,
+    fordblks: usize,
+    keepcost: usize,
+}
+
+extern "C" {
+    fn mallinfo2() -> MallInfo;
+}
+
+/// Allocated and not freed, in kB, over every thread.
+fn in_use_kb() -> usize {
+    // SAFETY: takes nothing and returns a struct by value (glibc 2.33 and later).
+    let info = unsafe { mallinfo2() };
+    (info.uordblks + info.hblkhd) / 1024
+}
+
 /// Processor time this process has used, on every thread, in clock ticks.
 fn ticks() -> u64 {
     let stat = std::fs::read_to_string("/proc/self/stat").expect("Linux");
@@ -39,15 +69,15 @@ fn ticks() -> u64 {
     fields[11].parse::<u64>().unwrap_or(0) + fields[12].parse::<u64>().unwrap_or(0)
 }
 
-/// Run the main loop until the loading is over: a second and a half with the processor all
-/// but idle. Returns how long it was busy.
+/// Run the main loop until the loading is over: half a second with the processor all but
+/// idle. Returns how long it was busy.
 fn settle() -> Duration {
     let start = Instant::now();
     let mut busy_until = start;
-    while busy_until.elapsed() < Duration::from_millis(1500) {
+    while busy_until.elapsed() < Duration::from_millis(500) {
         let before = ticks();
-        drain(250);
-        if ticks() - before > 3 {
+        drain(100);
+        if ticks() - before > 1 {
             busy_until = Instant::now();
         }
         assert!(
@@ -121,8 +151,9 @@ fn page_memory() {
     let root: gtk::Widget = window.window.clone().upcast();
     let report = |when: &str, busy: Duration| {
         println!(
-            "MEM {page}: {when:<10} held {:>5} MB  peak {:>5} MB  widgets {:>5}  busy {:>5.1} s",
+            "MEM {page}: {when:<10} held {:>5} MB  in use {:>7} kB  peak {:>5} MB  widgets {:>5}  busy {:>5.1} s",
             status_mb("RssAnon"),
+            in_use_kb(),
             status_mb("VmHWM"),
             descendants(&root).len(),
             busy.as_secs_f32()

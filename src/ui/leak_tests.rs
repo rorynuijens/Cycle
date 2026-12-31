@@ -156,6 +156,83 @@ fn assert_one_ride_has_one_timer() {
     assert!((2..=4).contains(&recorded), "{recorded} points in 3.5 s");
 }
 
+/// Reload the Dashboard over and over, its day changing under it, and count its widgets. Then
+/// close it, and it must be gone.
+fn assert_the_dashboard_makes_no_widgets(pool: &sqlx::SqlitePool, rt: &tokio::runtime::Runtime) {
+    use pages::dashboard::{DashboardPage, Links};
+    let today = chrono::Local::now().date_naive().to_string();
+    let workout = rt.block_on(async {
+        crate::data::settings::mark_first_use_complete(pool).await?;
+        db::seed_workouts(pool).await?;
+        Ok::<_, anyhow::Error>(db::load_workouts(pool).await?[0].id)
+    });
+    let workout = workout.expect("a library");
+    let athlete = Rc::new(RefCell::new(AthleteProfile::default()));
+    let store = crate::ui::brief_store::BriefStore::new(
+        pool.clone(),
+        rt.handle().clone(),
+        Rc::clone(&athlete),
+        Rc::new(|_| {}),
+    );
+    let page = DashboardPage::new(
+        pool.clone(),
+        rt.handle().clone(),
+        athlete,
+        Links {
+            on_start: Rc::new(|_| {}),
+            on_open_calendar: Rc::new(|| {}),
+            on_go_to_coaching: Rc::new(|| {}),
+            on_toast: Rc::new(|_| {}),
+            riding: Rc::new(|| false),
+        },
+        &store,
+    );
+    let window = adw::Window::builder().content(page.widget()).build();
+    window.set_default_size(936, 760);
+    window.present();
+    run_for(Duration::from_millis(400));
+
+    let count = || {
+        let mut widgets = Vec::new();
+        collect(page.widget().upcast_ref(), &mut widgets);
+        widgets
+    };
+    let mut second = 0;
+    for n in 1..=20 {
+        // A workout for today on the odd reloads, an empty day on the even ones.
+        rt.block_on(async {
+            if n % 2 == 1 {
+                db::schedule_workout(pool, workout, &today, None)
+                    .await
+                    .map(|_| ())
+            } else {
+                sqlx::query("DELETE FROM calendar_entries")
+                    .execute(pool)
+                    .await
+                    .map(|_| ())
+                    .map_err(Into::into)
+            }
+        })
+        .expect("the day changes");
+        page.reload();
+        run_for(Duration::from_millis(150));
+        if n == 2 {
+            second = count().len();
+        }
+    }
+    let widgets = count();
+    assert!(second > 100, "only {second} widgets: did the page load?");
+    assert_eq!(widgets.len(), second, "widgets after 20 reloads, and 2");
+
+    let weak = Rc::downgrade(&page);
+    window.destroy();
+    drop((page, window));
+    run_for(Duration::from_millis(500));
+    assert!(weak.upgrade().is_none(), "something still holds the page");
+    let left = left(&widgets);
+    assert!(left.is_empty(), "{} widgets left: {left:?}", left.len());
+}
+
 /// One test, not several: GTK can only be used from the thread that started it.
 #[test]
 #[ignore = "needs a display"]
@@ -373,4 +450,5 @@ fn should_free_every_dialog_when_it_closes() {
     assert!(said.is_empty(), "\n{}", said.join("\n"));
 
     assert_one_ride_has_one_timer();
+    assert_the_dashboard_makes_no_widgets(&pool, &rt);
 }
