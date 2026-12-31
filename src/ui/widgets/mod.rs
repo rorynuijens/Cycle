@@ -1,13 +1,16 @@
 pub mod api_key_banner;
 pub mod api_key_row;
+pub mod chart_text;
 pub mod course_view;
 pub mod day_toggles;
 pub mod dialog;
 pub mod fit_import;
+pub mod form_gauge;
 pub mod ftp_result;
 pub mod integrity_notice;
 pub mod metric_column;
 pub mod progression_card;
+pub mod recovery_check;
 pub mod ride_hud;
 pub mod rider_preview;
 pub mod route_map;

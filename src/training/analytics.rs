@@ -485,6 +485,46 @@ pub fn wellness_baseline(
     (vals.len() >= min_readings).then(|| vals.iter().sum::<f32>() / vals.len() as f32)
 }
 
+/// One of the signals the coach weighs, whether or not it can be compared today.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecoverySignal {
+    /// The day's own reading, if there is one.
+    pub latest: Option<f32>,
+    /// The reading beside its baseline; `None` without a reading, or with too few to average.
+    pub reading: Option<SignalReading>,
+}
+
+/// HRV, resting heart rate and sleep score on `day`, always in that order.
+pub fn recovery_signals(
+    wellness: &[WellnessEntry],
+    day: NaiveDate,
+    min_readings: usize,
+) -> [RecoverySignal; 3] {
+    type Extract = fn(&WellnessEntry) -> Option<f32>;
+    let signals: [(&'static str, bool, Extract); 3] = [
+        ("HRV", false, |e| e.hrv),
+        ("Resting HR", true, |e| e.resting_hr.map(|v| v as f32)),
+        ("Sleep score", false, |e| e.sleep_score.map(|v| v as f32)),
+    ];
+    let entry = wellness.iter().find(|e| e.date == day);
+    signals.map(|(label, higher_is_worse, extract)| {
+        let latest = entry.and_then(extract).filter(|&v| v > 0.0);
+        let baseline = wellness_baseline(wellness, day, min_readings, extract).filter(|&b| b > 0.0);
+        RecoverySignal {
+            latest,
+            reading: latest
+                .zip(baseline)
+                .map(|(latest, baseline)| SignalReading {
+                    label,
+                    latest,
+                    baseline,
+                    deviation_pct: (latest - baseline) / baseline * 100.0,
+                    higher_is_worse,
+                }),
+        }
+    })
+}
+
 /// Every wellness signal recorded for `day`, each against its own baseline.
 ///
 /// Only signals that have both a reading for the day and a settled baseline
@@ -494,48 +534,10 @@ pub fn wellness_readings(
     day: NaiveDate,
     min_readings: usize,
 ) -> Vec<SignalReading> {
-    let Some(entry) = wellness.iter().find(|e| e.date == day) else {
-        return Vec::new();
-    };
-
-    let mut out = Vec::new();
-    let mut add = |label, latest: Option<f32>, higher_is_worse, base: Option<f32>| {
-        if let (Some(latest), Some(baseline)) = (latest.filter(|&v| v > 0.0), base) {
-            if baseline > 0.0 {
-                out.push(SignalReading {
-                    label,
-                    latest,
-                    baseline,
-                    deviation_pct: (latest - baseline) / baseline * 100.0,
-                    higher_is_worse,
-                });
-            }
-        }
-    };
-
-    add(
-        "HRV",
-        entry.hrv,
-        false,
-        wellness_baseline(wellness, day, min_readings, |e| e.hrv),
-    );
-    add(
-        "Resting HR",
-        entry.resting_hr.map(|v| v as f32),
-        true,
-        wellness_baseline(wellness, day, min_readings, |e| {
-            e.resting_hr.map(|v| v as f32)
-        }),
-    );
-    add(
-        "Sleep score",
-        entry.sleep_score.map(|v| v as f32),
-        false,
-        wellness_baseline(wellness, day, min_readings, |e| {
-            e.sleep_score.map(|v| v as f32)
-        }),
-    );
-    out
+    recovery_signals(wellness, day, min_readings)
+        .into_iter()
+        .filter_map(|s| s.reading)
+        .collect()
 }
 
 #[cfg(test)]
@@ -1479,5 +1481,34 @@ mod tests {
         let icu = [icu_on(last_month, 100, 600)];
         let totals = compute_volume_totals(&summaries(&records), &icu, today);
         assert_eq!(totals.month_kj, 0.0);
+    }
+
+    #[test]
+    fn should_keep_a_reading_that_has_too_few_days_to_compare_with() {
+        let today = date(2026, 8, 10);
+        let entry = |ago: i64, hrv: f32| WellnessEntry {
+            date: today - Duration::days(ago),
+            hrv: Some(hrv),
+            resting_hr: None,
+            sleep_secs: None,
+            sleep_score: None,
+            steps: None,
+            calories: None,
+        };
+        let mut wellness: Vec<_> = (0..4).map(|ago| entry(ago, 40.0)).collect();
+        let [hrv, resting, _] = recovery_signals(&wellness, today, 4);
+        assert_eq!(
+            (hrv.latest, hrv.reading),
+            (Some(40.0), None),
+            "three days before"
+        );
+        assert_eq!((resting.latest, resting.reading), (None, None));
+        wellness.push(entry(4, 40.0));
+        let [hrv, ..] = recovery_signals(&wellness, today, 4);
+        assert_eq!(
+            hrv.reading.map(|r| r.baseline),
+            Some(40.0),
+            "four days before"
+        );
     }
 }

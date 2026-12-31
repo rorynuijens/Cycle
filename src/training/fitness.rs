@@ -204,16 +204,42 @@ pub enum TsbBand {
 }
 
 impl TsbBand {
+    /// The Form values where one band gives way to the next, tiredest first.
+    pub const EDGES: [f64; 4] = [-30.0, -10.0, 5.0, 25.0];
+
+    /// Every band, tiredest first: `ALL[i]` ends at `EDGES[i]`.
+    #[allow(dead_code)] // the form gauge's, which the Dashboard shows from step 5
+    pub const ALL: [Self; 5] = [
+        Self::High,
+        Self::Elevated,
+        Self::Normal,
+        Self::Fresh,
+        Self::VeryFresh,
+    ];
+
+    /// The band in a word or two, for the gauge.
+    #[allow(dead_code)] // as above
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::VeryFresh => "Very fresh",
+            Self::Fresh => "Fresh",
+            Self::Normal => "Normal",
+            Self::Elevated => "Tired",
+            Self::High => "Rest first",
+        }
+    }
+
     /// Classify a Form value. Boundaries are exclusive at the top of each band,
     /// so a Form of exactly 25 is `Fresh` and 25.1 is `VeryFresh`.
     pub fn of(tsb: f64) -> Self {
-        if tsb > 25.0 {
+        let [high, elevated, normal, fresh] = Self::EDGES;
+        if tsb > fresh {
             Self::VeryFresh
-        } else if tsb > 5.0 {
+        } else if tsb > normal {
             Self::Fresh
-        } else if tsb > -10.0 {
+        } else if tsb > elevated {
             Self::Normal
-        } else if tsb > -30.0 {
+        } else if tsb > high {
             Self::Elevated
         } else {
             Self::High
@@ -519,6 +545,14 @@ mod tests {
                 !band.is_fresh() && !band.is_fatigued(),
                 "form {tsb} fell between the labels"
             );
+        }
+    }
+
+    #[test]
+    fn should_end_each_band_at_its_own_edge() {
+        for (i, edge) in TsbBand::EDGES.into_iter().enumerate() {
+            assert_eq!(TsbBand::of(edge), TsbBand::ALL[i], "at {edge}");
+            assert_eq!(TsbBand::of(edge + 0.1), TsbBand::ALL[i + 1], "above {edge}");
         }
     }
 

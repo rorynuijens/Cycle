@@ -162,6 +162,8 @@ Each step leaves the app working, with its tests, and is its own commit.
    2.5 s. It still reads every run for the pace bests on each visit, which the new page does not.
 4. **Widgets.** The form gauge and the recovery bar in `ui/widgets/`, drawn with Cairo in theme
    and accent colours, with accessible labels that say the numbers in words. Render both themes.
+   Built: `form_gauge.rs`, `recovery_check.rs` and `chart_text.rs`. `readiness_screenshots` draws
+   them in every state, in both themes.
 5. **The page.** Split `ui/pages/dashboard.rs` into `ui/pages/dashboard/`, one file per section.
    Move the Fitness sections that stay. The first-run screen and missing-key banner keep working.
 6. **Dialogs.** Morning brief with its Refresh and out-of-date notice, FTP check-in, and
