@@ -409,7 +409,7 @@ mod tests {
         assert_eq!(card.action, Some(Action::SeePlan));
         assert_eq!(card.detail, "Hard is planned for today.");
 
-        // Told to ease, but with no session one step down to offer.
+        // Told to ease, but with nothing lighter to offer.
         say(&pool, CoachVerdict::Ease, None).await;
         let card = shown(&pool).await;
         assert_eq!(
@@ -420,6 +420,7 @@ mod tests {
         let mut sweet = sample_workout();
         sweet.name = "Sweet".into();
         sweet.category = WorkoutCategory::SweetSpot;
+        sweet.tss = 30.0;
         db::save_workout(&pool, &sweet).await.unwrap();
         let card = shown(&pool).await;
         assert!(matches!(card.action, Some(Action::Adjust(_))), "{card:?}");

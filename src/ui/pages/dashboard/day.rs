@@ -154,14 +154,16 @@ mod tests {
             sqlx::query(sql).execute(&pool).await.unwrap();
         }
         let mut ids = [0; 3];
-        for (id, (name, category)) in ids.iter_mut().zip([
-            ("Easy", WorkoutCategory::Endurance),
-            ("Sweet", WorkoutCategory::SweetSpot),
-            ("Hard", WorkoutCategory::Threshold),
+        for (id, (name, category, tss)) in ids.iter_mut().zip([
+            ("Easy", WorkoutCategory::Endurance, 30.0),
+            ("Sweet", WorkoutCategory::SweetSpot, 40.0),
+            ("Hard", WorkoutCategory::Threshold, 50.0),
         ]) {
             let mut workout = sample_workout();
             workout.name = name.into();
             workout.category = category;
+            // Each heavier than the one before, as an eased session has to be lighter.
+            workout.tss = tss;
             *id = db::save_workout(&pool, &workout).await.unwrap();
         }
         (pool, ids)

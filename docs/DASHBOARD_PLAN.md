@@ -218,5 +218,6 @@ still count towards fitness, fatigue and form.
 
 ## Not in this release
 
-A blended readiness score, new AI calls, changes to when the program eases or pushes, and a
+A blended readiness score, new AI calls, changes to when the program eases or pushes (what it
+eases *to* did change: see `decisions/ai-and-coaching.md`), and a
 session picker on the Calendar.

@@ -45,6 +45,9 @@ Four decisions:
 - **A missed session is gone.** Nothing is moved, stacked or made up.
 - Adjustments go one step at a time and apply to the next session only, so at most one day
   carries a suggestion. Hardening (pushing harder) shipped in 0.7.1.
+- An eased session must carry less load (TSS) than the one it replaces, not only be a lower
+  type (rider, 2026-12-31). When the next type down has nothing lighter, the search goes on
+  down; when nothing is lighter, the plan stands.
 - When a program ends, a local rule rolls it over. An AI rebuild is optional.
 - The guided program builder is choices only. Its training profile feeds the builder and
   the replan, not the daily brief.
