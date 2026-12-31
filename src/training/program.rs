@@ -26,7 +26,7 @@ use chrono::NaiveDate;
 use crate::data::db::WellnessEntry;
 use crate::data::workout::{Workout, WorkoutCategory};
 use crate::training::analytics::{build_wellness_series, wellness_baseline, MIN_WELLNESS_READINGS};
-use crate::training::fitness::{LoadMetrics, PmcPoint, TsbBand};
+use crate::training::fitness::{signed, LoadMetrics, PmcPoint, TsbBand};
 
 /// Weeks in a block: three building, then one easier.
 pub(crate) const BLOCK_WEEKS: u32 = 4;
@@ -275,7 +275,8 @@ impl Reason {
     pub fn text(&self) -> String {
         match self {
             Self::Fatigued { tsb } => format!(
-                "Your form is {tsb:+.0}. A hard session on top of that buys fatigue, not fitness."
+                "Your form is {}. A hard session on top of that buys fatigue, not fitness.",
+                signed(*tsb)
             ),
             Self::WellnessDip {
                 resting_hr_pct: Some(pct),

@@ -53,7 +53,7 @@ impl BestPower {
             move |widget, cr, w, h| draw(widget, cr, f64::from(w), f64::from(h), &curve.borrow())
         });
         let legend = gtk::Box::builder().spacing(18).build();
-        for (text, recent) in [("Last 30 days", true), ("All time, with its watts", false)] {
+        for (text, recent) in [("Last 30 days", true), ("All time (watts shown)", false)] {
             let entry = gtk::Box::builder().spacing(6).build();
             entry.append(&sample(recent));
             entry.append(
@@ -135,7 +135,8 @@ fn draw(widget: &gtk::DrawingArea, cr: &gtk::cairo::Context, w: f64, h: f64, cur
     cr.set_line_width(1.0);
     for (i, name) in DURATIONS.iter().enumerate().take(curve.len()) {
         ink(&fg, 0.12);
-        cr.move_to(x_at(i), top);
+        // From the curve down: above it stands the figure.
+        cr.move_to(x_at(i), y_at(curve[i].0));
         cr.line_to(x_at(i), bottom);
         cr.stroke().ok();
         ink(&fg, 0.7);

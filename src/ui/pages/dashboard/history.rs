@@ -33,6 +33,25 @@ fn end_labels(last: &PmcPoint) -> [String; 3] {
     ]
 }
 
+/// Where to write labels that want to be at `wanted`, all of them `gap` apart and between
+/// `top` and `bottom`: each as near its own line's end as the others allow.
+fn spread(wanted: [f64; 3], gap: f64, (top, bottom): (f64, f64)) -> [f64; 3] {
+    let mut order = [0, 1, 2];
+    order.sort_by(|&a, &b| wanted[a].total_cmp(&wanted[b]));
+    let mut at = wanted;
+    let mut free = top;
+    for &i in &order {
+        at[i] = at[i].max(free);
+        free = at[i] + gap;
+    }
+    let mut free = bottom;
+    for &i in order.iter().rev() {
+        at[i] = at[i].min(free);
+        free = at[i] - gap;
+    }
+    at
+}
+
 /// The chart in words.
 fn describe(points: &[PmcPoint]) -> String {
     let (Some(first), Some(last)) = (points.first(), points.last()) else {
@@ -161,18 +180,12 @@ fn draw(widget: &gtk::DrawingArea, cr: &gtk::cairo::Context, w: f64, h: f64, poi
     cr.arc(right, y_at(last.ctl), 4.0, 0.0, TAU);
     cr.fill().ok();
 
-    // The figures sit together beside the end of the fitness line, whatever the other two do.
-    let step = text * 1.5;
-    let first = (y_at(last.ctl) + text * 0.35).clamp(top + text, bottom - 2.0 * step);
+    // Each figure beside the end of its own line, which is what says which line is which.
+    let ends = [last.ctl, last.tsb, last.atl].map(|v| y_at(v) + text * 0.35);
+    let at = spread(ends, text * 1.4, (top + text, bottom));
     for (i, label) in labels.iter().enumerate() {
         ink(&fg, if i == 0 { 1.0 } else { 0.7 });
-        write(
-            cr,
-            label,
-            right + 12.0,
-            first + step * i as f64,
-            Anchor::Start,
-        );
+        write(cr, label, right + 12.0, at[i], Anchor::Start);
     }
 
     // A tick and a name where each month begins, unless the name would run off the chart.
@@ -215,6 +228,20 @@ mod tests {
         assert_eq!(plot_range(&[]), (0.0, 10.0));
         assert_eq!(plot_range(&[point(2.0, 3.0)]), (-1.0, 10.0));
         assert_eq!(plot_range(&[point(40.0, 75.0)]), (-35.0, 75.0));
+    }
+
+    #[test]
+    fn should_write_each_label_at_its_lines_end_when_there_is_room() {
+        let limits = (10.0, 100.0);
+        assert_eq!(spread([50.0, 90.0, 20.0], 15.0, limits), [50.0, 90.0, 20.0]);
+        // Too close: moved apart, in the order the lines end in.
+        assert_eq!(spread([50.0, 52.0, 48.0], 15.0, limits), [63.0, 78.0, 48.0]);
+        // Against the bottom and the top they stay on the chart.
+        assert_eq!(
+            spread([99.0, 100.0, 98.0], 15.0, limits),
+            [85.0, 100.0, 70.0]
+        );
+        assert_eq!(spread([0.0, 1.0, 2.0], 15.0, limits), [10.0, 25.0, 40.0]);
     }
 
     #[test]

@@ -170,7 +170,7 @@ fn build(
         .child(&buttons)
         .build();
 
-    // "Not now" on a change, "Got it" on a hold: either way the card goes for
+    // "Not Now" on a change, "Got It" on a hold: either way the card goes for
     // two weeks, and comes back sooner only if the verdict turns.
     let snooze_btn = gtk::Button::builder()
         .label(snooze_label(suggestion.direction))
@@ -220,18 +220,18 @@ fn build(
     group
 }
 
-/// Whether the card offers to set a new FTP. A hold offers only "Got it": a
+/// Whether the card offers to set a new FTP. A hold offers only "Got It": a
 /// button that sets FTP to the number it already is would do nothing.
 fn offers_change(direction: Direction) -> bool {
     direction != Direction::Hold
 }
 
-/// "Not now" on a change, "Got it" on a hold.
+/// "Not Now" on a change, "Got It" on a hold.
 fn snooze_label(direction: Direction) -> &'static str {
     if offers_change(direction) {
-        "Not now"
+        "Not Now"
     } else {
-        "Got it"
+        "Got It"
     }
 }
 
@@ -333,9 +333,9 @@ mod tests {
         assert!(offers_change(Direction::Up));
         assert!(offers_change(Direction::Down));
         assert!(!offers_change(Direction::Hold));
-        assert_eq!(snooze_label(Direction::Up), "Not now");
-        assert_eq!(snooze_label(Direction::Down), "Not now");
-        assert_eq!(snooze_label(Direction::Hold), "Got it");
+        assert_eq!(snooze_label(Direction::Up), "Not Now");
+        assert_eq!(snooze_label(Direction::Down), "Not Now");
+        assert_eq!(snooze_label(Direction::Hold), "Got It");
     }
 
     #[test]

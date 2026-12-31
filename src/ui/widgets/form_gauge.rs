@@ -9,6 +9,7 @@ use std::f64::consts::{PI, TAU};
 use std::rc::Rc;
 
 use super::chart_text::{use_caption_font, write, Anchor};
+pub use crate::training::fitness::signed;
 use crate::training::fitness::TsbBand;
 
 /// The dial runs from minus this to plus this; form beyond it sits at the end.
@@ -25,15 +26,6 @@ const BELOW: f64 = 12.0;
 /// How far round the dial `form` lies: 0 at the left end, 1 at the right.
 fn share(form: f64) -> f64 {
     ((form + REACH) / (2.0 * REACH)).clamp(0.0, 1.0)
-}
-
-/// A Form value as the app writes it: signed and whole, with a real minus, and a plain 0.
-pub fn signed(form: f64) -> String {
-    match form.round() as i64 {
-        0 => "0".to_string(),
-        n if n < 0 => format!("−{}", n.unsigned_abs()),
-        n => format!("+{n}"),
-    }
 }
 
 /// What the dial says, in words.

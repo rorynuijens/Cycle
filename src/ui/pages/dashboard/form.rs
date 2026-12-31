@@ -136,7 +136,7 @@ impl FormSection {
         table.attach(&after, 0, 0, 1, 1);
         table.attach(&now_head, 1, 0, 1, 1);
         table.attach(&tonight_head, 2, 0, 1, 1);
-        let now = [0; 3].map(|_| number(&["numeric", "dim-label"]));
+        let now = [0; 3].map(|_| number(&["numeric"]));
         let tonight = [0; 3].map(|_| number(&["heading", "numeric"]));
         for (i, name) in ROWS.into_iter().enumerate() {
             let row = i as i32 + 1;
@@ -150,7 +150,7 @@ impl FormSection {
             table.attach(&now[i], 1, row, 1, 1);
             table.attach(&tonight[i], 2, row, 1, 1);
         }
-        let closing = label(&["caption", "dim-label"]);
+        let closing = label(&["caption"]);
 
         let side = column(18);
         side.set_hexpand(true);
@@ -294,10 +294,24 @@ impl FormSection {
         for label in self.tonight.iter().chain([&self.tonight_head]) {
             label.set_visible(tonight.is_some());
         }
+        // With no tonight beside them, these are the figures to read.
+        for label in &self.now {
+            label.set_css_classes(if tonight.is_some() {
+                &["numeric"]
+            } else {
+                &["heading", "numeric"]
+            });
+        }
         self.closing.set_visible(tonight.is_some());
         if let (Some(session), Some(tonight)) = (session, &tonight) {
-            self.closing
-                .set_label(words::tonight(session, tonight.tsb()));
+            let harder = shown.sessions[1..]
+                .iter()
+                .find(|other| index == 0 && other.tss() > session.tss());
+            self.closing.set_label(&words::tonight(
+                session,
+                tonight.tsb(),
+                harder.map(Session::name),
+            ));
         }
     }
 }

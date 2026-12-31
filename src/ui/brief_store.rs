@@ -61,7 +61,7 @@ impl BriefState {
             BriefStatus::NoApiKey => "No AI provider key configured",
             BriefStatus::Failed(AiFailure::Declined) => "Your coach declined to answer",
             BriefStatus::Failed(_) => "Could not reach your coach",
-            BriefStatus::Idle if self.brief.is_some() => "From this morning's brief",
+            BriefStatus::Idle if self.brief.is_some() => "From this morning’s brief",
             BriefStatus::Idle => "No brief yet",
         }
     }
@@ -382,7 +382,7 @@ mod tests {
         // Three cards read this. They must not each invent their own wording.
         assert_eq!(
             state(BriefStatus::Idle, true).provenance(),
-            "From this morning's brief"
+            "From this morning’s brief"
         );
         assert_eq!(state(BriefStatus::Idle, false).provenance(), "No brief yet");
         assert_eq!(

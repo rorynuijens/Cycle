@@ -269,7 +269,7 @@ mod tests {
             Some(&adj),
         );
         let reason = mark.suggestion.expect("suggestion present").reason;
-        assert!(reason.contains("-18"), "got {reason:?}");
+        assert!(reason.contains("−18"), "got {reason:?}");
     }
 
     #[test]

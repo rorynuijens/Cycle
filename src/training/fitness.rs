@@ -186,6 +186,15 @@ pub fn compute_pmc_series(
     series
 }
 
+/// A Form value as the app writes it: signed and whole, with a real minus, and a plain 0.
+pub fn signed(form: f64) -> String {
+    match form.round() as i64 {
+        0 => "0".to_string(),
+        n if n < 0 => format!("−{}", n.unsigned_abs()),
+        n => format!("+{n}"),
+    }
+}
+
 /// How fresh the rider is, as a band rather than a raw number.
 ///
 /// One set of thresholds for the whole app: the Dashboard's gauge, the

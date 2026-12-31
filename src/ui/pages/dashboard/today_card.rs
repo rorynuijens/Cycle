@@ -184,7 +184,7 @@ impl TodayCard {
         let detail = gtk::Label::builder()
             .xalign(0.0)
             .wrap(true)
-            .css_classes(["caption", "dim-label"])
+            .css_classes(["caption"])
             .build();
         let text = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)

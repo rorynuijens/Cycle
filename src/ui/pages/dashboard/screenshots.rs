@@ -61,11 +61,14 @@ async fn brief(pool: &SqlitePool, today: NaiveDate, verdict: CoachVerdict, pick:
         verdict,
         recommended_workout: pick.map(str::to_string),
         readiness: Some("Your signals sit near your average.".into()),
-        session: Some(
+        session: Some(if verdict == CoachVerdict::Rest {
+            "Your body has not caught up with last week yet. Leave the hard session for another day."
+                .into()
+        } else {
             "A steady ride gets you going again after three quiet weeks, without costing you \
              the freshness you have built up. Keep it in zone 2."
-                .into(),
-        ),
+                .into()
+        }),
         ..Default::default()
     };
     ai_cache::save_daily_brief(pool, &brief).await.unwrap();
@@ -170,6 +173,7 @@ fn dashboard_screenshots() {
                     },
                     &store,
                 );
+                store.start();
                 let window = adw::Window::builder().content(page.widget()).build();
                 window.set_default_size(width, HEIGHT);
                 window.present();

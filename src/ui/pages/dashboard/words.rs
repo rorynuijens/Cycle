@@ -122,18 +122,25 @@ fn off_average(signals: &[RecoverySignal; 3]) -> Option<String> {
     Some(format!("Your {list} your average."))
 }
 
-/// How the day ends if the rider does `session`.
-pub fn tonight(session: &Session, form: f64) -> &'static str {
+/// How the day ends if the rider does `session`. `harder` is a harder session on offer beside
+/// it: an eased day can still end very tired, and then what it saves has to be said.
+pub fn tonight(session: &Session, form: f64, harder: Option<&str>) -> String {
     if matches!(session, Session::Rest) {
-        return "Form now already counts today as a day without a ride.";
+        return "Form now already counts today as a day without a ride.".into();
     }
-    match TsbBand::of(form) {
-        TsbBand::VeryFresh => "You would still be very fresh tonight.",
-        TsbBand::Fresh => "You would still be fresh tonight.",
-        TsbBand::Normal => "You would end the day in normal training fatigue.",
-        TsbBand::Elevated => "You would end the day tired. Keep tomorrow easy.",
-        TsbBand::High => "You would end the day very tired. Rest tomorrow.",
+    match (TsbBand::of(form), harder) {
+        (TsbBand::VeryFresh, _) => "You would still be very fresh tonight.",
+        (TsbBand::Fresh, _) => "You would still be fresh tonight.",
+        (TsbBand::Normal, _) => "You would end the day in normal training fatigue.",
+        (TsbBand::Elevated, _) => "You would end the day tired. Keep tomorrow easy.",
+        (TsbBand::High, None) => "You would end the day very tired. Rest tomorrow.",
+        (TsbBand::High, Some(harder)) => {
+            return format!(
+                "You would end the day very tired, but less than after {harder}. Rest tomorrow."
+            )
+        }
     }
+    .into()
 }
 
 /// The first sentence of what the coach wrote, as plain text on one line.
@@ -292,5 +299,23 @@ mod tests {
     fn should_keep_a_sentence_without_an_end_whole() {
         assert_eq!(first_sentence("No\nfull stop"), "No full stop");
         assert_eq!(first_sentence(""), "");
+    }
+
+    #[test]
+    fn should_say_what_an_eased_session_saves_when_the_day_still_ends_very_tired() {
+        let ride = Session::Ride(Workout::sample_threshold());
+        assert_eq!(
+            tonight(&ride, -35.0, Some("Threshold 2x10")),
+            "You would end the day very tired, but less than after Threshold 2x10. Rest tomorrow."
+        );
+        assert_eq!(
+            tonight(&ride, -35.0, None),
+            "You would end the day very tired. Rest tomorrow."
+        );
+        // Only worth saying of the worst band.
+        assert_eq!(
+            tonight(&ride, -20.0, Some("Threshold 2x10")),
+            tonight(&ride, -20.0, None)
+        );
     }
 }

@@ -79,7 +79,7 @@ impl Weekly {
         });
         let volume = gtk::Label::builder()
             .xalign(0.0)
-            .css_classes(["caption", "dim-label", "numeric"])
+            .css_classes(["caption", "numeric"])
             .build();
         let content = super::card_content(12);
         content.append(&chart);

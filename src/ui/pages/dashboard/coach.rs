@@ -71,7 +71,7 @@ struct Offer {
 }
 
 pub struct CoachSection {
-    group: adw::PreferencesGroup,
+    root: gtk::Box,
     store: Rc<BriefStore>,
     answers: Answers,
     brief_row: adw::ActionRow,
@@ -92,7 +92,12 @@ impl CoachSection {
         retrospective: Rc<Retrospective>,
         answers: Answers,
     ) -> Rc<Self> {
-        let group = adw::PreferencesGroup::builder().title("Coach").build();
+        let (root, _) = super::section("Coach");
+        let list = gtk::ListBox::builder()
+            .css_classes(["boxed-list"])
+            .selection_mode(gtk::SelectionMode::None)
+            .build();
+        root.append(&list);
         let row = |title: &str, tooltip: &str| {
             let row = adw::ActionRow::builder()
                 .title(title)
@@ -100,7 +105,7 @@ impl CoachSection {
                 .tooltip_text(tooltip)
                 .use_markup(false)
                 .build();
-            group.add(&row);
+            list.append(&row);
             row
         };
         let brief_row = row("Morning Brief", "Read the coach’s full text");
@@ -132,7 +137,7 @@ impl CoachSection {
         retro_row.connect_activated(move |row| retrospective.open(row));
 
         let section = Rc::new(Self {
-            group,
+            root,
             store,
             answers,
             brief_row,
@@ -167,8 +172,8 @@ impl CoachSection {
         section
     }
 
-    pub fn widget(&self) -> &adw::PreferencesGroup {
-        &self.group
+    pub fn widget(&self) -> &gtk::Box {
+        &self.root
     }
 
     /// Say where the brief stands, on the row and in the dialog if it is open.
