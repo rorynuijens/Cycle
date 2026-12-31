@@ -1,16 +1,16 @@
 //! Reading a reply back into the slices the cards show.
 //!
-//! This never fails. A brief is one request standing behind three cards, so an
+//! This never fails. A brief is one request standing behind several cards, so an
 //! answer that arrives mangled must cost the rider whichever section was
-//! mangled and nothing else — blanking the dashboard, the Fitness page and the
-//! Coaching page together because one marker went missing would be a worse
+//! mangled and nothing else — blanking the Dashboard and the Coaching page
+//! together because one marker went missing would be a worse
 //! outcome than the problem it reports.
 //!
 //! The ladder it climbs down, rung by rung:
 //!
 //! 1. Every marker present — each card gets its own section.
 //! 2. Some missing — what arrived renders, the rest fall back (see
-//!    [`DailyBrief::form_slice`]).
+//!    [`DailyBrief::session_slice`]).
 //! 3. None at all — the whole reply becomes `unstructured` and the dashboard
 //!    shows it verbatim.
 //! 4. No verdict line — scan for a keyword, then default to proceeding, which
@@ -266,8 +266,6 @@ mod tests {
         assert_eq!(b.readiness.as_deref(), Some("Fresh today."));
         assert_eq!(b.session.as_deref(), Some("Ride it."));
         assert_eq!(b.form, None);
-        // The Fitness card still has something to show.
-        assert_eq!(b.form_slice(), Some("Fresh today."));
     }
 
     #[test]

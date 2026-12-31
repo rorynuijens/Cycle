@@ -44,7 +44,7 @@ pub fn workout_fit(workout: &Workout, ctl: f64, tsb: f64, goals: &[String]) -> W
         };
     }
 
-    // Same bands as the Fitness page and the coach — see training/fitness.rs.
+    // Same bands as the Dashboard and the coach — see training/fitness.rs.
     let band = TsbBand::of(tsb);
     let form_text = format!("{} (form {:+.0})", band.short_label(), tsb);
 

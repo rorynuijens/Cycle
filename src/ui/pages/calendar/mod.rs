@@ -93,7 +93,7 @@ async fn sync_from_garmin(
             return;
         }
     }
-    // After the toast, not before it: the Fitness page wants these, the sync
+    // After the toast, not before it: the Dashboard wants these, the sync
     // result does not.
     if let Err(e) = sync::fetch_recent_files(pool, &source).await {
         tracing::error!("Garmin file pass failed: {e:#}");
@@ -141,7 +141,7 @@ async fn sync_from_intervals(
                     crate::ai::intervals::withheld_suffix(stored.withheld.len())
                 )))
                 .await;
-            // After the toast, not before it: the Fitness page wants these,
+            // After the toast, not before it: the Dashboard wants these,
             // the sync result does not.
             crate::ai::intervals::backfill_streams(pool, api_key).await;
         }

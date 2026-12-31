@@ -179,6 +179,8 @@ Each step leaves the app working, with its tests, and is its own commit.
    dialog: closing the dialog neither loses the answer nor lets a second request be sent.
 7. **Remove Fitness** from the sidebar, the stack and the code. The screenshot harness picks
    sidebar rows by number, so its later rows move up one.
+   Built. Runs' detailed data is still downloaded, because the Calendar shows it.
+   Launch now holds 93 MB, and the Dashboard 95 MB after one visit and 98 MB after 20.
 8. **Leaks.** The checks above, then `ui-reviewer` at 936 and 1400 px in light and dark.
 9. **The rider reviews it in the running app.** Nothing is merged before that.
 10. **Docs, with the release.** `decisions/ai-and-coaching.md` (item 4 says the Dashboard shows

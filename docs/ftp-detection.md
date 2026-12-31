@@ -130,15 +130,15 @@ where each evidence string is a human sentence
 
 ## 6. Surfaces
 
-- **Fitness page — "FTP check-in" card**, under the form chart, with
+- **Dashboard — "FTP Check-in" row** under Coach, which opens a dialog, with
   a verdict whenever the window holds ≥ 3 hard sessions and no snooze hides it:
   suggested value, delta, evidence lines, `Set FTP to <N> W`
   (suggested-action) / `Not now`, or `Got it` on a hold. Built
-  (0.18.0) in `ui/pages/fitness/ftp_check_in.rs`; the verdict is
+  (0.18.0) in `ui/pages/dashboard/ftp_check_in.rs`; the verdict is
   `ftp_detect::check_in`. Accepting goes through `ui::ftp_change::accept`,
   shared with the ramp test, and logs source `suggestion`.
 - **While it waits** (0.28.0): with fewer than three hard rides the same
-  card counts them ("2 of 3 hard rides") and names the lowest target that
+  dialog counts them ("2 of 3 hard rides") and names the lowest target that
   counts, in watts. While the 21-day cooldown runs it names the first day an
   increase is possible, on a hold too. A verdict the rider set aside stays
   hidden; the snooze that accepting a change stores does not hide the date.

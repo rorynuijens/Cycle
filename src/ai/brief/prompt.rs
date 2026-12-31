@@ -414,7 +414,7 @@ fn session_instructions(plan: &TodayPlan, options: &str) -> String {
 
 /// Build the one request behind every AI card in the app.
 pub fn build_brief_prompt(ctx: &BriefContext) -> String {
-    // The same thresholds the Fitness page shows the rider. This table used to
+    // The same thresholds the Dashboard shows the rider. This table used to
     // run 15 points fresher than the page, so a brief could call a form of +3
     // "good form" while the page beside it called the same number fatigue.
     let tsb_desc = crate::training::fitness::TsbBand::of(ctx.tsb).prompt_description();
@@ -1069,7 +1069,7 @@ mod tests {
     // ── Shared framing ───────────────────────────────────────────────────────
 
     #[test]
-    fn should_describe_form_the_way_the_fitness_page_does() {
+    fn should_describe_form_the_way_the_app_does() {
         // The brief and the page beside it must not disagree about what a
         // given TSB means.
         let mut c = ctx();

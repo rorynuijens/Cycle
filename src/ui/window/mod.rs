@@ -23,7 +23,6 @@ use super::pages::{
     coaching::CoachingPage,
     dashboard::{DashboardPage, Links},
     devices::DevicesPage,
-    fitness::FitnessPage,
     library::LibraryPage,
     player::PlayerPage,
     route_player::RoutePlayerPage,
@@ -163,7 +162,6 @@ impl CycleGtkWindow {
         // ── Nav icons — bundled in the app gresource, so they always resolve
         // (see data/icons/symbolic/README.md) ─────────────────────────────────
         let calendar_icon = "calendar-symbolic";
-        let fitness_icon = "graph-symbolic";
         let coaching_icon = "brain-augmented-symbolic";
 
         // ── Non-library pages ─────────────────────────────────────────────────
@@ -454,19 +452,6 @@ impl CycleGtkWindow {
         // card does — otherwise a badge only appears on the next navigation.
         calendar_page.observe_brief(&brief_store);
 
-        // ── Fitness page ──────────────────────────────────────────────────────
-        let toast_overlay_for_fitness = self.toast_overlay.clone();
-        let toast_fn_fitness: Rc<dyn Fn(adw::Toast)> =
-            Rc::new(move |toast| toast_overlay_for_fitness.add_toast(toast));
-
-        let (fitness_page, fitness_reload) = FitnessPage::new(
-            pool.clone(),
-            rt_handle.clone(),
-            Rc::clone(&athlete_rc),
-            toast_fn_fitness,
-            Rc::clone(&brief_store),
-        );
-
         // ── Coaching page ─────────────────────────────────────────────────────
         let toast_overlay_for_coaching = self.toast_overlay.clone();
         let toast_fn_coaching: Rc<dyn Fn(adw::Toast)> =
@@ -703,7 +688,6 @@ impl CycleGtkWindow {
         stack.add_named(&player_rc.borrow().fitted(), Some("player"));
         stack.add_named(route_player_rc.widget(), Some("route_player"));
         stack.add_named(summary_page.widget(), Some("summary"));
-        stack.add_named(fitness_page.widget(), Some("fitness"));
         stack.add_named(coaching_page.widget(), Some("coaching"));
 
         stack.set_visible_child_name("dashboard");
@@ -713,7 +697,6 @@ impl CycleGtkWindow {
             ("Dashboard", "go-home-symbolic", "dashboard"),
             ("Calendar", calendar_icon, "calendar"),
             ("Library", "folder-open-symbolic", "library"),
-            ("Fitness", fitness_icon, "fitness"),
             ("Coaching", coaching_icon, "coaching"),
             ("Devices", "bluetooth-symbolic", "devices"),
         ];
@@ -746,7 +729,6 @@ impl CycleGtkWindow {
                 Some("dashboard") | None => "Dashboard",
                 Some("calendar") => "Calendar",
                 Some("library") => "Library",
-                Some("fitness") => "Fitness",
                 Some("coaching") => "Coaching",
                 Some("devices") => "Devices",
                 Some("player") => "Workout",
@@ -794,17 +776,13 @@ impl CycleGtkWindow {
                 Some("dashboard") => dashboard_reload(),
                 Some("calendar") => calendar_reload(),
                 Some("library") => library_reload(),
-                Some("fitness") => fitness_reload(),
                 Some("coaching") => coaching_reload(),
                 _ => {}
             }
             // Check whether the brief has been overtaken — a read, never a
             // request. Landing on any page that shows one is the moment the
             // rider would notice it saying something the data no longer says.
-            if matches!(
-                page.as_deref(),
-                Some("dashboard") | Some("fitness") | Some("coaching")
-            ) {
+            if matches!(page.as_deref(), Some("dashboard") | Some("coaching")) {
                 brief_store_for_nav.revalidate();
             }
         });

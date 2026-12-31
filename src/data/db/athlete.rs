@@ -83,7 +83,7 @@ pub async fn log_ftp_change(
 /// Two changes on one day keep their order, so the later one wins when the
 /// list is read front to back. A row whose date will not parse is skipped
 /// rather than failing the load: one bad row should cost one data point, not
-/// the Fitness page.
+/// the whole load.
 pub async fn load_ftp_history(pool: &SqlitePool) -> Result<Vec<(NaiveDate, u32)>> {
     let rows = sqlx::query("SELECT date, ftp_watts FROM ftp_history ORDER BY date, id")
         .fetch_all(pool)

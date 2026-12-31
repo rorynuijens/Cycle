@@ -237,16 +237,9 @@ fn readme_screenshots() {
             .is_none_or(|o| o.split(',').any(|n| n == name))
     };
 
-    for (i, name) in [
-        "dashboard",
-        "calendar",
-        "library",
-        "fitness",
-        "coaching",
-        "devices",
-    ]
-    .iter()
-    .enumerate()
+    for (i, name) in ["dashboard", "calendar", "library", "coaching", "devices"]
+        .iter()
+        .enumerate()
     {
         go(&list, i as i32);
         rig.ride(3000);

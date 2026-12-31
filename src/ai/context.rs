@@ -1,7 +1,7 @@
 //! Turning stored training data into the shapes the prompts are built from,
 //! and reading the model's reply back out.
 //!
-//! These conversions used to live in the Coaching and Fitness pages. They are
+//! These conversions used to live in the pages. They are
 //! plain data in, plain data out — no GTK (CLAUDE.md §2.6) — so the rules about
 //! what the coach is told (and what it is not) can be tested directly.
 

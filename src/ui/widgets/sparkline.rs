@@ -1,6 +1,6 @@
 //! A small filled line chart for a single day-aligned metric series.
 //!
-//! Used by the wellness cards on the Fitness page. The series is aligned to one
+//! Used by the progression card on a finished ride. The series is aligned to one
 //! sample per day with `0.0` meaning "no reading that day", so gaps are skipped
 //! when plotting but still take up their share of the horizontal axis.
 

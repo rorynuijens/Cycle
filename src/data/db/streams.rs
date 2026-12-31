@@ -31,29 +31,6 @@ pub async fn save_activity_streams(pool: &SqlitePool, icu_id: &str, json: &str) 
     Ok(())
 }
 
-/// The synced runs with cached streams, as `(icu_id, date)`.
-///
-/// Ids only: the streams of every run together are far too big to hold at once. Read them
-/// one by one with [`get_activity_streams`].
-pub async fn runs_with_streams(pool: &SqlitePool) -> Result<Vec<(String, NaiveDate)>> {
-    let rows = sqlx::query(
-        "SELECT a.icu_id, a.date
-         FROM activity_streams s
-         JOIN intervals_activities a ON a.icu_id = s.icu_id
-         WHERE LOWER(a.sport_type) IN
-               ('run','virtualrun','trailrun','snowshoe','ultrawalkrun')",
-    )
-    .fetch_all(pool)
-    .await?;
-    Ok(rows
-        .into_iter()
-        .filter_map(|r| {
-            let date = NaiveDate::parse_from_str(r.get("date"), "%Y-%m-%d").ok()?;
-            Some((r.get("icu_id"), date))
-        })
-        .collect())
-}
-
 /// Synced rides and runs with nothing cached yet, newest first, at most `limit`.
 ///
 /// Activities linked to a ride recorded in this app are skipped: that ride
@@ -155,7 +132,8 @@ pub async fn clear_activity_streams(pool: &SqlitePool) -> Result<()> {
 /// fixed order. The size says whether the streams changed, and SQLite knows it without
 /// reading them.
 ///
-/// Ids only, for the reason given at [`runs_with_streams`]. Returns linked and duplicate
+/// Ids only: the streams of every ride together are far too big to hold at once. Read them
+/// one by one with [`get_activity_streams`]. Returns linked and duplicate
 /// copies too — the caller keeps only the ids it is showing, which is where the
 /// one-ride-once rule already lives ([`super::load_unlinked_intervals_activities`]).
 pub async fn rides_with_streams(pool: &SqlitePool) -> Result<Vec<(String, i64)>> {
@@ -268,7 +246,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn should_tell_ride_streams_from_run_streams() {
+    async fn should_leave_run_streams_out_of_the_rides() {
         let pool = test_pool().await;
         activity(&pool, "ride", "2026-08-01", "GravelRide").await;
         activity(&pool, "run", "2026-08-02", "Run").await;
@@ -277,13 +255,6 @@ mod tests {
         assert_eq!(
             rides_with_streams(&pool).await.unwrap(),
             vec![("ride".to_string(), 3)]
-        );
-        assert_eq!(
-            runs_with_streams(&pool).await.unwrap(),
-            vec![(
-                "run".to_string(),
-                NaiveDate::from_ymd_opt(2026, 8, 2).unwrap()
-            )]
         );
     }
 }

@@ -1,6 +1,6 @@
 //! The one way an accepted FTP reaches the rider's profile.
 //!
-//! Both offers of a new FTP — the ramp test's result and the Fitness page's
+//! Both offers of a new FTP — the ramp test's result and the Dashboard's
 //! check-in — end here, so the profile and the FTP history cannot drift apart.
 
 use sqlx::SqlitePool;

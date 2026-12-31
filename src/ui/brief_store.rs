@@ -340,7 +340,7 @@ async fn sync_activities(pool: &SqlitePool, today: chrono::NaiveDate) -> Option<
 
     let (icu_id, icu_key) = intervals_credentials(pool).await;
     let report = crate::ai::intervals::sync_recent(pool, &icu_id, &icu_key, today).await;
-    // Ride streams are for the Fitness page, not the brief, and can run to
+    // Ride streams are for the Dashboard's charts, not the brief, and can run to
     // megabytes — fetch them alongside, never in front.
     tokio::spawn({
         let pool = pool.clone();

@@ -268,7 +268,7 @@ pub fn finish_session_closure(
 
         // No FTP guess from this ride's best 20 minutes: in ERG the trainer
         // holds power at the target, so that number is what the workout asked
-        // for, not what the rider can do. The Fitness page's check-in judges
+        // for, not what the rider can do. The Dashboard's check-in judges
         // FTP from four weeks of completions instead (docs/ftp-detection.md).
 
         let pool = pool_for_complete.clone();

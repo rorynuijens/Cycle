@@ -1,4 +1,4 @@
-//! Pure analytics behind the Fitness page's charts.
+//! Pure analytics behind the Dashboard's charts.
 //!
 //! These reductions used to live inside the page that draws them, where nothing
 //! could test them and nothing else could reuse them. Everything here takes
@@ -16,21 +16,11 @@ use crate::data::streams::ActivityStreams;
 /// Rolling window lengths, in seconds, plotted on the mean-maximal power curve.
 pub const CURVE_DURATIONS: [usize; 10] = [5, 10, 30, 60, 120, 300, 600, 1200, 1800, 3600];
 
-/// Standard race distances used for the pace curve, in metres.
-pub const PACE_DISTANCES: [f32; 8] = [
-    400.0, 800.0, 1609.0, 3000.0, 5000.0, 10000.0, 21097.5, 42195.0,
-];
-
-/// Display labels for [`PACE_DISTANCES`], in the same order.
-pub const PACE_LABELS: [&str; 8] = [
-    "400 m", "800 m", "1 mi", "3 km", "5 km", "10 km", "Half", "Full",
-];
-
-/// Days of history behind each wellness sparkline.
+/// Days of history a wellness reading is compared with.
 pub const WELLNESS_WINDOW_DAYS: i64 = 14;
 
-/// How far back "recent" bests look, in days — the second series on the power
-/// and pace curves.
+/// How far back "recent" bests look, in days — the second series on the
+/// power curve.
 pub const RECENT_WINDOW_DAYS: i64 = 30;
 
 /// Monday of the week containing `today`.
@@ -145,7 +135,7 @@ pub fn peak_average(samples: &[u32], window: usize) -> Option<u32> {
     Some((best / window as u64) as u32)
 }
 
-/// One synced ride's samples, as far as the Fitness page needs them. Only ever held for
+/// One synced ride's samples, as far as the Dashboard needs them. Only ever held for
 /// one ride at a time: [`RideFigures`] is what is kept.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SyncedRide {
@@ -250,44 +240,6 @@ impl RideFigures {
         let peaks = CURVE_DURATIONS.map(|d| peak_average(watts_per_second, d).unwrap_or(0));
         self.peaks.push((date, peaks));
     }
-}
-
-/// One run's best pace (seconds per kilometre) for each [`PACE_DISTANCES`] entry; 0 when
-/// the run did not cover the distance.
-#[derive(Debug, Clone, PartialEq)]
-pub struct RunFigures {
-    pub date: NaiveDate,
-    paces: [u32; PACE_DISTANCES.len()],
-}
-
-/// Reduce one run's cached streams to its best paces. `None` when they will not parse: the
-/// cache holds third-party JSON.
-pub fn run_figures(date: NaiveDate, json: &str) -> Option<RunFigures> {
-    let streams = ActivityStreams::from_json(json)?;
-    let paces = PACE_DISTANCES.map(|dist| {
-        streams
-            .best_time_for_distance(dist)
-            .map_or(0, |elapsed| (elapsed as f32 * 1000.0 / dist).round() as u32)
-    });
-    Some(RunFigures { date, paces })
-}
-
-/// Best pace (seconds per kilometre) for each [`PACE_DISTANCES`] entry, over all `runs`.
-///
-/// Returns `(all_time, recent)` per distance, where `recent` covers runs on or
-/// after `recent_cutoff`. A zero means no run covered that distance.
-pub fn compute_pace_curve(runs: &[RunFigures], recent_cutoff: NaiveDate) -> Vec<(u32, u32)> {
-    let best = |i: usize, since: Option<NaiveDate>| {
-        runs.iter()
-            .filter(|run| since.is_none_or(|day| run.date >= day))
-            .map(|run| run.paces[i])
-            .filter(|&pace| pace > 0)
-            .min()
-            .unwrap_or(0)
-    };
-    (0..PACE_DISTANCES.len())
-        .map(|i| (best(i, None), best(i, Some(recent_cutoff))))
-        .collect()
 }
 
 /// Work and time totals for the current week and month.
@@ -945,23 +897,6 @@ mod tests {
         assert_eq!(hr.heartrate, vec![130]);
     }
 
-    // ── compute_pace_curve ───────────────────────────────────────────────────
-
-    #[test]
-    fn should_skip_run_streams_that_fail_to_parse() {
-        // The stream cache holds third-party JSON — malformed entries must not
-        // take the whole curve down.
-        assert_eq!(run_figures(date(2026, 8, 5), "not json at all"), None);
-        let curve = compute_pace_curve(&[], date(2026, 8, 1));
-        assert_eq!(curve.len(), PACE_DISTANCES.len());
-        assert!(curve.iter().all(|&(a, r)| a == 0 && r == 0));
-    }
-
-    #[test]
-    fn should_have_a_label_for_every_pace_distance() {
-        assert_eq!(PACE_DISTANCES.len(), PACE_LABELS.len());
-    }
-
     // ── compute_volume_totals ────────────────────────────────────────────────
 
     fn icu(day: NaiveDate, watts: Option<u32>, secs: Option<u32>) -> IntervalsActivity {
@@ -1136,7 +1071,7 @@ mod tests {
     // ── The curves and totals themselves ────────────────────────────────────
     //
     // Mutation testing found this half of the file open: every comparison in
-    // `compute_pace_curve` could be flipped, and `+=` in `compute_volume_totals`
+    // the best-pace curve (since removed) could be flipped, and `+=` in `compute_volume_totals`
     // turned into `-=`, without a test objecting. These pin the numbers rather
     // than their direction, and put rides on the boundaries of the windows they
     // are counted into.
@@ -1159,26 +1094,6 @@ mod tests {
             elevation_gain_m: None,
             average_cadence: None,
         }
-    }
-
-    /// A run at a constant `speed_ms` for `secs`, as the cached stream JSON.
-    /// The figures of one run a day, from its streams.
-    fn runs(of: &[(NaiveDate, String)]) -> Vec<RunFigures> {
-        of.iter()
-            .filter_map(|(day, json)| run_figures(*day, json))
-            .collect()
-    }
-
-    fn run_stream(speed_ms: f32, secs: u32) -> String {
-        let times: Vec<String> = (0..=secs).map(|t| t.to_string()).collect();
-        let dists: Vec<String> = (0..=secs)
-            .map(|t| (t as f32 * speed_ms).to_string())
-            .collect();
-        format!(
-            r#"[{{"type":"time","data":[{}]}},{{"type":"distance","data":[{}]}}]"#,
-            times.join(","),
-            dists.join(",")
-        )
     }
 
     fn summary_on(day: NaiveDate, np: f32, ftp: u32, secs: u64) -> SessionSummary {
@@ -1217,49 +1132,6 @@ mod tests {
         ];
         let curve = compute_power_curve(&figures(&records, &[]), cutoff);
         assert_eq!(curve[0], (300, 200), "all-time 300 W, recent 200 W");
-    }
-
-    #[test]
-    fn should_report_a_pace_in_seconds_per_kilometre() {
-        // 5 m/s covers the 400 m in 80 s, which is 200 s/km.
-        let of = [(date(2026, 8, 10), run_stream(5.0, 200))];
-        let curve = compute_pace_curve(&runs(&of), date(2026, 8, 1));
-        assert_eq!(curve[0].0, 200, "400 m at 5 m/s is a 200 s/km pace");
-    }
-
-    #[test]
-    fn should_keep_the_fastest_pace_whichever_order_the_runs_arrive_in() {
-        let cutoff = date(2026, 8, 1);
-        let slow = (date(2026, 8, 10), run_stream(5.0, 200)); // 200 s/km
-        let fast = (date(2026, 8, 11), run_stream(8.0, 200)); // 125 s/km
-                                                              // Lower is better here, which is the whole reason this comparison is
-                                                              // easy to get backwards.
-        let a = compute_pace_curve(&runs(&[slow.clone(), fast.clone()]), cutoff);
-        let b = compute_pace_curve(&runs(&[fast, slow]), cutoff);
-        assert_eq!(a[0].0, 125);
-        assert_eq!(
-            b[0].0, 125,
-            "the order runs are read in cannot change the best"
-        );
-    }
-
-    #[test]
-    fn should_keep_the_recent_pace_best_separate_from_the_all_time_best() {
-        let cutoff = date(2026, 8, 1);
-        let of = [
-            (date(2026, 6, 1), run_stream(8.0, 200)), // 125 s/km, too old
-            (date(2026, 8, 10), run_stream(5.0, 200)), // 200 s/km, recent
-        ];
-        let curve = compute_pace_curve(&runs(&of), cutoff);
-        assert_eq!(curve[0], (125, 200));
-    }
-
-    #[test]
-    fn should_leave_a_distance_no_run_covered_at_zero() {
-        let of = [(date(2026, 8, 10), run_stream(5.0, 200))]; // 1000 m
-        let curve = compute_pace_curve(&runs(&of), date(2026, 8, 1));
-        // The marathon entry: nothing has covered it.
-        assert_eq!(curve[PACE_DISTANCES.len() - 1], (0, 0));
     }
 
     #[test]

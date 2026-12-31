@@ -153,38 +153,6 @@ impl ActivityStreams {
             .map(|i| data[(i as f64 * step) as usize])
             .collect()
     }
-
-    /// Minimum elapsed seconds to cover `min_distance_m` using the cumulative distance stream.
-    ///
-    /// Uses a two-pointer sliding window: for each `hi`, advances `lo` as far right as
-    /// possible while the window still covers `min_distance_m`, giving the shortest
-    /// elapsed time for that effort distance.
-    ///
-    /// Returns `None` when either stream is absent or the total distance is less than
-    /// `min_distance_m`.
-    pub fn best_time_for_distance(&self, min_distance_m: f32) -> Option<u32> {
-        let n = self.time_s.len().min(self.distance_m.len());
-        if n < 2 {
-            return None;
-        }
-        if *self.distance_m.get(n - 1).unwrap_or(&0.0) < min_distance_m {
-            return None;
-        }
-        let mut best: Option<u32> = None;
-        let mut lo = 0usize;
-        for hi in 0..n {
-            while lo + 1 < hi && self.distance_m[hi] - self.distance_m[lo + 1] >= min_distance_m {
-                lo += 1;
-            }
-            if self.distance_m[hi] - self.distance_m[lo] >= min_distance_m {
-                let elapsed = self.time_s[hi].saturating_sub(self.time_s[lo]);
-                if elapsed > 0 {
-                    best = Some(best.map_or(elapsed, |b| b.min(elapsed)));
-                }
-            }
-        }
-        best
-    }
 }
 
 fn json_u32_vec(val: &Value) -> Vec<u32> {
@@ -402,21 +370,6 @@ mod tests {
         let ds = ActivityStreams::downsample(&data, 100);
         assert_eq!(ds.len(), 100);
         assert_eq!(ds[0], 0);
-    }
-
-    #[test]
-    fn should_find_best_time_for_distance() {
-        // 250 m/min constant pace: 1000 m takes 240 s
-        let json = r#"[
-            {"type":"time","data":[0,60,120,180,240]},
-            {"type":"distance","data":[0.0,250.0,500.0,750.0,1000.0]}
-        ]"#;
-        let s = ActivityStreams::from_json(json).unwrap();
-        assert_eq!(s.best_time_for_distance(1000.0), Some(240));
-        // Tightest 500 m window: indices 0–2, time = 120 s
-        assert_eq!(s.best_time_for_distance(500.0), Some(120));
-        // Not enough distance for 1500 m
-        assert_eq!(s.best_time_for_distance(1500.0), None);
     }
 
     // ── Intervals.icu's real shapes ──────────────────────────────────────────

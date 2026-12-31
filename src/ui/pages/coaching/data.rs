@@ -78,7 +78,7 @@ pub async fn load_plan_data(
     };
 
     // Form comes from what was actually ridden, not from what was planned, so
-    // it reads the same history the Fitness page does.
+    // it reads the same history the Dashboard does.
     let records = db::load_session_summaries(pool).await?;
     let intervals_pairs = db::load_intervals_tss_pairs(pool).await?;
     // Unlinked, so a ride this app recorded and then uploaded is not read from

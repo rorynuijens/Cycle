@@ -724,8 +724,7 @@ const STREAM_BACKFILL_BATCH: usize = 10;
 const STREAM_BACKFILL_LOOKAHEAD: usize = STREAM_BACKFILL_BATCH * 3;
 
 /// Download streams for synced rides and runs that have none cached, so the
-/// Fitness page can count them in the power curve, the pace curve and the zone
-/// bars. Newest first, [`STREAM_BACKFILL_BATCH`] at a time.
+/// Dashboard can count the rides in its best power and zones, and the Calendar can show both. Newest first, [`STREAM_BACKFILL_BATCH`] at a time.
 ///
 /// Runs after the routine sync, never ahead of it: nothing waits on it.
 pub async fn backfill_streams(pool: &sqlx::SqlitePool, api_key: &str) {

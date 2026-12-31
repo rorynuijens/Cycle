@@ -363,7 +363,7 @@ async fn routine_with<S: Source + Send + Sync + 'static>(
         Err(e) if is_unauthorized(&e) => return Some(UNAUTHORIZED_NOTICE.to_string()),
         Err(e) => tracing::warn!("Garmin sync failed: {e:#}"),
     }
-    // Files are for the Fitness page and heart-rate loads, not the brief, and
+    // Files are for the Dashboard's charts and heart-rate loads, not the brief, and
     // can run to megabytes — fetched alongside, never in front.
     tokio::spawn({
         let pool = pool.clone();

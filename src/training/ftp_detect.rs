@@ -805,7 +805,7 @@ pub struct Waiting {
     pub next_increase: Option<NaiveDate>,
 }
 
-/// What the Fitness page's check-in card shows.
+/// What the Dashboard's check-in shows.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CheckIn {
     Verdict(FtpSuggestion),

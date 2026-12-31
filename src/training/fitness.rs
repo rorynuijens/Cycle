@@ -188,7 +188,7 @@ pub fn compute_pmc_series(
 
 /// How fresh the rider is, as a band rather than a raw number.
 ///
-/// One set of thresholds for the whole app: the Fitness page's hero, the
+/// One set of thresholds for the whole app: the Dashboard's gauge, the
 /// coaching prompt and the morning briefing all read the same number, so they
 /// have to agree on what counts as fresh. They previously each carried their
 /// own table and disagreed — at a Form of +3 one screen said "normal training
@@ -243,7 +243,7 @@ impl TsbBand {
         }
     }
 
-    /// Headline phrase for the Fitness page — addressed to the rider.
+    /// The phrase the Coaching page shows — addressed to the rider.
     pub fn status_text(&self) -> &'static str {
         match self {
             Self::VeryFresh => "Very fresh — consider adding volume",
@@ -289,11 +289,6 @@ impl TsbBand {
             Self::High => "significant fatigue — recovery priority",
         }
     }
-}
-
-/// Convenience for the common "what does this Form value read as" call.
-pub fn tsb_status_text(tsb: f64) -> &'static str {
-    TsbBand::of(tsb).status_text()
 }
 
 #[cfg(test)]
@@ -494,7 +489,7 @@ mod tests {
     #[test]
     fn should_read_a_slightly_positive_form_as_normal_everywhere() {
         // The case the old tables split on: the briefing called +3 "good form"
-        // while the fitness page called it normal fatigue.
+        // while the Fitness page of the day called it normal fatigue.
         let band = TsbBand::of(3.0);
         assert_eq!(band, TsbBand::Normal);
         assert_eq!(band.status_text(), "Normal training fatigue");
@@ -518,7 +513,7 @@ mod tests {
 
     #[test]
     fn should_treat_only_the_negative_bands_as_fatigued() {
-        // The library used to call +10 "Normal" while the fitness page called
+        // The library used to call +10 "Normal" while the Fitness page of the day called
         // it "Fresh"; both now read the band.
         assert_eq!(TsbBand::of(10.0).short_label(), "Fresh");
         assert!(!TsbBand::of(10.0).is_fatigued());
@@ -551,12 +546,6 @@ mod tests {
             assert_eq!(TsbBand::of(edge), TsbBand::ALL[i], "at {edge}");
             assert_eq!(TsbBand::of(edge + 0.1), TsbBand::ALL[i + 1], "above {edge}");
         }
-    }
-
-    #[test]
-    fn should_expose_the_same_band_through_the_status_text_helper() {
-        assert_eq!(tsb_status_text(30.0), TsbBand::VeryFresh.status_text());
-        assert_eq!(tsb_status_text(-40.0), TsbBand::High.status_text());
     }
 
     /// What `after` says of tonight has to be what the app shows once the ride is in.

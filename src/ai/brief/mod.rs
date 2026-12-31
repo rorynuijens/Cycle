@@ -53,7 +53,7 @@ pub struct DailyBrief {
     /// How the rider is this morning — form and wellness read together.
     #[serde(default)]
     pub readiness: Option<String>,
-    /// What the training load has been doing. The Fitness page's slice.
+    /// What the training load has been doing.
     #[serde(default)]
     pub form: Option<String>,
     /// What to do about today, and why. The Coaching page's slice.
@@ -132,15 +132,6 @@ impl DailyBrief {
             }
         }
         out.join("\n\n")
-    }
-
-    /// The Fitness page's slice, falling back to the readiness read.
-    ///
-    /// The fallback matters more than it looks: with the section missing, the
-    /// alternative is an empty card on a page the rider opened to see exactly
-    /// this, and readiness is drawn from the same numbers.
-    pub fn form_slice(&self) -> Option<&str> {
-        present(&self.form).or_else(|| present(&self.readiness))
     }
 
     /// The Coaching page's slice, falling back to the readiness read.
@@ -443,36 +434,33 @@ mod tests {
     // ── Slices ───────────────────────────────────────────────────────────────
 
     #[test]
-    fn should_give_each_card_its_own_section() {
+    fn should_give_the_coaching_page_its_own_section() {
         let b = brief();
-        assert_eq!(b.form_slice(), Some("Fitness is building."));
         assert_eq!(b.session_slice(), Some("Ride the threshold session."));
     }
 
     #[test]
     fn should_fall_back_to_readiness_when_a_section_is_missing() {
         let b = DailyBrief {
-            form: None,
             session: None,
             ..brief()
         };
-        assert_eq!(b.form_slice(), Some("You slept well."));
         assert_eq!(b.session_slice(), Some("You slept well."));
     }
 
     #[test]
     fn should_treat_a_blank_section_as_missing() {
         let b = DailyBrief {
-            form: Some("   \n ".into()),
+            session: Some("   \n ".into()),
             ..brief()
         };
-        assert_eq!(b.form_slice(), Some("You slept well."));
+        assert_eq!(b.session_slice(), Some("You slept well."));
     }
 
     #[test]
     fn should_have_nothing_to_show_when_every_section_is_absent() {
         assert!(DailyBrief::default().is_empty());
-        assert_eq!(DailyBrief::default().form_slice(), None);
+        assert_eq!(DailyBrief::default().session_slice(), None);
         assert!(!brief().is_empty());
     }
 

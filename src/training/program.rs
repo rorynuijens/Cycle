@@ -46,7 +46,7 @@ const MISSED_RUN_FOR_EASING: usize = 2;
 /// that last season is not held against them.
 ///
 /// Deliberately equal to, but independent of, `analytics::WELLNESS_WINDOW_DAYS`:
-/// that one is the width of a sparkline, and shortening a chart must not quietly
+/// that one is what the Dashboard compares a reading with, and changing it must not quietly
 /// change what the coach is told.
 const MISSED_RECENT_DAYS: i64 = 14;
 

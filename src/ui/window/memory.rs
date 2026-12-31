@@ -5,7 +5,7 @@
 //! judge: compare its table before and after a change (docs/DASHBOARD_PLAN.md).
 //!
 //! ```text
-//! CYCLE_DATA_HOME=<a copy of the data dir> CYCLE_MEMORY_PAGE=Fitness \
+//! CYCLE_DATA_HOME=<a copy of the data dir> CYCLE_MEMORY_PAGE=Dashboard \
 //!     cargo test --release -- --ignored --nocapture page_memory
 //! ```
 //!
