@@ -42,8 +42,12 @@
       <caption>Riding a structured workout in ERG mode</caption>
     </screenshot>
     <screenshot>
+      <image>https://raw.githubusercontent.com/rorynuijens/Cycle/main/docs/screenshots/dashboard.png</image>
+      <caption>Your form today, and what each session would do to it</caption>
+    </screenshot>
+    <screenshot>
       <image>https://raw.githubusercontent.com/rorynuijens/Cycle/main/docs/screenshots/fitness.png</image>
-      <caption>Fitness, fatigue and form over time</caption>
+      <caption>Fitness, load, zones and best power on the Dashboard</caption>
     </screenshot>
     <screenshot>
       <image>https://raw.githubusercontent.com/rorynuijens/Cycle/main/docs/screenshots/calendar-week.png</image>
@@ -60,10 +64,6 @@
     <screenshot>
       <image>https://raw.githubusercontent.com/rorynuijens/Cycle/main/docs/screenshots/route-ride-map.png</image>
       <caption>Riding a virtual route</caption>
-    </screenshot>
-    <screenshot>
-      <image>https://raw.githubusercontent.com/rorynuijens/Cycle/main/docs/screenshots/calendar-workout-details.png</image>
-      <caption>What a planned session asks of you</caption>
     </screenshot>
     <screenshot>
       <image>https://raw.githubusercontent.com/rorynuijens/Cycle/main/docs/screenshots/devices.png</image>
@@ -91,6 +91,25 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.29.0" date="2026-12-31">
+      <description>
+        <p>One Dashboard, with your form in the centre:</p>
+        <ul>
+          <li>The Dashboard and Fitness pages are now one. A gauge shows your
+              form, and what today's session would do to it by tonight.</li>
+          <li>It is clear which session the coach suggests, and you can compare
+              it with another one or with rest.</li>
+          <li>HRV, resting heart rate and sleep are shown against your own
+              average.</li>
+          <li>The morning brief, the FTP check-in and the retrospective open
+              from one line each. The check-in stays on the page when you set
+              it aside, and says when it will ask again.</li>
+          <li>The coach only eases a session to one with less load. It could
+              suggest one that was just as hard.</li>
+          <li>The weekly load no longer counts some synced rides twice.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.28.0" date="2026-12-31">
       <description>
         <p>A 3D world you can hear yourself ride through:</p>

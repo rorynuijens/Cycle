@@ -119,8 +119,8 @@ where each evidence string is a human sentence
   *down* allowed after 7 days (overtraining protection beats rhythm).
 - Dismissing a check-in snoozes it 14 days (settings key
   `ftp.check_in_snooze`, cleared by a data reset). **As built, the snooze
-  hides only a verdict pointing the same way**: a snooze set on "looks
-  right" or on a rise never hides a drop, and the card returns at once when
+  quiets only a verdict pointing the same way**: a snooze set on "looks
+  right" or on a rise never quiets a drop, and the check-in asks at once when
   the verdict turns. Accepting a change also sets a "looks right" snooze, so
   the cooldown that follows does not show a card with nothing to say.
 - A move the caps round back to the current FTP (a rider at the 500 W
@@ -131,7 +131,7 @@ where each evidence string is a human sentence
 ## 6. Surfaces
 
 - **Dashboard — "FTP Check-in" row** under Coach, which opens a dialog, with
-  a verdict whenever the window holds ≥ 3 hard sessions and no snooze hides it:
+  a verdict whenever the window holds ≥ 3 hard sessions:
   suggested value, delta, evidence lines, `Set FTP to <N> W`
   (suggested-action) / `Not now`, or `Got it` on a hold. Built
   (0.18.0) in `ui/pages/dashboard/ftp_check_in.rs`; the verdict is
@@ -140,8 +140,9 @@ where each evidence string is a human sentence
 - **While it waits** (0.28.0): with fewer than three hard rides the same
   dialog counts them ("2 of 3 hard rides") and names the lowest target that
   counts, in watts. While the 21-day cooldown runs it names the first day an
-  increase is possible, on a hold too. A verdict the rider set aside is
-  still said, with "Check in again on 10 January" (0.29.0; it was hidden before); the snooze that accepting a change stores does not hide the date.
+  increase is possible, on a hold too. A verdict the rider set aside
+  is still said, with "Check in again on 10 January" (0.29.0; it was hidden
+  before). The snooze that accepting a change stores does not count as that.
   `ftp_detect::card` decides which is shown; the rules are unchanged.
 - **The post-ride toast offering 95 % of the best 20 minutes is gone**
   (0.18.0): in ERG that number is what the workout asked for, and it

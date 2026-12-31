@@ -52,7 +52,8 @@ behaves like a fresh install.
 
 The rider's rule is that **the name comes out and the training data stays in.**
 
-- Exclude any screen that shows the rider's name. The main one is the Dashboard greeting.
+- Exclude any screen that shows the rider's name. The Dashboard's greeting, which did, went
+  in 0.29.0; Preferences → Athlete still does.
 - Wellness numbers, CTL/ATL/TSB and goals are fine to publish.
 - Route maps are not location data. This is an indoor app, and a route map shows a GPX
   course ridden on the trainer.

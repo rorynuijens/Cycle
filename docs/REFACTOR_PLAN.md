@@ -37,7 +37,7 @@ calendar in seventh place. All dates are latest-by Fridays.
 | 2 Apr | 0.39.0 · calendar | **Phase 3** calendar pages · Phase 9: calendar detail without Intervals.icu |
 | 9 Apr | 0.40.0 · `ai/*` | Phase 5 fixtures in `ai/garmin/sync/tests.rs` · Phase 9 AI-suggestion check · Phase 9 rename **proposal** |
 | 16 Apr | 0.41.0 · library + preferences + onboarding | Phase 4: `library/`, `preferences/` · **Phase 9 onboarding Garmin-first** |
-| 23 Apr | 0.42.0 · dashboard, fitness, coaching, summary | **Phase 7** Blueprint pilot on the summary page · Phase 4: `coaching/plan.rs`, `dashboard.rs` · Phase 9 "Upload to Garmin Connect…" |
+| 23 Apr | 0.42.0 · dashboard, coaching, summary | **Phase 7** Blueprint pilot on the summary page · Phase 4: `coaching/plan.rs` · Phase 9 "Upload to Garmin Connect…" |
 | 30 Apr | 0.43.0 · cross-cutting | **Phase 6** wrap-up and result · the Blueprint rollout decision (before i18n opens 28 May) |
 
 Two weeks are heavy: 0.33.0 (both player phases) and 0.42.0 (Blueprint pilot plus two large UI
@@ -148,7 +148,7 @@ Make a baseline that every later step is measured against. Run it on `main` as i
 | `ui/pages/player.rs` ↔ `ui/pages/route_player.rs` | Same-name methods ~95–100 % identical: `add_connected_device`, `remove_connected_device`, `set_stale_sensors`, `set_readings`, `widget`, `overlay_is_open`, `close_overlay`, `toggle_overlay`. `attach_overlay` 70 %, `add_intensity_shortcuts` 77 %. `new` ~45 % similar. `start_timer` only 17 % — **leave it alone**. | 300–700 |
 | `ui/pages/calendar/{detail,dialogs,week}.rs` | ~3,960 lines of app code (1,641 + 1,378 + 943 at 0.24.0), no tests. 12 dialog/row builders each in `detail.rs` and `dialogs.rs`. `screenshots.rs` (1,396) is `#[cfg(test)]` — the screenshot harness, not a target. | 400–1,200 |
 | Large test modules | `training/program.rs` (1,563 test lines), `devices/ant.rs` (1,013), `training/ftp_detect.rs` (896), `ai/garmin/sync/tests.rs` (850), `data/db/sessions.rs` (824), `data/fit.rs` (685) | setup only — see Phase 5 |
-| Biggest UI files | `ui/widgets/course_view.rs` (2,486), `ui/pages/coaching/plan.rs` (1,675), `ui/pages/devices.rs` (1,351), `ui/widgets/ride_hud.rs` (1,272), `ui/pages/dashboard.rs` (1,219) | find in Phase 0 |
+| Biggest UI files | `ui/widgets/course_view.rs` (2,486), `ui/pages/coaching/plan.rs` (1,675), `ui/pages/devices.rs` (1,351), `ui/widgets/ride_hud.rs` (1,272) | find in Phase 0 |
 | `summary.rs:390 metric_column` | A fourth copy of the shared metric column, without its digit-width reservation (repair-run finding) | small, but fix in 0.42.0 |
 
 ---
@@ -214,7 +214,7 @@ of **≥ 15 lines**; smaller ones usually aren't worth the extra indirection.
 - `course_view.rs`, `ride_hud.rs` (0.34.0): follow the `stylized-route` skill and don't touch
   geometry, elevation, or physics code. Colours stay in `data/palette.rs` / `data/biomes.json`.
 - `devices.rs` (0.37.0), `library/`, `preferences/` (0.41.0), `coaching/plan.rs`,
-  `dashboard.rs` (0.42.0).
+  (0.42.0). `dashboard.rs` was split into `dashboard/` in 0.29.0.
 - Reuse the shared widgets that exist before writing a new one: `ZoneBar`, `Sparkline`,
   `ApiKeyBanner`, `ApiKeyRow`, `ReloadHolder`, `spawn_to_main`.
 
@@ -325,7 +325,7 @@ Write `docs/refactor/blueprint-pilot.md` with:
 
 If the rider continues, the rollout needs **its own release slots**: it is a new project, not
 repair-run quality work. Proposed order: the calendar pages, then `coaching/` and
-`dashboard.rs`, then `onboarding.rs`, `library/`, `preferences/`, the players last. The rider
+`dashboard/`, then `onboarding.rs`, `library/`, `preferences/`, the players last. The rider
 then also decides whether the rollout goes before i18n (strings extracted once, i18n slips
 again) or after it (i18n stays on 28 May, converted pages move their strings a second time).
 
@@ -345,7 +345,7 @@ without AI. Each such change gets its own commit, its test, and a line in the re
    `ai_cache`, `ai::coach`, `ai::naming`. For each one, write what happens when the value is
    missing, stale, or an error. Start with `training/program.rs` (`plan_view`, `suggest`),
    `training/rollover.rs`, `ui/pages/calendar/mod.rs` (the reload passes `verdict.get()` into
-   `plan_view`), `ui/pages/coaching/`, and `ui/pages/dashboard.rs`.
+   `plan_view`), `ui/pages/coaching/`, and `ui/pages/dashboard/`.
 2. **Write the tests** in `training/` (pure, no GTK): for each planning rule, assert that the
    result with `CoachVerdict::default()` matches the no-AI behaviour. Name them
    `should_<…>_when_no_brief`. Cover building a block, rollover, matching a ride to a planned
@@ -540,7 +540,7 @@ goal. Do it only where Phase 4 already has the file open, with the carve-and-dif
 
 - `course_view.rs` (0.34.0): separate the GL state, the camera/render loop and the HUD overlay
   glue. Stop-and-ask applies to anything touching elevation or physics.
-- `coaching/plan.rs` (0.42.0): the section-per-module recipe already used for the fitness page.
+- `coaching/plan.rs` (0.42.0): the section-per-module recipe already used for the dashboard.
 - `devices/ant.rs`: its seams are visible in the file (USB stick transport `AntStick`, framing
   and `checksum`, the page parsers, the `AntLink` state machine, `run`). A split would also
   let tests sit beside the code they cover. It is a `devices/` byte path, so it needs the

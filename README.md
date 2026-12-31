@@ -39,7 +39,7 @@ The application targets GNOME desktop environments and is distributed as a Flatp
       <img src="docs/screenshots/route-details.png" alt="Route preview" width="100%">
     </td>
     <td width="50%" valign="top">
-      <b>Dashboard</b> — today's recommended workout and the morning brief from the AI coach.<br><br>
+      <b>Dashboard</b> — your form in the centre, what today's session would do to it, the coach's pick, and how HRV, resting heart rate and sleep compare with your own average.<br><br>
       <img src="docs/screenshots/dashboard.png" alt="Dashboard" width="100%">
     </td>
   </tr>
@@ -55,8 +55,8 @@ The application targets GNOME desktop environments and is distributed as a Flatp
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <b>Fitness</b> — form, fitness and fatigue over time, and wellness synced from Garmin Connect or Intervals.icu.<br><br>
-      <img src="docs/screenshots/fitness.png" alt="Fitness" width="100%">
+      <b>Fitness</b> — further down the Dashboard: fitness, fatigue and form over 90 days, weekly load, time in zones and best power.<br><br>
+      <img src="docs/screenshots/fitness.png" alt="Dashboard, the fitness part" width="100%">
     </td>
     <td width="50%" valign="top">
       <b>Coaching</b> — the day's brief and recommended session, the program and its adjustments, and the athlete's goals.<br><br>
@@ -114,7 +114,7 @@ Run this whenever you like. It updates Tour du Salon along with everything else 
 Every [release](https://github.com/rorynuijens/Cycle/releases) also has a `.flatpak` file attached. Download it and run:
 
 ```bash
-flatpak install ./cycle-0.28.0.flatpak
+flatpak install ./cycle-0.29.0.flatpak
 ```
 
 This is handy for a machine that cannot reach the repository, but it is a one-off: `flatpak update` will not find new versions, so you have to repeat the download for each release. The repository in step 1 is the better option if it works for you.
@@ -190,16 +190,20 @@ A weekly or monthly calendar shows scheduled workouts, completed sessions, and m
 
 All sessions are stored locally in SQLite. The history view shows duration, average power, normalised power, average cadence, average heart rate, power zone distribution, kilojoules, and Training Stress Score. A route map rendered from OpenStreetMap tiles is shown when GPS data is present in the source FIT file. Sessions can be deleted individually. If you turn it on, each ride is uploaded to Intervals.icu as a FIT file when it ends; a ride that could not be uploaded then is not retried.
 
-### Fitness metrics
+### Dashboard
 
-The fitness page computes and displays:
+The Dashboard opens with your form on a gauge, from "Rest first" to "Very fresh". Beside it are the coach's verdict for today and the session it suggests: the planned one, a lighter or harder one, or rest. Pick another session to compare, and a second mark shows where it would leave your form, fatigue and fitness tonight. Without an Anthropic API key, the advice comes from your form and recovery readings instead.
+
+A recovery check shows last night's HRV, resting heart rate and sleep score against your own average. These never change the form number itself, which comes from training load alone.
+
+Further down the page are:
 
 - **CTL** (Chronic Training Load) — 42-day exponentially weighted average of daily TSS
 - **ATL** (Acute Training Load) — 7-day exponentially weighted average of daily TSS
-- **TSB** (Training Stress Balance) — CTL minus ATL
-- Weekly TSS totals and power zone distribution across recent sessions
+- **TSB** (Training Stress Balance) — CTL minus ATL, shown as form
+- Weekly TSS for the last six weeks, time in power and heart rate zones, and your best power from 5 seconds to an hour
 
-An FTP check-in on the same page suggests a new FTP when recent threshold work supports one. Until then it says what it is waiting for: how many hard rides are in, and when the next increase is possible.
+An FTP check-in under Coach suggests a new FTP when recent threshold work supports one. Until then it says what it is waiting for: how many hard rides are in, and when the next increase is possible.
 
 These metrics are derived from both locally recorded sessions and activities synced from Intervals.icu or Garmin Connect.
 
@@ -215,7 +219,7 @@ Connecting a Garmin account brings activities, activity files and wellness data 
 
 Tour du Salon integrates with the Anthropic Claude API to provide:
 
-- **Morning briefing** — a daily readiness assessment based on current CTL, ATL, TSB, wellness data, scheduled workouts, and upcoming time off. The briefing concludes with a recommendation to proceed, modify the planned workout, or rest.
+- **Morning brief** — a daily readiness assessment based on current CTL, ATL, TSB, wellness data, scheduled workouts, and upcoming time off. The briefing concludes with a recommendation to proceed, modify the planned workout, or rest.
 - **Workout recommendation** — suggests a workout from the local library given the athlete's current training load and defined goals.
 - **Retrospective analysis** — a written review of the past week or month of training, incorporating session data and wellness trends.
 - **Training program generation** — produces a multi-week training plan toward a stated goal, expressed as workout recommendations.
@@ -293,4 +297,4 @@ Bundled assets keep their own terms, all of which allow this: the ambient sounds
 public domain (`data/sounds/CREDITS.md`), the Fredoka font is under the SIL Open Font License 1.1
 (`data/fonts/`), and the GNOME icon kit icons are CC0 (`data/icons/symbolic/README.md`).
 
-<!-- readme-reviewed-for: 0.28.0 -->
+<!-- readme-reviewed-for: 0.29.0 -->

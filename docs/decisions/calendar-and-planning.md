@@ -13,7 +13,7 @@
   purpose, the ticked calendar entry and the session, and both must stay in the database.
   Folding them into one row is display only.
 - **History lives in the Calendar.** There is no History page. Past rides are read on the
-  Calendar and Fitness pages.
+  Calendar and the Dashboard.
 - **Ride cards (PNG) are for workouts only.** They use a fixed dark look, are written next
   to the `.fit` file on single-ride export, and have no opt-in checkbox. GPX rides don't
   get one, because they have their map.

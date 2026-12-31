@@ -24,9 +24,9 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
   0.27.7, the cadence after a change of chainring, also on 2026-12-30, before a ride with it
   (rider, 2026-12-30). 0.27.8, the 3D view's battery use, the same day, after the rider's
   review in the app. 0.28.0, passing animals, speed wind and the FTP check-in, on
-  2026-12-31, before a ride with it (rider, 2026-12-31).
-- **Next:** 0.29.0, one Dashboard in place of Dashboard and Fitness (rider, 2026-12-31). Then
-  0.30.0, spin-down and FIT/TCX course import.
+  2026-12-31, before a ride with it (rider, 2026-12-31). 0.29.0, one Dashboard in place of
+  Dashboard and Fitness, the same day, after the rider's review in the app.
+- **Next:** 0.30.0, spin-down and FIT/TCX course import.
 - **Hardware:** the Van Rysel D500 arrived on 2026-12-16 and is the live trainer, over
   Bluetooth. See [decisions/hardware.md](decisions/hardware.md).
 
@@ -48,7 +48,7 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
 | 0.27.7 | after 0.27.6 | The trainer's cadence after a change of chainring (rider, 2026-12-30) (**shipped** 30 Dec) |
 | 0.27.8 | after 0.27.7 | The 3D view's battery use (rider, 2026-12-30; moved from 0.27.7 the same day) (**shipped** 30 Dec) |
 | 0.28.0 | 15 Jan 2027 | Sounds of passing animals, with distance, pan and Doppler; wind that follows riding speed; the FTP check-in says what it is waiting for (rider, 2026-12-26) (**shipped** 31 Dec) |
-| 0.29.0 | 15 Jan 2027 | One Dashboard: form in the centre, what each session does to it, the coach's pick, and the Fitness page folded in (rider, 2026-12-31). The number was free: its first contents went into 0.27.0 |
+| 0.29.0 | 15 Jan 2027 | One Dashboard: form in the centre, what each session does to it, the coach's pick, and the Fitness page folded in (rider, 2026-12-31) (**shipped** 31 Dec). The number was free: its first contents went into 0.27.0 |
 | 0.30.0 | 22 Jan 2027 | Spin-down (1c), FIT/TCX course import (3d); power match (1d) dropped (rider, 2026-12-17) |
 | 0.31.0 | 29 Jan 2027 | W′ balance |
 | 0.32.0 | 5 Feb 2027 | Route generator |
@@ -431,8 +431,14 @@ most of the AI text. Decided by the rider on 2026-12-31, and to ship before 0.30
 design, the rules, the memory limits and the build order are in
 [DASHBOARD_PLAN.md](DASHBOARD_PLAN.md).
 
-The main risk is memory: the Fitness page reads every ride's samples, and the Dashboard
-reloads far more often than Fitness is opened.
+The main risk was memory: the Fitness page read every ride's samples, and the Dashboard
+reloads far more often than Fitness was opened. The samples are now read once and kept as
+totals. Over 60 visits the memory in use levels off, and the peak is lower than in 0.28.0.
+
+**Shipped 2026-12-31**, after the rider's review in the app.
+
+Also fixed: easing could pick a session no lighter than the planned one, and the weekly load
+counted some synced rides twice.
 
 ### Re-sweep (8–12 Feb 2027)
 
@@ -462,7 +468,7 @@ in it. Refactor steps from `docs/REFACTOR_PLAN.md` ride along in the matching te
 | 0.39.0 | 2 Apr | Calendar | Phase 3 (calendar) |
 | 0.40.0 | 9 Apr | `ai/*` | ai fixtures, rename proposal |
 | 0.41.0 | 16 Apr | Library, preferences, onboarding; plain language in the last two | Garmin-first onboarding |
-| 0.42.0 | 23 Apr | Dashboard, fitness, coaching, summary | Blueprint pilot on SummaryPage |
+| 0.42.0 | 23 Apr | Dashboard, coaching, summary | Blueprint pilot on SummaryPage |
 | 0.43.0 | 30 Apr | Cross-cutting, including the string sweep i18n needs | Wrap-up; decide on Blueprint rollout |
 
 **Phase 10 of `docs/REFACTOR_PLAN.md`** (an outside review, checked against the code on

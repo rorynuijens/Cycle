@@ -99,8 +99,11 @@ impl Rig {
     fn connect(&self, saved: &[db::SavedDevice]) {
         use crate::devices::manager::{DeviceEvent, DeviceType};
         for d in saved.iter().filter(|d| d.transport == "ble") {
-            // One of each role: the rider's newest trainer and strap.
-            if d.display_name == "Heart rate Bluetooth" {
+            // One of each role: the rider's newest trainer and strap. A power meter would
+            // take the trainer's place in Your Setup.
+            if d.display_name == "Heart rate Bluetooth"
+                || DeviceType::from_db_str(&d.device_type) == DeviceType::CyclingPowerMeter
+            {
                 continue;
             }
             let _ = self.events.try_send(DeviceEvent::ConnectionChanged {
@@ -140,8 +143,22 @@ impl Rig {
 
 /// Settle the picture before it is taken: no pointer hover left on a row, and
 /// no "add your API key" banner — the harness has no keys on purpose, and the
-/// rider's app does.
+/// rider's app does. The "Connected" toasts go too, one after the other.
 fn tidy(root: &gtk::Widget) {
+    for _ in 0..20 {
+        let Some(toast) = descendants(root)
+            .into_iter()
+            .find(|w| w.type_().name() == "AdwToastWidget")
+        else {
+            break;
+        };
+        for close in descendants(&toast) {
+            if let Some(close) = close.downcast_ref::<gtk::Button>() {
+                close.emit_clicked();
+            }
+        }
+        drain(300);
+    }
     for w in descendants(root) {
         w.unset_state_flags(gtk::StateFlags::PRELIGHT);
         if let Some(banner) = w.downcast_ref::<adw::Banner>() {
@@ -159,6 +176,42 @@ pub(super) fn button(root: &gtk::Widget, label: &str) -> Option<gtk::Button> {
         .filter(|w| w.is_mapped())
         .filter_map(|w| w.downcast::<gtk::Button>().ok())
         .find(|b| b.label().as_deref() == Some(label))
+}
+
+/// On a day the coach suggests rest, choose the session it is compared with: a ride shows
+/// what the page does, moving the dot on the gauge.
+fn pick_a_ride(root: &gtk::Widget) {
+    if button(root, "Start").is_some() {
+        return;
+    }
+    let other = descendants(root)
+        .into_iter()
+        .filter(|w| w.is_mapped())
+        .filter_map(|w| w.downcast::<gtk::ToggleButton>().ok())
+        .find(|b| !b.is_active() && b.label().is_some_and(|l| l != "Rest"));
+    if let Some(other) = other {
+        other.set_active(true);
+    }
+}
+
+/// Scroll the page so that the heading saying `text` is at the top.
+fn scroll_to(root: &gtk::Widget, text: &str) {
+    let heading = descendants(root)
+        .into_iter()
+        .filter(|w| w.is_mapped() && w.has_css_class("heading"))
+        .filter_map(|w| w.downcast::<gtk::Label>().ok())
+        .find(|l| l.label() == text)
+        .expect("the heading");
+    let scroller = heading
+        .ancestor(gtk::ScrolledWindow::static_type())
+        .and_downcast::<gtk::ScrolledWindow>()
+        .expect("the page scrolls");
+    let top = heading
+        .compute_point(&scroller, &gtk::graphene::Point::zero())
+        .expect("both are in one window")
+        .y() as f64;
+    let at = scroller.vadjustment();
+    at.set_value(at.value() + top - 24.0);
 }
 
 fn toplevel(title: &str) -> Option<gtk::Window> {
@@ -227,7 +280,8 @@ fn readme_screenshots() {
     window.present();
     drain(3000);
     rig.connect(&saved);
-    rig.ride(2000);
+    // Long enough for the Dashboard to read every ride.
+    rig.ride(8000);
 
     let root: gtk::Widget = window.window.clone().upcast();
     let list = sidebar(&root);
@@ -246,8 +300,18 @@ fn readme_screenshots() {
         if !wanted(name) {
             continue;
         }
+        if *name == "dashboard" {
+            pick_a_ride(&root);
+            rig.ride(1000);
+        }
         tidy(&root);
         render(&root, name);
+        if *name == "dashboard" {
+            scroll_to(&root, "Fitness, Last 90 Days");
+            rig.ride(1000);
+            tidy(&root);
+            render(&root, "fitness");
+        }
         if *name == "calendar" {
             if let Some(b) = descendants(&root)
                 .into_iter()
