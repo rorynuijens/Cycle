@@ -1,0 +1,169 @@
+# 0.29.0: one Dashboard
+
+The build plan for combining the Dashboard and Fitness pages. Design chosen by the rider on
+2026-12-31, from mockups. The schedule is in [ROADMAP.md](ROADMAP.md).
+
+## What the rider asked for
+
+- One Dashboard instead of a Dashboard and a Fitness page.
+- Pictures that explain readiness and the numbers, instead of a wall of AI text.
+- **Form in the centre.** It is the number that says whether to train, and how hard.
+- It must be clear which session the coach suggests.
+- No memory leaks.
+
+## The page, top to bottom
+
+The page stays clamped at 900 px and works at 936 px wide, the window's minimum.
+
+1. **Form.** A half-circle gauge from "Rest first" to "Very fresh" with today's form large in
+   the middle. A line marks now; an accent dot marks where the chosen session leaves the rider
+   tonight. Beside it: the coach's verdict as the headline, one sentence of reason, the
+   session picker, and a now/tonight table of form, fatigue and fitness.
+2. **Recovery check.** HRV, resting heart rate and sleep score, each on a bar with a band 5 %
+   either side of the rider's own average. Hours of sleep are left out: the sleep score covers
+   them, and the app has no limit for them. Caption: "What the coach weighed alongside your
+   form. Grey band: within 5% of your average."
+3. **Today.** The workout graph, name, length and TSS, with Schedule and Start.
+4. **Fitness, last 90 days.** The existing chart.
+5. **Weekly load** and **time in zones**, side by side.
+6. **Best power.**
+7. **Coach.** Three rows: Morning brief (opens the full text), FTP check-in, Retrospective.
+
+Fitness leaves the sidebar.
+
+## Rules
+
+**Form stays a pure training number.** It is fitness minus fatigue, both from training load.
+Sleep and HRV never change it; they reach the rider through the coach's verdict. There is no
+blended readiness score.
+
+**The headline is the coach's verdict**, from the brief that is already written once a day. No
+new AI call. With no brief for today (no key, offline, or failed) the headline comes from the
+form band and the recovery readings, and nothing on the page is called the coach's.
+
+**The first button** depends on who decides the day. The rule that the program picks the
+session and the coach says only whether and how hard is unchanged.
+
+| Situation | Label | Compare with |
+|---|---|---|
+| No program | Coach's pick: any workout, easy or hard, or rest | Rest and a harder or easier session |
+| Program, go as planned | Planned today | Rest and a harder session |
+| Program, ease off | Suggested: the lighter session | The planned session and rest |
+| Program, room for more | Suggested: the harder session | The planned session and rest |
+| Coach says rest | Coach's pick: Rest | The planned session, or an easy ride if none |
+
+- The lighter and harder sessions come from `training::program::suggest`, and nothing else.
+  Its limits stay as they are. If it offers nothing, the planned session stays first, even when
+  the coach said ease; the sentence under the headline then says what the coach thought.
+- Accepting one goes through `calendar::actions::apply_easing`, as on the Calendar and
+  Coaching pages. Its toast says "Eased to" for a harder session too: fix that with it.
+- Comparing changes the projection only. Start always begins the first button's workout.
+- A workout only on the calendar, with no program, is "Planned today" unless the coach swaps it.
+- Days the table does not cover: a program's rest day (Rest first, nothing prescribed), time
+  off, a recovery week, and today's session already ridden. Once it is ridden the picker goes
+  and the gauge shows form as it is.
+
+**The projection** must agree with tomorrow's real number, so it uses the app's own averages.
+
+- Add the planned TSS to today's total and walk the days with `training::fitness`. Do not
+  restate the formula: the app uses `1 − e^(−1/7)`, not `1/7`, and the mockup used the latter.
+- "Now" already counts today as a day without the ride, so choosing Rest gives exactly the
+  numbers shown as now.
+- If the rider has ridden today, the session comes on top of that load.
+
+**The 5 % band** is `ADVERSE_DEVIATION_PCT` in `ai/brief/prompt.rs`. Move it beside
+`SignalReading` in `training/analytics.rs` and use it from both, so the picture and the prompt
+cannot disagree. A signal with no reading today, or too few to average, says so and has no band.
+
+## Memory
+
+Today only a visit to Fitness reads every ride's samples. The Dashboard reloads at launch, on
+every visit, after a ride and when a brief lands. Moving the sections across unchanged would
+do the heaviest read in the app each time. Three separate risks:
+
+**1. Reading too much, too often.**
+
+- Split the load. The *light* load (summaries, load pairs, wellness, brief, program, today)
+  draws items 1–5 except zones, on every reload. The *heavy* load (zones, best power,
+  FTP evidence) follows it and fills those sections in when it arrives.
+- Reduce the app's own rides one at a time off the GTK thread, as 0.27.3 did for synced ones.
+  `load_session_records` still brings every ride's samples in at once, and the page then
+  reduces them on the main thread. The heavy load returns totals only, never samples.
+- Keep those totals and reuse them until the rides behind them change. The key is cheap to
+  query: number and latest of sessions and of cached streams, dismissed integrity flags, FTP
+  history, and the date. FTP and maximum heart rate are applied when drawing, as now.
+- One heavy load at a time. Reloads that arrive during it do not start another; if the key
+  moved meanwhile, one more runs afterwards. An older light load never overwrites a newer one.
+- Not while a ride is under way, and only when the Dashboard is showing.
+
+**2. Widgets that are never freed.**
+
+- Build each section once and update it through setters, as the Fitness sections already do.
+  The Dashboard now removes and rebuilds its cards on every reload.
+- Handlers on the picker, rows and dialogs hold their own widgets weakly (CLAUDE.md §2.4).
+- The gauge's and bars' draw functions hold plain data, never a widget or the page.
+- `BriefStore::observe` has no way to unsubscribe: whatever it captures lives as long as the
+  app. Only pages that live that long may call it. The Morning brief dialog must not; it shows
+  the text it was opened with.
+- A retrospective can finish after its dialog has closed. Its callback upgrades a weak
+  reference and stops if the dialog is gone.
+
+**3. The old page left behind.** Remove `FitnessPage` and its observers rather than hiding
+them, or both pages load and redraw on every brief.
+
+### How it is checked
+
+- `src/ui/leak_tests.rs` gains the Morning brief, FTP check-in and Retrospective dialogs.
+- A new display test reloads the Dashboard 20 times and checks that the number of live widgets
+  is the same after the 2nd and the 20th.
+- A unit test checks that a second heavy load with nothing changed reads no samples, and that
+  each part of the key triggers a new one.
+- Memory is measured on a **copy** of the rider's database, before and after, in the same kind
+  of build: at launch, after 1 visit and after 20. The target is no growth from visit 2 to 20,
+  and no more at launch than the current version. For scale: 0.27.3 brought the Fitness data to
+  94 MB after three loads, in a debug build without the window.
+
+## Build order
+
+Each step leaves the app working, with its tests, and is its own commit.
+
+1. **Measure** the current version, so there is something to compare with.
+2. **Rules, no interface.** In `training/`: the projection, the shared 5 % limit, and one
+   function that turns program, suggestion, verdict and calendar into the first button, its
+   label and the comparisons. Tests cover every table row and the uncovered days above, form on
+   each band edge, rest equal to now, no rides at all, and a ride already done today.
+3. **Loading.** The light and heavy loads, the reused totals and their key. Prove the totals
+   equal today's Fitness page on a copy of the real database before anything uses them.
+4. **Widgets.** The form gauge and the recovery bar in `ui/widgets/`, drawn with Cairo in theme
+   and accent colours, with accessible labels that say the numbers in words. Render both themes.
+5. **The page.** Split `ui/pages/dashboard.rs` into `ui/pages/dashboard/`, one file per section.
+   Move the Fitness sections that stay. The first-run screen and missing-key banner keep working.
+6. **Dialogs.** Morning brief with its Refresh and out-of-date notice, FTP check-in, and
+   Retrospective. A check-in with a decision to make must be noticeable on its row.
+7. **Remove Fitness** from the sidebar, the stack and the code. The screenshot harness picks
+   sidebar rows by number, so its later rows move up one.
+8. **Leaks.** The checks above, then `ui-reviewer` at 936 and 1400 px in light and dark.
+9. **The rider reviews it in the running app.** Nothing is merged before that.
+10. **Docs, with the release.** `decisions/ai-and-coaching.md` (item 4 says the Dashboard shows
+    the full prose), CLAUDE.md where a name or path changed, README, metainfo, both screenshots,
+    `ftp-detection.md`, and `REFACTOR_PLAN.md`, whose 0.42.0 split of `dashboard.rs` is then done.
+
+GTK 4.12 and libadwaita 1.5 are the floor: the picker is linked `gtk::ToggleButton`s, not
+`adw::ToggleGroup` (1.7).
+
+## What goes and what stays
+
+Decided by the rider on 2026-12-31.
+
+- **Goes:** the greeting and date; the last ride, which is in the Calendar; steps and calories,
+  which are still synced and still sent to the coach; running pace bests.
+- **Stays:** heart rate zones, under the power zones. Zones cover all rides, as now, and say so.
+
+Without the pace bests, the page never reads a run's samples. Remove the loading and the
+calculation behind them too (`RunFigures`, `compute_pace_curve` and what only they use). Runs
+still count towards fitness, fatigue and form.
+
+## Not in this release
+
+A blended readiness score, new AI calls, changes to when the program eases or pushes, and a
+session picker on the Calendar.
