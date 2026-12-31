@@ -91,6 +91,22 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.28.0" date="2026-12-31">
+      <description>
+        <p>A 3D world you can hear yourself ride through:</p>
+        <ul>
+          <li>Animals you pass are heard from where they are: from their side,
+              louder as you near them, lower in pitch once you are past. Some
+              are heard only with sounds of your own.</li>
+          <li>The wind picks up as you ride faster. It is only a sound: the
+              effort stays the same.</li>
+          <li>The FTP check-in says what it is waiting for: how many hard rides
+              are in, and when the next increase is possible.</li>
+          <li>Deer, squirrels and other animals now cross the road for slow
+              riders too.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.27.8" date="2026-12-30">
       <description>
         <p>A 3D view that is easier on the battery:</p>
