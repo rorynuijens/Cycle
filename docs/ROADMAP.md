@@ -415,6 +415,14 @@ Three items. If the week gets tight, the wind is the one to drop.
    hard rides, next increase possible from 7 January". Only the display changes, not the
    rules (`training/ftp_detect.rs`); update `docs/ftp-detection.md` with it.
 
+**Build status (2026-12-30):** all three are built on `feat/passing-sounds-0.28.0` and wait
+for the rider's review in the app. The sounds are approved by ear (2026-12-31), with the
+Doppler shift at three times the real one. Not heard on a ride yet.
+
+Also fixed: crossings a slow rider never met. They started 25 to 30 m ahead, but counted as
+too late from 33 m, so below 8 to 20 km/h, by kind, the deer, squirrel, rabbits, snake, frogs
+and tumbleweed were skipped.
+
 ### Re-sweep (8–12 Feb 2027)
 
 The findings from the 0.10.0-era audit are out of date. Run the three sweeps again against

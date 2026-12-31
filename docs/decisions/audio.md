@@ -37,5 +37,16 @@
   `biomes.json`), used when the ride's time of day is night.
 - Recordings that were tried and rejected: surf heard close up (the sea is far away in the
   coast biome), Alpine cows, and any bed with people talking.
+- **Passing animals (0.28.0)** are heard from where they are: `Kind::voice` in
+  `src/data/encounters.rs` says what each encounter sounds like, when, and how far it
+  carries; `src/data/passing.rs` turns its place into loudness, side and Doppler shift.
+  `DOPPLER_SCALE` is 3: the rider compared it with real physics and preferred it
+  (2026-12-30). The ducks quack; wing beats alone did not say "duck". Rabbits are silent.
+  Without the rider's own takes, the goat, geese and eagle use the bundled calls, gulls and
+  frogs have their own, and the rest are silent.
+- **The wind of riding (0.28.0)**, approved by ear on 2026-12-30, is the wind bed turned up with speed, from 18 km/h to its
+  loudest at 54 km/h, where it is still quieter than a bed at full. Sound only: air
+  resistance is the ride physics' business.
+- `render_passings` in `src/audio/beds.rs` renders both for listening.
 - Playback uses the pure-Rust `pulseaudio` crate, not `cpal`, which needs ALSA headers. The
   Flatpak has `--socket=pulseaudio`.

@@ -32,6 +32,7 @@ use crate::data::cue_signs;
 use crate::data::encounters;
 use crate::data::ghost::Ghost;
 use crate::data::palette;
+use crate::data::passing;
 use crate::data::props::{self, Prop, Shape};
 use crate::data::rider;
 use crate::data::route::Route;
@@ -999,6 +1000,11 @@ struct Inner {
     heard_us: Cell<i64>,
     /// When each biome's calls are heard.
     caller: RefCell<ambience::Caller>,
+    /// Hears the animals the ride passes: when it last listened, and the last
+    /// of their sounds played.
+    ear: RefCell<passing::Ear>,
+    listened_us: Cell<i64>,
+    last_play: Cell<Option<u32>>,
     /// Whether a ride is on along this road: the land is heard only then.
     riding: Cell<bool>,
     /// The frame clock's time at the last frame drawn, for the frame limit.
@@ -1219,6 +1225,9 @@ impl CourseView {
             caller: RefCell::new(ambience::Caller::new(
                 glib::monotonic_time() as u64 ^ 0xCA11,
             )),
+            ear: RefCell::new(passing::Ear::new(passing::DOPPLER_SCALE)),
+            listened_us: Cell::new(0),
+            last_play: Cell::new(None),
             riding: Cell::new(false),
             drawn_us: Cell::new(0),
             beat: beat.clone(),
@@ -1531,7 +1540,9 @@ impl Inner {
             tracing::debug!("3D ride sound: heard from {distance_m:.0} m");
         }
         let night = self.look.get().conditions.time == TimeOfDay::Night;
-        player.play(self.sound, &ambience::gains(&land, night));
+        let speed = self.progress.get().speed_at(now_us);
+        let gains = ambience::with_ride_wind(&ambience::gains(&land, night), speed);
+        player.play(self.sound, &gains);
         // Calls wait out their gaps only while the ride is heard.
         let dt = if last == 0 {
             0.0
@@ -1541,6 +1552,40 @@ impl Inner {
         let cries = self.caller.borrow_mut().tick(dt, &land, night);
         for cry in &cries {
             player.cry(self.sound, cry);
+        }
+    }
+
+    /// How often a passing animal's sound is moved to where it is now, in µs.
+    const LISTEN_EVERY_US: i64 = 50_000;
+
+    /// Plays the animal the ride is passing, from where it is as `rider` hears
+    /// it: from its side, by its distance and by how fast it nears.
+    fn hear_passing(&self, s: &encounters::Sounding, rider: &RiderPose, now_us: i64) {
+        let new = s.play.is_some() && s.play != self.last_play.get();
+        if !self.riding.get() || (!new && now_us - self.listened_us.get() < Self::LISTEN_EVERY_US) {
+            return;
+        }
+        let Some(player) = audio::get() else {
+            return;
+        };
+        self.listened_us.set(now_us);
+        let from = passing::Listener {
+            pos: rider.pos,
+            yaw: rider.yaw,
+        };
+        let voice = s.voice;
+        let heard = self
+            .ear
+            .borrow_mut()
+            .listen(s.encounter, s.pos, voice.near_m, &from, now_us);
+        match s.play {
+            Some(play) if new => {
+                self.last_play.set(s.play);
+                tracing::debug!("3D ride sound: {:?}", voice.call);
+                player.pass(self.sound, play, voice.call, s.take, heard);
+            }
+            Some(play) => player.steer(self.sound, play, &heard),
+            None => {}
         }
     }
 
@@ -1567,6 +1612,7 @@ impl Inner {
         self.generation.set(self.generation.get() + 1);
         *self.scene.borrow_mut() = None;
         *self.director.borrow_mut() = None;
+        self.last_play.set(None);
     }
 
     /// Build the world from the route, off the main thread — a long route
@@ -1597,6 +1643,7 @@ impl Inner {
             }
             match built {
                 Ok(scene) => {
+                    inner.last_play.set(None);
                     // With animals off there are no encounters at all.
                     *inner.director.borrow_mut() = scene
                         .as_ref()
@@ -1752,6 +1799,10 @@ impl Inner {
             (Some(s), Some(d)) => d.update(&s.road, distance, speed, clock_s),
             _ => Vec::new(),
         };
+        let sounding = self.director.borrow().as_ref().and_then(|d| d.sounding());
+        if let (Some(s), Some((_, rider))) = (sounding, pose.as_ref()) {
+            self.hear_passing(&s, rider, now);
+        }
         let ghost = match (self.ghost.borrow().as_ref(), self.scene.borrow().as_ref()) {
             (Some(g), Some(s)) => {
                 // At the start line until the ride's clock starts.

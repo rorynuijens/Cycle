@@ -130,9 +130,26 @@ pub enum Call {
     LittleOwl,
     EagleOwl,
     Nightjar,
+    // The animals a ride passes (`encounters`), heard from where they are.
+    GoatBells,
+    Dogs,
+    Sheepdog,
+    FlockRun,
+    Camels,
+    Chickens,
+    Deer,
+    Dolphins,
+    Ducks,
+    EagleDive,
+    Geese,
+    Heron,
+    Owl,
+    Snake,
+    Squirrel,
+    Tumbleweed,
 }
 
-pub const CALL_COUNT: usize = 39;
+pub const CALL_COUNT: usize = 55;
 
 impl Call {
     #[cfg(test)]
@@ -176,7 +193,33 @@ impl Call {
         Call::LittleOwl,
         Call::EagleOwl,
         Call::Nightjar,
+        Call::GoatBells,
+        Call::Dogs,
+        Call::Sheepdog,
+        Call::FlockRun,
+        Call::Camels,
+        Call::Chickens,
+        Call::Deer,
+        Call::Dolphins,
+        Call::Ducks,
+        Call::EagleDive,
+        Call::Geese,
+        Call::Heron,
+        Call::Owl,
+        Call::Snake,
+        Call::Squirrel,
+        Call::Tumbleweed,
     ];
+
+    /// The call heard in this one's place when the rider has no takes of it.
+    pub fn stand_in(self) -> Option<Call> {
+        match self {
+            Call::GoatBells => Some(Call::Goat),
+            Call::Geese => Some(Call::Goose),
+            Call::EagleDive => Some(Call::Eagle),
+            _ => None,
+        }
+    }
 
     /// Whether the app ships a recording of this call. One that does not is
     /// heard only from the rider's own sounds.
@@ -298,6 +341,28 @@ pub const HEARD_FROM: f32 = 0.08;
 /// `night` picks each biome's night bed where it has one.
 pub fn gains(weights: &Weights, night: bool) -> Gains {
     gains_by(weights, |b| b.def().ambience.bed_at(night))
+}
+
+/// The wind of riding is first heard at this speed, in m/s (18 km/h)...
+const RIDE_WIND_FROM_MS: f32 = 5.0;
+/// ...and is at its loudest from this one (54 km/h).
+const RIDE_WIND_FULL_MS: f32 = 15.0;
+/// How loud it gets, against a bed at full: under the land, never over it.
+const RIDE_WIND_GAIN: f32 = 0.7;
+
+/// `gains` with the wind of riding at `speed_ms` over the land: the same loop
+/// as [`Bed::Wind`], so a land that already sounds of wind gets more of it, not
+/// a second copy.
+pub fn with_ride_wind(gains: &Gains, speed_ms: f32) -> Gains {
+    let mut out = *gains;
+    if speed_ms.is_finite() {
+        let t = ((speed_ms - RIDE_WIND_FROM_MS) / (RIDE_WIND_FULL_MS - RIDE_WIND_FROM_MS))
+            .clamp(0.0, 1.0);
+        let wind = RIDE_WIND_GAIN * t * t * (3.0 - 2.0 * t);
+        let bed = &mut out[Bed::Wind as usize];
+        *bed = bed.hypot(wind);
+    }
+    out
 }
 
 /// `gains` with each bed that cannot play — local only, and the rider has
@@ -504,6 +569,23 @@ mod tests {
     }
 
     #[test]
+    fn should_raise_only_the_wind_and_only_above_its_speed() {
+        let land = gains(&only(Biome::Mediterranean), false);
+        for still in [-3.0, 0.0, RIDE_WIND_FROM_MS, f32::NAN, f32::INFINITY] {
+            assert_eq!(with_ride_wind(&land, still), land, "{still}");
+        }
+        let fast = with_ride_wind(&land, RIDE_WIND_FULL_MS);
+        assert_eq!(fast[Bed::Wind as usize], RIDE_WIND_GAIN);
+        assert_eq!(with_ride_wind(&land, 90.0), fast);
+        assert_eq!(fast[Bed::Cicadas as usize], land[Bed::Cicadas as usize]);
+        // Where the land is wind already their powers add.
+        let mut windy = [0.0; BED_COUNT];
+        windy[Bed::Wind as usize] = 1.0;
+        let both = with_ride_wind(&windy, RIDE_WIND_FULL_MS)[Bed::Wind as usize];
+        assert!((both - 1.49f32.sqrt()).abs() < 1e-6, "{both}");
+    }
+
+    #[test]
     fn should_keep_the_loudness_of_one_bed_across_a_border() {
         let (a, b) = (Biome::Mediterranean, Biome::Mountain);
         assert_ne!(a.def().ambience.bed, b.def().ambience.bed);
@@ -696,8 +778,11 @@ mod tests {
             assert!(
                 Biome::ALL
                     .iter()
-                    .any(|b| b.def().ambience.all_calls().any(|r| r.call == call)),
-                "{call:?} is made by no biome"
+                    .any(|b| b.def().ambience.all_calls().any(|r| r.call == call))
+                    || crate::data::encounters::Kind::ALL
+                        .iter()
+                        .any(|k| k.voice().is_some_and(|v| v.call == call)),
+                "{call:?} is made by no biome and no encounter"
             );
         }
     }

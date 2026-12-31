@@ -21,6 +21,7 @@ pub mod keystore;
 pub mod kit;
 pub mod migrate;
 pub mod palette;
+pub mod passing;
 pub mod paths;
 pub mod props;
 pub mod rider;

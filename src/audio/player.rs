@@ -13,7 +13,8 @@ use pulseaudio::{protocol, AsPlaybackSource, Client};
 
 use super::beds;
 use super::mix::{Mixer, CHANNELS, RATE};
-use crate::data::ambience::{self, Cry, Gains, BED_COUNT, CALL_COUNT};
+use crate::data::ambience::{self, Call, Cry, Gains, BED_COUNT, CALL_COUNT};
+use crate::data::passing::Hearing;
 
 /// How much sound the server keeps queued: short, so a fade asked for is
 /// heard at once, long enough that a busy moment does not break it up.
@@ -177,41 +178,52 @@ impl Ambience {
     /// `owner` hears `cry` now — or, the first time its call is asked for,
     /// as soon as its takes are decoded.
     pub fn cry(&'static self, owner: Owner, cry: &Cry) {
-        let i = cry.call as usize;
-        let takes = {
-            let mut c = lock(&self.control);
-            if c.owner != Some(owner) || c.volume == 0.0 {
-                return;
-            }
-            match &c.takes[i] {
-                Some(t) => Arc::clone(t),
-                None => {
-                    if !c.takes_loading[i] {
-                        c.takes_loading[i] = true;
-                        self.load_takes(owner, *cry);
-                    }
-                    return;
-                }
-            }
-        };
-        self.shoot(&takes, cry);
+        let cry = *cry;
+        self.with_take(owner, cry.call, cry.take, move |mixer, take| {
+            mixer.shoot(take, cry.gain, cry.pan);
+        });
     }
 
-    /// Plays one of `takes`, as `cry` picks.
-    fn shoot(&'static self, takes: &Takes, cry: &Cry) {
-        if takes.is_empty() {
+    /// `owner` hears a passing animal make `call`, as sound `id`: `h` until
+    /// [`Self::steer`] moves it.
+    pub fn pass(&'static self, owner: Owner, id: u32, call: Call, take: u32, h: Hearing) {
+        self.with_take(owner, call, take, move |mixer, take| {
+            mixer.pass(id, take, &h);
+        });
+    }
+
+    /// Passing sound `id` is now heard as `h`.
+    pub fn steer(&self, owner: Owner, id: u32, h: &Hearing) {
+        if lock(&self.control).owner == Some(owner) {
+            lock(&self.mixer).steer(id, h);
+        }
+    }
+
+    /// Hands `play` one of `call`'s takes, if `owner` is the one heard: at
+    /// once, or when they are decoded, off the main thread, the first time.
+    /// Asked again while they are being decoded, it is left out.
+    fn with_take(
+        &'static self,
+        owner: Owner,
+        call: Call,
+        take: u32,
+        play: impl FnOnce(&mut Mixer, Arc<[i16]>) + Send + 'static,
+    ) {
+        let i = call as usize;
+        let mut c = lock(&self.control);
+        if c.owner != Some(owner) || c.volume == 0.0 {
             return;
         }
-        let take = Arc::clone(&takes[cry.take as usize % takes.len()]);
-        lock(&self.mixer).shoot(take, cry.gain, cry.pan);
-        self.wake();
-    }
-
-    /// Decodes every take of `first`'s call, off the main thread, then
-    /// plays `first` if `owner` is still the one heard. A take that will not
-    /// decode is left out, said once.
-    fn load_takes(&'static self, owner: Owner, first: Cry) {
-        let call = first.call;
+        if let Some(takes) = c.takes[i].clone() {
+            drop(c);
+            self.play_take(&takes, take, play);
+            return;
+        }
+        if c.takes_loading[i] {
+            return;
+        }
+        c.takes_loading[i] = true;
+        drop(c);
         self.rt.spawn(async move {
             let decoded = tokio::task::spawn_blocking(move || beds::call_pcms(call))
                 .await
@@ -219,14 +231,28 @@ impl Ambience {
             let takes: Takes = decoded.into();
             let still_heard = {
                 let mut c = lock(&self.control);
-                c.takes_loading[call as usize] = false;
-                c.takes[call as usize] = Some(Arc::clone(&takes));
+                c.takes_loading[i] = false;
+                c.takes[i] = Some(Arc::clone(&takes));
                 c.owner == Some(owner) && c.volume > 0.0
             };
             if still_heard {
-                self.shoot(&takes, &first);
+                self.play_take(&takes, take, play);
             }
         });
+    }
+
+    fn play_take(
+        &'static self,
+        takes: &Takes,
+        take: u32,
+        play: impl FnOnce(&mut Mixer, Arc<[i16]>),
+    ) {
+        if takes.is_empty() {
+            return;
+        }
+        let pcm = Arc::clone(&takes[take as usize % takes.len()]);
+        play(&mut lock(&self.mixer), pcm);
+        self.wake();
     }
 
     /// `owner` is gone from the screen: its sound fades out, unless another
@@ -391,7 +417,7 @@ impl Ambience {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::ambience::{Bed, Call};
+    use crate::data::ambience::Bed;
 
     #[test]
     fn should_send_zeros_of_the_full_length_when_there_is_no_cookie_file() {

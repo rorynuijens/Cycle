@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::data::ambience::{Bed, Gains, BED_COUNT};
+use crate::data::passing::Hearing;
 
 /// Frames a second the mix runs at — what the bundled loops are encoded at.
 pub const RATE: u32 = 48_000;
@@ -34,6 +35,10 @@ struct Voice {
     unheard_for: Duration,
 }
 
+/// A bed may be asked for this loud: past full, for the wind of riding over a
+/// land that is wind already.
+const MAX_BED_GAIN: f32 = 1.3;
+
 /// Calls playing at once, at most: one more is let go rather than crowd in.
 pub const MAX_CALLS: usize = 4;
 
@@ -45,6 +50,49 @@ struct Shot {
     right: f32,
 }
 
+/// Passing animals sounding at once, at most.
+const MAX_PASSING: usize = 2;
+/// How quickly a passing sound takes on where it is now heard, in seconds: over
+/// the gap between two looks, so it moves without steps.
+const STEER_S: f32 = 0.06;
+
+/// One take of a passing animal, playing through once while it moves.
+struct Mover {
+    id: u32,
+    pcm: Arc<[i16]>,
+    /// Where in the take, in frames: between two when the pitch is shifted.
+    pos: f64,
+    /// Left gain, right gain and rate, now and where they are going.
+    now: [f32; 3],
+    target: [f32; 3],
+}
+
+/// The left and right gains of a sound at `gain` from `pan`, at equal power.
+fn panned(gain: f32, pan: f32) -> [f32; 2] {
+    let gain = if gain.is_finite() {
+        gain.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let pan = if pan.is_finite() {
+        pan.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
+    let angle = (pan + 1.0) * std::f32::consts::FRAC_PI_4;
+    [gain * angle.cos(), gain * angle.sin()]
+}
+
+fn heard_as(h: &Hearing) -> [f32; 3] {
+    let [left, right] = panned(h.gain, h.pan);
+    let rate = if h.rate.is_finite() {
+        h.rate.clamp(0.5, 2.0)
+    } else {
+        1.0
+    };
+    [left, right, rate]
+}
+
 /// The beds and the calls, mixed. Gains glide: they move towards their targets at a fixed
 /// rate and never jump, which would click.
 #[derive(Default)]
@@ -53,6 +101,7 @@ pub struct Mixer {
     /// The calls playing now — a fixed few, so none is ever allocated on
     /// the sound server's thread.
     shots: [Option<Shot>; MAX_CALLS],
+    movers: [Option<Mover>; MAX_PASSING],
     master: f32,
     master_target: f32,
     /// Frames filled with something to hear in them, ever — how the player
@@ -78,7 +127,7 @@ impl Mixer {
     pub fn set_targets(&mut self, gains: &Gains) {
         for (v, g) in self.voices.iter_mut().zip(gains) {
             v.target = if g.is_finite() {
-                g.clamp(0.0, 1.0)
+                g.clamp(0.0, MAX_BED_GAIN)
             } else {
                 0.0
             };
@@ -129,19 +178,38 @@ impl Mixer {
         let Some(free) = self.shots.iter_mut().find(|s| s.is_none()) else {
             return;
         };
-        let gain = gain.min(1.0);
-        let pan = if pan.is_finite() {
-            pan.clamp(-1.0, 1.0)
-        } else {
-            0.0
-        };
-        let angle = (pan + 1.0) * std::f32::consts::FRAC_PI_4;
+        let [left, right] = panned(gain, pan);
         *free = Some(Shot {
             pcm,
             pos: 0,
-            left: gain * angle.cos(),
-            right: gain * angle.sin(),
+            left,
+            right,
         });
+    }
+
+    /// Plays `pcm`, mono frames, once as passing sound `id`, heard as `h` until
+    /// [`Self::steer`] says otherwise. Dropped when [`MAX_PASSING`] are playing.
+    pub fn pass(&mut self, id: u32, pcm: Arc<[i16]>, h: &Hearing) {
+        if pcm.is_empty() {
+            return;
+        }
+        if let Some(free) = self.movers.iter_mut().find(|m| m.is_none()) {
+            let now = heard_as(h);
+            *free = Some(Mover {
+                id,
+                pcm,
+                pos: 0.0,
+                now,
+                target: now,
+            });
+        }
+    }
+
+    /// Passing sound `id` is now heard as `h`, if it is still playing.
+    pub fn steer(&mut self, id: u32, h: &Hearing) {
+        for m in self.movers.iter_mut().flatten().filter(|m| m.id == id) {
+            m.target = heard_as(h);
+        }
     }
 
     /// How many calls are playing.
@@ -175,6 +243,7 @@ impl Mixer {
         let quiet = |gain: f32, target: f32| gain == 0.0 && target == 0.0;
         quiet(self.master, self.master_target)
             || (self.calls_playing() == 0
+                && self.movers.iter().all(Option::is_none)
                 && self
                     .voices
                     .iter()
@@ -224,6 +293,30 @@ impl Mixer {
                 shot.pos += 1;
             }
             if shot.pos >= shot.pcm.len() {
+                *slot = None;
+            }
+        }
+        let steer = 1.0 - (-1.0 / (STEER_S * RATE as f32)).exp();
+        for slot in &mut self.movers {
+            let Some(m) = slot else {
+                continue;
+            };
+            for frame in out.as_chunks_mut::<CHANNELS>().0 {
+                let at = m.pos as usize;
+                let Some(&a) = m.pcm.get(at) else {
+                    break;
+                };
+                let b = m.pcm.get(at + 1).copied().unwrap_or(0);
+                let part = m.pos.fract() as f32;
+                let s = (a as f32 + (b as f32 - a as f32) * part) / 32_768.0;
+                for (now, target) in m.now.iter_mut().zip(m.target) {
+                    *now += (target - *now) * steer;
+                }
+                frame[0] += m.now[0] * s;
+                frame[1] += m.now[1] * s;
+                m.pos += m.now[2] as f64;
+            }
+            if m.pos as usize >= m.pcm.len() {
                 *slot = None;
             }
         }
@@ -527,6 +620,64 @@ mod tests {
         assert!((b[1] - 0.5 * 4.0 / 32_768.0).abs() < 1e-9, "{}", b[1]);
     }
 
+    fn loud() -> Mixer {
+        let mut m = Mixer::new();
+        m.master = 1.0;
+        m.set_master(1.0);
+        m
+    }
+
+    fn heard(gain: f32, pan: f32, rate: f32) -> Hearing {
+        Hearing { gain, pan, rate }
+    }
+
+    #[test]
+    fn should_play_a_passing_sound_faster_the_faster_it_nears() {
+        // Every sample is its own place in the take, so the output tells it.
+        let ramp: Arc<[i16]> = (0..1_000).collect::<Vec<i16>>().into();
+        for (rate, frames) in [(1.0, 1_000), (2.0, 500), (0.5, 2_000)] {
+            let mut m = loud();
+            m.pass(1, ramp.clone(), &heard(1.0, -1.0, rate));
+            let mut out = vec![0.0; 100 * CHANNELS];
+            m.fill(&mut out);
+            let at = out[99 * CHANNELS] * 32_768.0;
+            assert!((at - 99.0 * rate).abs() < 1e-2, "{at} at {rate}");
+            let mut rest = vec![0.0; (frames - 101) * CHANNELS];
+            m.fill(&mut rest);
+            assert!(!m.is_resting(), "one frame left at {rate}");
+            m.fill(&mut [0.0; 2 * CHANNELS]);
+            assert!(m.is_resting(), "done at {rate}");
+        }
+    }
+
+    #[test]
+    fn should_move_a_passing_sound_across_without_a_step() {
+        let mut m = loud();
+        m.pass(7, vec![16_384; 48_000].into(), &heard(1.0, -1.0, 1.0));
+        run(&mut m, 0.01);
+        m.steer(8, &heard(0.0, 0.0, 1.0)); // another's: no change
+        m.steer(7, &heard(0.5, 1.0, 1.0));
+        let out = run(&mut m, 0.8);
+        assert!((out[0] - 0.5).abs() < 1e-3);
+        let left: Vec<f32> = out.iter().step_by(CHANNELS).copied().collect();
+        assert!(left.windows(2).all(|w| (w[1] - w[0]).abs() < 5e-4));
+        let end = out.len() - CHANNELS;
+        assert!(out[end].abs() < 1e-3 && (out[end + 1] - 0.25).abs() < 1e-3);
+    }
+
+    #[test]
+    fn should_not_crowd_or_break_on_passing_nonsense() {
+        let mut m = loud();
+        m.pass(1, Vec::new().into(), &heard(1.0, 0.0, 1.0));
+        assert!(m.is_resting());
+        for id in 0..MAX_PASSING as u32 + 2 {
+            m.pass(id, vec![1; 10].into(), &heard(f32::NAN, f32::NAN, f32::NAN));
+        }
+        assert_eq!(m.movers.iter().flatten().count(), MAX_PASSING);
+        assert!(run(&mut m, 0.01).iter().all(|s| *s == 0.0));
+        assert!(m.is_resting());
+    }
+
     #[test]
     fn should_drop_a_call_rather_than_crowd_in_or_play_nonsense() {
         let mut m = Mixer::new();
@@ -555,6 +706,6 @@ mod tests {
         assert!(m.wanted().is_empty());
         assert_eq!(m.master_target, 0.0);
         m.set_targets(&[7.0; BED_COUNT]);
-        assert!(m.voices.iter().all(|v| v.target == 1.0));
+        assert!(m.voices.iter().all(|v| v.target == MAX_BED_GAIN));
     }
 }
