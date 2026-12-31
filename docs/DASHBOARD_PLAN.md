@@ -47,7 +47,7 @@ session and the coach says only whether and how hard is unchanged.
 | Situation | Label | Compare with |
 |---|---|---|
 | No program | Coach's pick: any workout, easy or hard, or rest | Rest and a harder or easier session |
-| Program, go as planned | Planned today | Rest and a harder session |
+| Program, go as planned | Planned today | Rest and a harder session, or an easier one when the plan is already hard |
 | Program, ease off | Suggested: the lighter session | The planned session and rest |
 | Program, room for more | Suggested: the harder session | The planned session and rest |
 | Coach says rest | Coach's pick: Rest | The planned session, or an easy ride if none |
@@ -60,8 +60,9 @@ session and the coach says only whether and how hard is unchanged.
 - Comparing changes the projection only. Start always begins the first button's workout.
 - A workout only on the calendar, with no program, is "Planned today" unless the coach swaps it.
 - Days the table does not cover: a program's rest day (Rest first, nothing prescribed), time
-  off, a recovery week, and today's session already ridden. Once it is ridden the picker goes
-  and the gauge shows form as it is.
+  off, a recovery week, no plan and no word from the coach (Rest first, labelled "Nothing
+  planned"), and today's session already ridden. Once it is ridden the picker goes and the gauge
+  shows form as it is.
 
 **The projection** must agree with tomorrow's real number, so it uses the app's own averages.
 
@@ -149,6 +150,7 @@ Each step leaves the app working, with its tests, and is its own commit.
    function that turns program, suggestion, verdict and calendar into the first button, its
    label and the comparisons. Tests cover every table row and the uncovered days above, form on
    each band edge, rest equal to now, no rides at all, and a ride already done today.
+   Done: `training/today.rs`, `LoadMetrics::after` and `analytics::ADVERSE_DEVIATION_PCT`.
 3. **Loading.** The light and heavy loads, the reused totals and their key. Prove the totals
    equal today's Fitness page on a copy of the real database before anything uses them.
 4. **Widgets.** The form gauge and the recovery bar in `ui/widgets/`, drawn with Cairo in theme

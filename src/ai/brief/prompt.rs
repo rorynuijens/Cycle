@@ -10,7 +10,7 @@ use chrono::NaiveDate;
 
 use crate::ai::coach::{RecentSession, WellnessSnapshot, WorkoutOption};
 use crate::data::{athlete::AthleteProfile, db::AthleteGoal};
-use crate::training::analytics::SignalReading;
+use crate::training::analytics::{SignalReading, ADVERSE_DEVIATION_PCT};
 
 // ── The markers ───────────────────────────────────────────────────────────────
 
@@ -29,14 +29,6 @@ pub const MARKER_VERDICT: &str = "VERDICT:";
 /// The line carrying a freely chosen workout. Only ever asked for when no
 /// program owns the day.
 pub const MARKER_RECOMMENDED: &str = "RECOMMENDED_WORKOUT:";
-
-/// How far from a norm a wellness signal has to sit before it is called out as
-/// pointing the wrong way.
-///
-/// Low on purpose. This does not decide anything — the rules do that — it only
-/// decides whether a line is worth the coach's attention, and a signal 5 % off
-/// its own norm is worth a glance.
-const ADVERSE_DEVIATION_PCT: f32 = 5.0;
 
 // ── The context ───────────────────────────────────────────────────────────────
 

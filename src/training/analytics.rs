@@ -503,6 +503,14 @@ pub struct SignalReading {
     pub higher_is_worse: bool,
 }
 
+/// How far from the rider's own norm, in percent, a wellness signal has to sit before it is
+/// called out as pointing the wrong way.
+///
+/// Low on purpose. This does not decide anything — the program's rules do that — it only
+/// decides whether a signal is worth attention. The coach's prompt and the Dashboard's
+/// recovery check share it, so the picture and the coach cannot disagree.
+pub const ADVERSE_DEVIATION_PCT: f32 = 5.0;
+
 impl SignalReading {
     /// Whether this reading sits the wrong side of its baseline by `threshold`
     /// percent or more.
@@ -1380,6 +1388,19 @@ mod tests {
             "expected both rides counted, got {}",
             weekly[0].1
         );
+    }
+
+    #[test]
+    fn should_flag_a_signal_from_exactly_five_percent_off_its_norm() {
+        let hrv = |deviation_pct| SignalReading {
+            label: "HRV",
+            latest: 50.0,
+            baseline: 50.0,
+            deviation_pct,
+            higher_is_worse: false,
+        };
+        assert!(!hrv(-4.9).is_adverse(ADVERSE_DEVIATION_PCT));
+        assert!(hrv(-5.0).is_adverse(ADVERSE_DEVIATION_PCT));
     }
 
     #[test]

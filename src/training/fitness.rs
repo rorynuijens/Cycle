@@ -41,6 +41,21 @@ impl LoadMetrics {
     pub fn tsb(&self) -> f64 {
         self.ctl - self.atl
     }
+
+    /// These figures with a session of `tss` added to the day they were computed for.
+    ///
+    /// Exact, not an estimate: a day's stress enters each average as one share of it, so more
+    /// stress on the day adds the same share of the extra. The day itself has already been
+    /// counted, so nothing added leaves every figure as it is.
+    #[allow(dead_code)] // the Dashboard calls it from step 5 of docs/DASHBOARD_PLAN.md
+    pub fn after(&self, tss: f32) -> Self {
+        let tss = f64::from(tss.max(0.0));
+        Self {
+            ctl: self.ctl + alpha(CTL_TIME_CONSTANT_DAYS) * tss,
+            atl: self.atl + alpha(ATL_TIME_CONSTANT_DAYS) * tss,
+            ..*self
+        }
+    }
 }
 
 /// One day of the performance-management chart.
@@ -511,6 +526,55 @@ mod tests {
     fn should_expose_the_same_band_through_the_status_text_helper() {
         assert_eq!(tsb_status_text(30.0), TsbBand::VeryFresh.status_text());
         assert_eq!(tsb_status_text(-40.0), TsbBand::High.status_text());
+    }
+
+    /// What `after` says of tonight has to be what the app shows once the ride is in.
+    #[test]
+    fn should_project_the_figures_the_app_shows_once_the_session_is_ridden() {
+        let today = date(2026, 8, 20);
+        let past: Vec<_> = (1..40)
+            .filter(|i| i % 3 != 0)
+            .map(|i| summary_on(today - Duration::days(i), 40.0 + i as f32))
+            .collect();
+        let ridden_today = [summary_on(today, 30.0)];
+        for (what, before) in [
+            ("no rides at all", vec![]),
+            ("nothing ridden today", past.clone()),
+            (
+                "a ride already done today",
+                [&past[..], &ridden_today].concat(),
+            ),
+        ] {
+            let now = compute_load_metrics(&before, &[], 250, today);
+            for tss in [0.0_f32, 45.0, 85.0, 300.0] {
+                let mut with_it = before.clone();
+                with_it.push(summary_on(today, tss));
+                let real = compute_load_metrics(&with_it, &[], 250, today);
+                let said = now.after(tss);
+                for (figure, a, b) in [
+                    ("fitness", said.ctl, real.ctl),
+                    ("fatigue", said.atl, real.atl),
+                    ("form", said.tsb(), real.tsb()),
+                    ("fitness four weeks ago", said.ctl_4wk_ago, real.ctl_4wk_ago),
+                ] {
+                    assert!(
+                        (a - b).abs() < 1e-3,
+                        "{what}, {tss} TSS: {figure} {a}, not {b}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn should_leave_every_figure_alone_when_the_rider_rests() {
+        let now = LoadMetrics {
+            ctl: 41.7,
+            atl: 38.2,
+            ctl_4wk_ago: 36.0,
+        };
+        assert_eq!(now.after(0.0), now);
+        assert_eq!(now.after(-20.0), now, "no session takes stress away");
     }
 
     #[test]
