@@ -1172,6 +1172,7 @@ fn screenshots() {
         shoot_check_in_waiting("39-check-in-waiting-dark");
         theme(false);
         shoot_check_in_waiting("40-check-in-waiting-light");
+        shoot_check_in_set_aside("41-check-in-set-aside-light");
     }
 
     // The window a failed start leaves on screen — the real refusal message a
@@ -1394,6 +1395,19 @@ fn shoot_check_in(name: &str, direction: crate::training::ftp_detect::Direction)
         evidence: evidence.into_iter().map(String::from).collect(),
     };
     shoot_check_in_card(name, CheckIn::Verdict(suggestion));
+}
+
+/// A verdict the rider has set aside: no button, and the day it asks again.
+fn shoot_check_in_set_aside(name: &str) {
+    use crate::training::ftp_detect::{CheckIn, Direction, FtpSuggestion};
+    let verdict = FtpSuggestion {
+        new_ftp: 200,
+        delta_pct: 0.0,
+        direction: Direction::Hold,
+        evidence: vec!["13 of 13 threshold intervals completed, averaging 99% of target".into()],
+    };
+    let again = chrono::NaiveDate::from_ymd_opt(2027, 1, 10).expect("valid date");
+    shoot_check_in_card(name, CheckIn::SetAside(verdict, again));
 }
 
 /// The check-in with nothing to suggest yet, waiting on both its rules.

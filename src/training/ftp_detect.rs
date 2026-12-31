@@ -809,6 +809,8 @@ pub struct Waiting {
 #[derive(Debug, Clone, PartialEq)]
 pub enum CheckIn {
     Verdict(FtpSuggestion),
+    /// A verdict the rider set aside, and the day it asks again.
+    SetAside(FtpSuggestion, NaiveDate),
     Waiting(Waiting),
 }
 
@@ -821,8 +823,8 @@ fn next_increase(last_change: Option<NaiveDate>, today: NaiveDate) -> Option<Nai
 
 /// The card for today: the verdict of [`check_in`], or what it is waiting for.
 ///
-/// `None`, a hidden card, when the rider set the verdict aside or there is no FTP
-/// to judge against. Accepting a new FTP also stores a snooze, on the day of the
+/// `None`, nothing to show, only when there is no FTP to judge against. A verdict the
+/// rider set aside is still said, with the day it asks again. Accepting a new FTP also stores a snooze, on the day of the
 /// change; that one is not the rider asking for quiet, so the card says when the
 /// next rise is possible.
 pub fn card(
@@ -847,7 +849,12 @@ pub fn card(
         && snooze.is_some_and(|z| {
             last_change.is_some_and(|day| *z == Snooze::starting(day, Direction::Hold))
         });
-    (waiting.hard_rides < MIN_HARD_SESSIONS || accepted).then_some(CheckIn::Waiting(waiting))
+    if waiting.hard_rides < MIN_HARD_SESSIONS || accepted {
+        return Some(CheckIn::Waiting(waiting));
+    }
+    // Enough rides for a verdict, and none came back: the snooze is what hid it.
+    let set_aside = check_in(evidence, current_ftp, last_change, today, None)?;
+    Some(CheckIn::SetAside(set_aside, snooze?.until))
 }
 
 /// The verdict on today's evidence, or `None` when there is none to show.
@@ -2051,13 +2058,16 @@ mod tests {
     }
 
     #[test]
-    fn should_stay_hidden_when_set_aside_but_not_after_accepting() {
+    fn should_say_when_it_asks_again_once_set_aside_but_not_after_accepting() {
         let change = Some(days_ago(3));
         let aside = Snooze::starting(days_ago(1), Direction::Hold);
-        assert_eq!(
-            card(&clean_window(), FTP, change, today(), Some(&aside)),
-            None
-        );
+        let Some(CheckIn::SetAside(verdict, again)) =
+            card(&clean_window(), FTP, change, today(), Some(&aside))
+        else {
+            panic!("a verdict set aside is still said");
+        };
+        assert_eq!(verdict.direction, Direction::Hold);
+        assert_eq!(again, days_ago(1 - SNOOZE_DAYS));
         let accepted = Snooze::starting(days_ago(3), Direction::Hold);
         let w = waiting(card(&clean_window(), FTP, change, today(), Some(&accepted)));
         assert_eq!(w.hard_rides, 3);

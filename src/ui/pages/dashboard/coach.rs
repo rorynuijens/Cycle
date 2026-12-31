@@ -79,7 +79,8 @@ pub struct CoachSection {
     ftp_row: adw::ActionRow,
     /// Shown while the check-in has a new FTP to decide on.
     decide: gtk::Label,
-    /// `None` while there is nothing to open, and the row is hidden.
+    /// `None` while there is nothing to open: the rides are still being read, or there is no
+    /// FTP to judge and the row is hidden.
     offer: RefCell<Option<Offer>>,
     /// The brief dialog on screen, if there is one. This section hears of a new brief and
     /// tells it, because the store cannot be told to forget a listener.
@@ -113,7 +114,9 @@ impl CoachSection {
             "FTP Check-in",
             "See what your hard rides say about your FTP",
         );
-        ftp_row.set_visible(false);
+        // There from the start, or it would turn up seconds later, once every ride is read.
+        ftp_row.set_subtitle("Reading your rides…");
+        ftp_row.set_activatable(false);
         let retro_row = row("Retrospective", "Look back over the week or month");
         retro_row.set_subtitle("A look back over the week or month, written by the coach");
 
@@ -190,6 +193,7 @@ impl CoachSection {
     /// Offer the check-in, or hide its row when there is none to show.
     pub fn set_check_in(&self, check_in: Option<CheckIn>, ftp_watts: u32, today: NaiveDate) {
         self.ftp_row.set_visible(check_in.is_some());
+        self.ftp_row.set_activatable(true);
         if let Some(check_in) = &check_in {
             let (line, decision) = ftp_check_in::summary(check_in, ftp_watts);
             self.ftp_row.set_subtitle(&line);

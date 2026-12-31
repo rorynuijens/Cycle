@@ -45,7 +45,10 @@ pub fn open(
     let content = super::dialog_content();
     content.append(&match check_in {
         CheckIn::Waiting(waiting) => build_waiting(waiting),
-        CheckIn::Verdict(suggestion) => build(suggestion, current_ftp, today, answers),
+        CheckIn::Verdict(suggestion) => build(suggestion, current_ftp, today, None, answers),
+        CheckIn::SetAside(suggestion, again) => {
+            build(suggestion, current_ftp, today, Some(*again), answers)
+        }
     });
     let dialog = super::dialog("FTP Check-in", &content, None);
     dialog.present(Some(parent));
@@ -56,15 +59,12 @@ pub fn open(
 /// rider to decide something.
 pub fn summary(check_in: &CheckIn, current_ftp: u32) -> (String, bool) {
     match check_in {
-        CheckIn::Verdict(s) if offers_change(s.direction) => (
-            format!(
-                "Suggests {} W. {}",
-                s.new_ftp,
-                change_sentence(s, current_ftp)
-            ),
-            true,
-        ),
-        CheckIn::Verdict(s) => (headline(s), false),
+        CheckIn::Verdict(s) => (verdict_line(s, current_ftp), offers_change(s.direction)),
+        CheckIn::SetAside(s, again) => {
+            let verdict = verdict_line(s, current_ftp);
+            let stop = if verdict.ends_with('.') { "" } else { "." };
+            (format!("{verdict}{stop} {}", again_on(*again)), false)
+        }
         CheckIn::Waiting(w) => {
             let rows = waiting_rows(w);
             let line = match (w.hard_rides < MIN_HARD_SESSIONS, rows.first()) {
@@ -75,6 +75,21 @@ pub fn summary(check_in: &CheckIn, current_ftp: u32) -> (String, bool) {
             (line, false)
         }
     }
+}
+
+/// The verdict on one line.
+fn verdict_line(suggestion: &FtpSuggestion, current_ftp: u32) -> String {
+    if offers_change(suggestion.direction) {
+        let change = change_sentence(suggestion, current_ftp);
+        format!("Suggests {} W. {change}", suggestion.new_ftp)
+    } else {
+        headline(suggestion)
+    }
+}
+
+/// When a verdict that was set aside asks again.
+fn again_on(day: NaiveDate) -> String {
+    format!("Check in again on {}.", day.format("%-d %B"))
 }
 
 /// The card while the check-in has nothing to suggest: what it waits for.
@@ -120,10 +135,13 @@ fn waiting_rows(waiting: &Waiting) -> Vec<(String, String)> {
     rows
 }
 
+/// The verdict and its reasons. `again` is the day it asks again when the rider has set it
+/// aside, and then there is nothing left to set aside.
 fn build(
     suggestion: &FtpSuggestion,
     current_ftp: u32,
     today: NaiveDate,
+    again: Option<NaiveDate>,
     Answers {
         on_accept,
         on_snooze,
@@ -133,6 +151,9 @@ fn build(
     let group = adw::PreferencesGroup::builder()
         .description(if moves { OFFERED } else { HOLDING })
         .build();
+    if let Some(day) = again {
+        group.set_description(Some(&format!("{HOLDING} {}", again_on(day))));
+    }
 
     group.add(
         &adw::ActionRow::builder()
@@ -170,12 +191,12 @@ fn build(
         .child(&buttons)
         .build();
 
-    // "Not Now" on a change, "Got It" on a hold: either way the card goes for
-    // two weeks, and comes back sooner only if the verdict turns.
+    // "Not Now" on a change, "Got It" on a hold: either way it stops asking
+    // for two weeks, and asks sooner only if the verdict turns.
     let snooze_btn = gtk::Button::builder()
         .label(snooze_label(suggestion.direction))
         .css_classes(["pill"])
-        .tooltip_text("Hide the check-in for two weeks")
+        .tooltip_text("Set this aside for two weeks")
         .build();
     let direction = suggestion.direction;
     let on_snooze_accept = Rc::clone(&on_snooze);
@@ -188,6 +209,7 @@ fn build(
             dialog.close();
         }
     });
+    snooze_btn.set_visible(again.is_none());
     buttons.append(&snooze_btn);
 
     if moves {
@@ -216,6 +238,7 @@ fn build(
         ));
         buttons.append(&accept_btn);
     }
+    actions.set_visible(moves || again.is_none());
     group.add(&actions);
     group
 }
@@ -311,6 +334,20 @@ mod tests {
         );
         let hold = CheckIn::Verdict(suggestion(200, 0.0, Direction::Hold));
         assert_eq!(summary(&hold, 200), ("FTP 200 W looks right".into(), false));
+        // Set aside, it says when it asks again and asks for nothing now.
+        let day = NaiveDate::from_ymd_opt(2027, 1, 10).expect("hardcoded valid date");
+        let aside = |s| summary(&CheckIn::SetAside(s, day), 200);
+        assert_eq!(
+            aside(suggestion(200, 0.0, Direction::Hold)),
+            (
+                "FTP 200 W looks right. Check in again on 10 January.".into(),
+                false
+            )
+        );
+        assert_eq!(
+            aside(suggestion(206, 3.0, Direction::Up)).0,
+            "Suggests 206 W. Up 3% from 200 W. Check in again on 10 January."
+        );
         let waiting = |hard_rides| {
             CheckIn::Waiting(Waiting {
                 hard_rides,

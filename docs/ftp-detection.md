@@ -140,8 +140,8 @@ where each evidence string is a human sentence
 - **While it waits** (0.28.0): with fewer than three hard rides the same
   dialog counts them ("2 of 3 hard rides") and names the lowest target that
   counts, in watts. While the 21-day cooldown runs it names the first day an
-  increase is possible, on a hold too. A verdict the rider set aside stays
-  hidden; the snooze that accepting a change stores does not hide the date.
+  increase is possible, on a hold too. A verdict the rider set aside is
+  still said, with "Check in again on 10 January" (0.29.0; it was hidden before); the snooze that accepting a change stores does not hide the date.
   `ftp_detect::card` decides which is shown; the rules are unchanged.
 - **The post-ride toast offering 95 % of the best 20 minutes is gone**
   (0.18.0): in ERG that number is what the workout asked for, and it
