@@ -1,3 +1,5 @@
+mod day;
+
 use adw::prelude::*;
 use chrono::{Duration, Local, Timelike};
 use std::cell::RefCell;

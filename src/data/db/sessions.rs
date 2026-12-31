@@ -106,9 +106,10 @@ impl SessionSummary {
     }
 }
 
+#[cfg(test)]
 impl SessionRecord {
-    /// Reduce a fully-loaded ride to its summary, so code that has records can
-    /// share the paths written against [`SessionSummary`].
+    /// Reduce a fully-loaded ride to its summary. The app reads summaries with
+    /// [`load_session_summaries`]; tests build rides, and need theirs.
     pub fn summary(&self) -> SessionSummary {
         SessionSummary {
             id: self.session.id,
@@ -673,6 +674,7 @@ pub struct SessionRecord {
     /// True when this session was successfully uploaded to Intervals.icu.
     /// Such sessions are excluded from local CTL calculation; they are already
     /// counted via `intervals_activities`.
+    #[cfg_attr(not(test), allow(dead_code))] // the app asks a summary, not a whole ride
     pub uploaded_to_icu: bool,
 }
 
@@ -693,6 +695,53 @@ pub async fn session_exists_at(pool: &SqlitePool, started_at: &DateTime<Utc>) ->
 /// until the rider has actually finished or recovered them.
 pub async fn load_session_records(pool: &SqlitePool) -> Result<Vec<SessionRecord>> {
     load_session_records_where(pool, "s.ended_at IS NOT NULL", None).await
+}
+
+/// One finished ride with its samples, or `None` when there is no such ride.
+pub async fn load_session_record(pool: &SqlitePool, id: i64) -> Result<Option<SessionRecord>> {
+    let found = load_session_records_where(pool, "s.ended_at IS NOT NULL AND s.id = ?", Some(id));
+    Ok(found.await?.pop())
+}
+
+/// Everything about a finished ride that what is worked out from its samples depends on,
+/// without the samples. Two equal stamps mean the same answers.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SampleStamp {
+    pub id: i64,
+    /// How long the ride's workout is planned to be.
+    pub planned_secs: Option<u32>,
+    started_at: String,
+    ftp_watts: Option<i64>,
+    rpe: Option<i64>,
+    is_ftp_test: bool,
+    /// The size of the stored samples, which SQLite knows without reading them.
+    bytes: i64,
+}
+
+/// A stamp for every finished ride, newest first. Never reads a ride's samples.
+pub async fn session_sample_stamps(pool: &SqlitePool) -> Result<Vec<SampleStamp>> {
+    let rows = sqlx::query(
+        "SELECT s.id, s.started_at, s.ftp_watts, s.rpe, s.is_ftp_test,
+                octet_length(s.data_points_json) AS bytes, w.duration_secs AS planned_secs
+         FROM sessions s
+         LEFT JOIN workouts w ON s.workout_id = w.id
+         WHERE s.ended_at IS NOT NULL
+         ORDER BY s.started_at DESC, s.id",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| SampleStamp {
+            id: r.get("id"),
+            planned_secs: super::stored_count(r.get("planned_secs")),
+            started_at: r.get("started_at"),
+            ftp_watts: r.get("ftp_watts"),
+            rpe: r.get("rpe"),
+            is_ftp_test: r.get::<i64, _>("is_ftp_test") != 0,
+            bytes: r.get("bytes"),
+        })
+        .collect())
 }
 
 /// The finished rides of the saved route `route_id` that the rider drove:

@@ -24,6 +24,7 @@ pub mod palette;
 pub mod passing;
 pub mod paths;
 pub mod props;
+pub mod ride_totals;
 pub mod rider;
 pub mod roadway;
 pub mod route;

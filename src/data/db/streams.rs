@@ -151,23 +151,26 @@ pub async fn clear_activity_streams(pool: &SqlitePool) -> Result<()> {
     Ok(())
 }
 
-/// The ids of every synced cycling activity with cached streams.
+/// Every synced cycling activity with cached streams, as `(icu_id, size in bytes)`, in a
+/// fixed order. The size says whether the streams changed, and SQLite knows it without
+/// reading them.
 ///
-/// Ids only, for the reason given at [`runs_with_streams`]. Returns linked and duplicate copies too — the caller keeps only the ids it
-/// is showing, which is where the one-ride-once rule already lives
-/// ([`super::load_unlinked_intervals_activities`]).
-pub async fn rides_with_streams(pool: &SqlitePool) -> Result<Vec<String>> {
+/// Ids only, for the reason given at [`runs_with_streams`]. Returns linked and duplicate
+/// copies too — the caller keeps only the ids it is showing, which is where the
+/// one-ride-once rule already lives ([`super::load_unlinked_intervals_activities`]).
+pub async fn rides_with_streams(pool: &SqlitePool) -> Result<Vec<(String, i64)>> {
     let rows = sqlx::query(
-        "SELECT a.icu_id, a.sport_type
+        "SELECT a.icu_id, a.sport_type, octet_length(s.streams_json) AS bytes
          FROM activity_streams s
-         JOIN intervals_activities a ON a.icu_id = s.icu_id",
+         JOIN intervals_activities a ON a.icu_id = s.icu_id
+         ORDER BY a.icu_id",
     )
     .fetch_all(pool)
     .await?;
     Ok(rows
         .into_iter()
         .filter(|r| is_cycling(&r.get::<String, _>("sport_type")))
-        .map(|r| r.get("icu_id"))
+        .map(|r| (r.get("icu_id"), r.get("bytes")))
         .collect())
 }
 
@@ -273,7 +276,7 @@ mod tests {
         save_activity_streams(&pool, "run", "[2]").await.unwrap();
         assert_eq!(
             rides_with_streams(&pool).await.unwrap(),
-            vec!["ride".to_string()]
+            vec![("ride".to_string(), 3)]
         );
         assert_eq!(
             runs_with_streams(&pool).await.unwrap(),

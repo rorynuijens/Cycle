@@ -425,6 +425,16 @@ mod tests {
         );
     }
 
+    #[test]
+    fn should_hold_an_hours_ride_up_against_an_empty_day() {
+        let lib = [
+            workout(1, "Short", Endurance, 20),
+            workout(2, "Hour", Endurance, 60),
+            workout(3, "Long", Endurance, 90),
+        ];
+        assert_eq!(read(&empty(&lib)), "Nothing planned: Rest | Hour");
+    }
+
     // ── A program ─────────────────────────────────────────────────────────
 
     #[test]

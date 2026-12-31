@@ -18,8 +18,10 @@ use chrono::{Duration, Local};
 use sqlx::SqlitePool;
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::data::athlete::AthleteProfile;
+use crate::data::ride_totals::RideTotalsStore;
 use crate::training::analytics::{
     compute_hr_zones, compute_pace_curve, compute_power_curve, compute_volume_totals,
     compute_weekly_tss, compute_zone_seconds, RECENT_WINDOW_DAYS,
@@ -56,19 +58,16 @@ struct Sections {
 
 impl Sections {
     /// Hand every section its slice of one database load.
-    ///
-    /// This page needs the samples themselves for the zone distribution and the
-    /// power curve, so it loads full records and reduces them here rather than
-    /// querying twice.
     fn apply(&self, data: FitnessData, athlete: &AthleteProfile) {
         let FitnessData {
-            records,
+            rides,
             intervals_pairs,
             icu_activities,
             wellness,
             runs,
-            synced,
-            check_in,
+            totals,
+            last_ftp_change,
+            snooze,
         } = data;
 
         let today = Local::now().date_naive();
@@ -76,17 +75,15 @@ impl Sections {
 
         self.check_in.set(
             crate::training::ftp_detect::card(
-                &check_in.evidence,
+                &totals.evidence,
                 ftp_watts,
-                check_in.last_change,
+                last_ftp_change,
                 today,
-                check_in.snooze.as_ref(),
+                snooze.as_ref(),
             ),
             ftp_watts,
             today,
         );
-        let rides: Vec<_> = records.iter().map(|r| r.summary()).collect();
-
         self.hero.set_synced_count(icu_activities.len());
         let metrics = crate::training::fitness::compute_load_metrics(
             &rides,
@@ -106,9 +103,9 @@ impl Sections {
         self.wellness.set_entries(&wellness, today);
 
         self.load
-            .set_volume(&compute_volume_totals(&records, &icu_activities, today));
+            .set_volume(&compute_volume_totals(&rides, &icu_activities, today));
         self.load.set_weekly_tss(&compute_weekly_tss(
-            &records,
+            &rides,
             &intervals_pairs,
             ftp_watts,
             today,
@@ -116,13 +113,13 @@ impl Sections {
         ));
 
         self.zones.set_zones(
-            &compute_zone_seconds(&records, &synced, ftp_watts),
-            &compute_hr_zones(&records, &synced, athlete.max_hr),
+            &compute_zone_seconds(&totals.figures, ftp_watts),
+            &compute_hr_zones(&totals.figures, athlete.max_hr),
         );
 
         let recent_cutoff = today - Duration::days(RECENT_WINDOW_DAYS);
         self.bests.set_curves(
-            compute_power_curve(&records, &synced, recent_cutoff),
+            compute_power_curve(&totals.figures, recent_cutoff),
             compute_pace_curve(&runs, recent_cutoff),
         );
     }
@@ -246,18 +243,20 @@ impl FitnessPage {
             let sections = Rc::clone(&sections);
             let api_banner = api_banner.clone();
             let on_toast = Rc::clone(&on_toast);
+            let totals = Arc::new(RideTotalsStore::default());
             Rc::new(move || {
                 api_banner.refresh();
 
                 // Load every data source off the main thread (CLAUDE.md §2.3),
                 // then hand the sections their slices once it arrives.
                 let pool_load = pool.clone();
+                let totals = Arc::clone(&totals);
                 let sections = Rc::clone(&sections);
                 let athlete = Rc::clone(&athlete);
                 let on_toast = Rc::clone(&on_toast);
                 crate::ui::spawn_to_main(
                     &rt_handle,
-                    async move { load_fitness_data(&pool_load).await },
+                    async move { load_fitness_data(&pool_load, &totals).await },
                     move |result| match result {
                         Ok(data) => sections.apply(data, &athlete.borrow()),
                         // A failed load must not redraw the page as empty — an

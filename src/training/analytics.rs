@@ -9,7 +9,8 @@ use std::collections::BTreeMap;
 use chrono::{Datelike, Duration, Local, NaiveDate};
 
 use crate::data::athlete::power_zone_index;
-use crate::data::db::{IntervalsActivity, SessionRecord, SessionSummary, WellnessEntry};
+use crate::data::db::{IntervalsActivity, SessionSummary, WellnessEntry};
+use crate::data::session::Session;
 use crate::data::streams::ActivityStreams;
 
 /// Rolling window lengths, in seconds, plotted on the mean-maximal power curve.
@@ -31,14 +32,6 @@ pub const WELLNESS_WINDOW_DAYS: i64 = 14;
 /// How far back "recent" bests look, in days — the second series on the power
 /// and pace curves.
 pub const RECENT_WINDOW_DAYS: i64 = 30;
-
-/// The local calendar date a session was ridden on.
-///
-/// Sessions are stored in UTC but bucketed by the rider's own day: a 23:30
-/// local ride belongs to that evening, not to the following UTC day.
-pub fn session_date(record: &SessionRecord) -> NaiveDate {
-    record.session.started_at.with_timezone(&Local).date_naive()
-}
 
 /// Monday of the week containing `today`.
 pub fn week_start_of(today: NaiveDate) -> NaiveDate {
@@ -94,91 +87,43 @@ pub fn format_average_pace(distance_m: f32, duration_secs: u32) -> String {
     format!("{}/km", format_pace_display(sec_per_km))
 }
 
-/// Seconds spent in each of the 5 heart-rate zones, local sessions and synced
-/// rides together.
-///
-/// Each sample counts as one second, as it does for a local session. A synced
-/// ride's 0 bpm is a strap dropout (Intervals.icu sends a gap as null), not a
-/// heart at rest, and is skipped.
-pub fn compute_hr_zones(
-    records: &[SessionRecord],
-    synced: &SyncedFigures,
-    max_hr: u32,
-) -> [u32; 5] {
+/// Seconds spent in each of the 5 heart-rate zones, over every ride in `figures`.
+pub fn compute_hr_zones(figures: &RideFigures, max_hr: u32) -> [u32; 5] {
     let mut zones = [0u32; 5];
-    for record in records {
-        for dp in &record.session.data_points {
-            if let Some(bpm) = dp.heart_rate_bpm {
-                zones[hr_zone_index(bpm, max_hr)] += 1;
-            }
-        }
-    }
-    for (&bpm, &secs) in &synced.heart_rate_secs {
+    for (&bpm, &secs) in &figures.heart_rate_secs {
         zones[hr_zone_index(bpm, max_hr)] += secs;
     }
     zones
 }
 
-/// Seconds spent in each of the 7 power zones, local sessions and synced rides
-/// together.
+/// Seconds spent in each of the 7 power zones, over every ride in `figures`.
 ///
 /// Each ride is bucketed against the FTP it was ridden at, so raising FTP does
 /// not retroactively demote past efforts into lower zones — `fallback_ftp`
 /// applies only to rides with no FTP on record for their day.
-pub fn compute_zone_seconds(
-    records: &[SessionRecord],
-    synced: &SyncedFigures,
-    fallback_ftp: u32,
-) -> [u32; 7] {
-    let mut zone_secs = synced.zone_secs;
-    for record in records {
-        for (zone, secs) in record
-            .session
-            .time_in_zones(fallback_ftp)
-            .iter()
-            .enumerate()
-        {
-            zone_secs[zone] += secs;
-        }
-    }
-    for (&watts, &secs) in &synced.watts_secs_without_ftp {
+pub fn compute_zone_seconds(figures: &RideFigures, fallback_ftp: u32) -> [u32; 7] {
+    let mut zone_secs = figures.zone_secs;
+    for (&watts, &secs) in &figures.watts_secs_without_ftp {
         zone_secs[power_zone_index(watts, fallback_ftp)] += secs;
     }
     zone_secs
 }
 
-/// Best average power for each [`CURVE_DURATIONS`] window, local sessions and
-/// synced rides together.
+/// Best average power for each [`CURVE_DURATIONS`] window, over every ride in `figures`.
 ///
 /// Returns `(all_time, recent)` per duration, where `recent` covers rides on or
 /// after `recent_cutoff`. A zero means no ride was long enough to fill that window.
-pub fn compute_power_curve(
-    records: &[SessionRecord],
-    synced: &SyncedFigures,
-    recent_cutoff: NaiveDate,
-) -> Vec<(u32, u32)> {
-    let mut all_time = vec![0u32; CURVE_DURATIONS.len()];
-    let mut recent = vec![0u32; CURVE_DURATIONS.len()];
-    let mut offer = |i: usize, peak: u32, is_recent: bool| {
-        all_time[i] = all_time[i].max(peak);
-        if is_recent {
-            recent[i] = recent[i].max(peak);
-        }
-    };
-    for record in records {
-        let is_recent = session_date(record) >= recent_cutoff;
-        for (i, &dur) in CURVE_DURATIONS.iter().enumerate() {
-            if let Some(peak) = record.session.peak_power_for_duration(dur) {
-                offer(i, peak, is_recent);
+pub fn compute_power_curve(figures: &RideFigures, recent_cutoff: NaiveDate) -> Vec<(u32, u32)> {
+    let mut curve = vec![(0u32, 0u32); CURVE_DURATIONS.len()];
+    for (date, peaks) in &figures.peaks {
+        for ((all_time, recent), &peak) in curve.iter_mut().zip(peaks) {
+            *all_time = (*all_time).max(peak);
+            if *date >= recent_cutoff {
+                *recent = (*recent).max(peak);
             }
         }
     }
-    for (date, peaks) in &synced.peaks {
-        for (i, &peak) in peaks.iter().enumerate() {
-            offer(i, peak, *date >= recent_cutoff);
-        }
-    }
-    all_time.into_iter().zip(recent).collect()
+    curve
 }
 
 /// Highest mean of any `window` consecutive samples, rounded down, or `None`
@@ -201,7 +146,7 @@ pub fn peak_average(samples: &[u32], window: usize) -> Option<u32> {
 }
 
 /// One synced ride's samples, as far as the Fitness page needs them. Only ever held for
-/// one ride at a time: [`SyncedFigures`] is what is kept.
+/// one ride at a time: [`RideFigures`] is what is kept.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SyncedRide {
     pub date: NaiveDate,
@@ -249,45 +194,61 @@ pub fn synced_ride(
     })
 }
 
-/// Everything the Fitness page shows of the synced rides, added up ride by ride.
+/// What the zone and best-power charts need of every ride, added up ride by ride.
 ///
-/// A few years of rides is hundreds of megabytes of samples, and the page needs a few
+/// A few years of rides is hundreds of megabytes of samples, and the charts need a few
 /// hundred numbers out of them. So each ride is added here and let go. What depends on the
-/// profile (max heart rate, and the FTP of rides from before the first one on record) is
-/// kept as seconds per value, since the profile can change after the load.
+/// profile (max heart rate, and the FTP of rides with none on record) is kept as seconds
+/// per value, since the profile can change after the load.
 #[derive(Debug, Default, Clone, PartialEq)]
-pub struct SyncedFigures {
+pub struct RideFigures {
     /// Seconds in each power zone, for rides with an FTP on record for their day.
     zone_secs: [u32; 7],
     /// Seconds at each wattage, for the rides with none.
     watts_secs_without_ftp: BTreeMap<u32, u32>,
-    /// Seconds at each heart rate, dropouts left out.
+    /// Seconds at each heart rate, a synced ride's dropouts left out.
     heart_rate_secs: BTreeMap<u32, u32>,
     /// Each ride's best average per [`CURVE_DURATIONS`] window; 0 when it was too short.
     peaks: Vec<(NaiveDate, [u32; CURVE_DURATIONS.len()])>,
 }
 
-impl SyncedFigures {
-    /// Count `ride` in. Each ride must be added once only.
-    pub fn add(&mut self, ride: &SyncedRide) {
-        match ride.ftp_watts {
-            Some(ftp) => {
-                for &w in &ride.watts {
-                    self.zone_secs[power_zone_index(w, ftp)] += 1;
-                }
-            }
-            None => {
-                for &w in &ride.watts {
-                    *self.watts_secs_without_ftp.entry(w).or_default() += 1;
-                }
-            }
+impl RideFigures {
+    /// Count a ride recorded in this app in. Each ride must be added once only.
+    pub fn add_session(&mut self, session: &Session) {
+        let points = &session.data_points;
+        let watts: Vec<u32> = points.iter().filter_map(|p| p.power_watts).collect();
+        self.add_watts(&watts, session.ftp_watts);
+        for bpm in points.iter().filter_map(|p| p.heart_rate_bpm) {
+            *self.heart_rate_secs.entry(bpm).or_default() += 1;
         }
-        // 0 bpm is a strap dropout, not a heart at rest.
+        self.add_peaks(
+            session.started_at.with_timezone(&Local).date_naive(),
+            &watts,
+        );
+    }
+
+    /// Count a synced ride in. Each ride must be added once only.
+    pub fn add_synced(&mut self, ride: &SyncedRide) {
+        self.add_watts(&ride.watts, ride.ftp_watts);
+        // 0 bpm is a strap dropout (Intervals.icu sends a gap as null), not a heart at rest.
         for &bpm in ride.heartrate.iter().filter(|&&b| b > 0) {
             *self.heart_rate_secs.entry(bpm).or_default() += 1;
         }
-        let peaks = CURVE_DURATIONS.map(|d| peak_average(&ride.watts_per_second, d).unwrap_or(0));
-        self.peaks.push((ride.date, peaks));
+        self.add_peaks(ride.date, &ride.watts_per_second);
+    }
+
+    fn add_watts(&mut self, watts: &[u32], ftp: Option<u32>) {
+        for &w in watts {
+            match ftp {
+                Some(ftp) => self.zone_secs[power_zone_index(w, ftp)] += 1,
+                None => *self.watts_secs_without_ftp.entry(w).or_default() += 1,
+            }
+        }
+    }
+
+    fn add_peaks(&mut self, date: NaiveDate, watts_per_second: &[u32]) {
+        let peaks = CURVE_DURATIONS.map(|d| peak_average(watts_per_second, d).unwrap_or(0));
+        self.peaks.push((date, peaks));
     }
 }
 
@@ -345,7 +306,7 @@ pub struct VolumeTotals {
 /// responsible for passing only *unlinked* activities, so a ride that reached
 /// Intervals.icu from this app is not counted twice.
 pub fn compute_volume_totals(
-    records: &[SessionRecord],
+    rides: &[SessionSummary],
     icu_activities: &[IntervalsActivity],
     today: NaiveDate,
 ) -> VolumeTotals {
@@ -356,15 +317,15 @@ pub fn compute_volume_totals(
         week_kj: 0.0,
         week_secs: 0,
         month_kj: 0.0,
-        activity_count: records.len() + icu_activities.len(),
+        activity_count: rides.len() + icu_activities.len(),
     };
 
-    for record in records {
-        let date = session_date(record);
-        let kj = record.session.kilojoules();
+    for ride in rides {
+        let date = ride.started_at.with_timezone(&Local).date_naive();
+        let kj = ride.kilojoules;
         if date >= week_start {
             totals.week_kj += kj;
-            totals.week_secs += record.session.duration_secs();
+            totals.week_secs += ride.duration_secs;
         }
         if date >= month_start {
             totals.month_kj += kj;
@@ -399,24 +360,6 @@ pub fn compute_volume_totals(
 /// only unlinked Intervals data. Rides the integrity check flagged are skipped
 /// — see [`crate::training::integrity`].
 pub fn compute_weekly_tss(
-    records: &[SessionRecord],
-    intervals_pairs: &[(NaiveDate, f32)],
-    fallback_ftp: u32,
-    today: NaiveDate,
-    weeks: i64,
-) -> Vec<(String, f32)> {
-    let summaries: Vec<SessionSummary> = records.iter().map(|r| r.summary()).collect();
-    compute_weekly_tss_from_summaries(&summaries, intervals_pairs, fallback_ftp, today, weeks)
-}
-
-/// [`compute_weekly_tss`] over summaries rather than whole rides.
-///
-/// The two exist because their callers hold different things. A page that has
-/// already loaded full records passes those; the morning brief holds only
-/// summaries, and loading every ride's data points to total a week of TSS would
-/// read megabytes to produce six numbers. Only this one has an implementation —
-/// the other maps and delegates — so they cannot drift apart.
-pub fn compute_weekly_tss_from_summaries(
     summaries: &[SessionSummary],
     intervals_pairs: &[(NaiveDate, f32)],
     fallback_ftp: u32,
@@ -598,6 +541,7 @@ pub fn wellness_readings(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::db::SessionRecord;
     use crate::data::session::{DataPoint, Session};
     use chrono::{TimeZone, Utc};
 
@@ -671,7 +615,7 @@ mod tests {
         let records = vec![record_on(date(2026, 8, 3), &[], &[100, 100, 150, 190])];
         // 100/200 = 50 % → z1 ×2, 150/200 = 75 % → z3, 190/200 = 95 % → z5
         assert_eq!(
-            compute_hr_zones(&records, &SyncedFigures::default(), 200),
+            compute_hr_zones(&figures(&records, &[]), 200),
             [2, 0, 1, 0, 1]
         );
     }
@@ -679,10 +623,7 @@ mod tests {
     #[test]
     fn should_report_no_hr_zone_time_when_sessions_have_no_hr() {
         let records = vec![record_on(date(2026, 8, 3), &[200, 200], &[])];
-        assert_eq!(
-            compute_hr_zones(&records, &SyncedFigures::default(), 200),
-            [0; 5]
-        );
+        assert_eq!(compute_hr_zones(&figures(&records, &[]), 200), [0; 5]);
     }
 
     // ── format_pace_display ──────────────────────────────────────────────────
@@ -753,7 +694,7 @@ mod tests {
         // stamped with FTP 200 must stay in threshold after the rider improves.
         let mut old = record_on(date(2026, 6, 1), &[200; 10], &[]);
         old.session.ftp_watts = Some(200);
-        let zones = compute_zone_seconds(&[old], &SyncedFigures::default(), 250);
+        let zones = compute_zone_seconds(&figures(&[old], &[]), 250);
         assert_eq!(zones.iter().sum::<u32>(), 10);
         assert_eq!(zones[3], 10, "expected 10 s at threshold, got {zones:?}");
     }
@@ -762,7 +703,7 @@ mod tests {
     fn should_fall_back_to_current_ftp_for_unstamped_rides() {
         let unstamped = record_on(date(2026, 6, 1), &[200; 10], &[]);
         assert!(unstamped.session.ftp_watts.is_none());
-        let zones = compute_zone_seconds(&[unstamped], &SyncedFigures::default(), 200);
+        let zones = compute_zone_seconds(&figures(&[unstamped], &[]), 200);
         assert_eq!(zones[3], 10, "expected 10 s at threshold, got {zones:?}");
     }
 
@@ -775,7 +716,7 @@ mod tests {
             record_on(date(2026, 8, 5), &[300; 10], &[]),
             record_on(date(2026, 8, 6), &[250; 10], &[]),
         ];
-        let curve = compute_power_curve(&records, &SyncedFigures::default(), cutoff);
+        let curve = compute_power_curve(&figures(&records, &[]), cutoff);
         assert_eq!(curve[0].0, 300); // 5 s all-time
         assert_eq!(curve[1].0, 300); // 10 s all-time
     }
@@ -787,7 +728,7 @@ mod tests {
             record_on(date(2026, 5, 1), &[400; 10], &[]), // old, stronger
             record_on(date(2026, 8, 5), &[250; 10], &[]), // recent, weaker
         ];
-        let curve = compute_power_curve(&records, &SyncedFigures::default(), cutoff);
+        let curve = compute_power_curve(&figures(&records, &[]), cutoff);
         assert_eq!(curve[0].0, 400, "all-time keeps the old peak");
         assert_eq!(curve[0].1, 250, "recent must not inherit the old peak");
     }
@@ -797,7 +738,7 @@ mod tests {
         let cutoff = date(2026, 8, 1);
         let records = vec![record_on(cutoff, &[250; 10], &[])];
         assert_eq!(
-            compute_power_curve(&records, &SyncedFigures::default(), cutoff)[0].1,
+            compute_power_curve(&figures(&records, &[]), cutoff)[0].1,
             250
         );
     }
@@ -805,7 +746,7 @@ mod tests {
     #[test]
     fn should_report_zero_for_durations_no_ride_is_long_enough_to_fill() {
         let records = vec![record_on(date(2026, 8, 5), &[300; 10], &[])];
-        let curve = compute_power_curve(&records, &SyncedFigures::default(), date(2026, 8, 1));
+        let curve = compute_power_curve(&figures(&records, &[]), date(2026, 8, 1));
         assert_eq!(curve[0].0, 300); // 5 s — filled
         assert_eq!(curve[1].0, 300); // 10 s — exactly filled
         assert_eq!(curve[2].0, 0); // 30 s — not enough data
@@ -814,17 +755,23 @@ mod tests {
 
     #[test]
     fn should_return_an_all_zero_curve_for_no_rides() {
-        let curve = compute_power_curve(&[], &SyncedFigures::default(), date(2026, 8, 1));
+        let curve = compute_power_curve(&figures(&[], &[]), date(2026, 8, 1));
         assert_eq!(curve.len(), CURVE_DURATIONS.len());
         assert!(curve.iter().all(|&(a, r)| a == 0 && r == 0));
     }
 
     // ── synced rides ─────────────────────────────────────────────────────────
 
-    fn figures(rides: &[SyncedRide]) -> SyncedFigures {
-        let mut out = SyncedFigures::default();
-        rides.iter().for_each(|r| out.add(r));
+    /// Every ride added up: ones recorded here, and synced ones.
+    fn figures(records: &[SessionRecord], synced: &[SyncedRide]) -> RideFigures {
+        let mut out = RideFigures::default();
+        records.iter().for_each(|r| out.add_session(&r.session));
+        synced.iter().for_each(|r| out.add_synced(r));
         out
+    }
+
+    fn summaries(records: &[SessionRecord]) -> Vec<SessionSummary> {
+        records.iter().map(SessionRecord::summary).collect()
     }
 
     fn synced(day: NaiveDate, ftp: Option<u32>, watts: &[u32], hrs: &[u32]) -> SyncedRide {
@@ -842,7 +789,7 @@ mod tests {
         // The rider's indoor 5 s best is 300 W; an outdoor sprint did 320.
         let records = vec![record_on(date(2026, 8, 5), &[300; 10], &[])];
         let rides = vec![synced(date(2026, 8, 6), None, &[320; 10], &[])];
-        let curve = compute_power_curve(&records, &figures(&rides), date(2026, 8, 1));
+        let curve = compute_power_curve(&figures(&records, &rides), date(2026, 8, 1));
         assert_eq!(curve[0], (320, 320));
     }
 
@@ -854,7 +801,7 @@ mod tests {
             synced(cutoff, None, &[250; 5], &[]),
         ];
         assert_eq!(
-            compute_power_curve(&[], &figures(&rides), cutoff)[0],
+            compute_power_curve(&figures(&[], &rides), cutoff)[0],
             (400, 250)
         );
     }
@@ -870,7 +817,7 @@ mod tests {
             watts_per_second: per_sec,
             ..synced(date(2026, 8, 6), None, &[300; 120], &[])
         };
-        let curve = compute_power_curve(&[], &figures(&[ride]), date(2026, 8, 1));
+        let curve = compute_power_curve(&figures(&[], &[ride]), date(2026, 8, 1));
         assert_eq!(curve[3].0, 300, "1 min fits inside one effort");
         assert_eq!(curve[4].0, 225, "2 min must include the stop");
     }
@@ -879,14 +826,14 @@ mod tests {
     fn should_bucket_a_synced_ride_against_its_own_ftp() {
         // 200 W: threshold (Z4) at FTP 200, tempo (Z3) at the current 250.
         let rides = vec![synced(date(2026, 6, 1), Some(200), &[200; 7], &[])];
-        let zones = compute_zone_seconds(&[], &figures(&rides), 250);
+        let zones = compute_zone_seconds(&figures(&[], &rides), 250);
         assert_eq!(zones, [0, 0, 0, 7, 0, 0, 0]);
     }
 
     #[test]
     fn should_bucket_a_synced_ride_with_no_ftp_on_record_against_the_fallback() {
         let rides = vec![synced(date(2026, 6, 1), None, &[200; 7], &[])];
-        let zones = compute_zone_seconds(&[], &figures(&rides), 250);
+        let zones = compute_zone_seconds(&figures(&[], &rides), 250);
         assert_eq!(zones, [0, 0, 7, 0, 0, 0, 0]);
     }
 
@@ -894,7 +841,7 @@ mod tests {
     fn should_add_synced_zone_time_to_local_zone_time() {
         let records = vec![record_on(date(2026, 6, 1), &[200; 3], &[])];
         let rides = vec![synced(date(2026, 6, 2), None, &[200; 4], &[])];
-        assert_eq!(compute_zone_seconds(&records, &figures(&rides), 200)[3], 7);
+        assert_eq!(compute_zone_seconds(&figures(&records, &rides), 200)[3], 7);
     }
 
     #[test]
@@ -902,7 +849,7 @@ mod tests {
         let rides = vec![synced(date(2026, 8, 3), None, &[], &[0, 100, 0, 150, 190])];
         let records = vec![record_on(date(2026, 8, 3), &[], &[100])];
         assert_eq!(
-            compute_hr_zones(&records, &figures(&rides), 200),
+            compute_hr_zones(&figures(&records, &rides), 200),
             [2, 0, 1, 0, 1]
         );
     }
@@ -1038,7 +985,7 @@ mod tests {
             record_on(date(2026, 8, 3), &[200; 60], &[]), // Monday, this week
             record_on(date(2026, 8, 2), &[200; 60], &[]), // Sunday, last week
         ];
-        let totals = compute_volume_totals(&records, &[], today);
+        let totals = compute_volume_totals(&summaries(&records), &[], today);
         assert_eq!(totals.week_secs, 60, "only the Monday ride is in-week");
         assert_eq!(totals.activity_count, 2, "both count toward all-time");
     }
@@ -1047,7 +994,7 @@ mod tests {
     fn should_count_last_weeks_ride_toward_the_month_when_it_is_the_same_month() {
         let today = date(2026, 8, 5);
         let records = vec![record_on(date(2026, 8, 2), &[200; 60], &[])];
-        let totals = compute_volume_totals(&records, &[], today);
+        let totals = compute_volume_totals(&summaries(&records), &[], today);
         assert_eq!(totals.week_kj, 0.0);
         assert!(totals.month_kj > 0.0);
     }
@@ -1263,7 +1210,7 @@ mod tests {
             record_on(date(2026, 8, 10), &[200; 60], &[]),
             record_on(date(2026, 6, 1), &[300; 60], &[]),
         ];
-        let curve = compute_power_curve(&records, &SyncedFigures::default(), cutoff);
+        let curve = compute_power_curve(&figures(&records, &[]), cutoff);
         assert_eq!(curve[0], (300, 200), "all-time 300 W, recent 200 W");
     }
 
@@ -1316,7 +1263,7 @@ mod tests {
         // 200 W for 60 s is 12 kJ; 100 W for 600 s is 60 kJ.
         let records = [record_on(today, &[200; 60], &[])];
         let icu = [icu_on(today, 100, 600)];
-        let totals = compute_volume_totals(&records, &icu, today);
+        let totals = compute_volume_totals(&summaries(&records), &icu, today);
         assert!(
             (totals.week_kj - 72.0).abs() < 0.01,
             "expected 72 kJ, got {}",
@@ -1332,7 +1279,7 @@ mod tests {
         let last_week = week_start_of(today) - Duration::days(1);
         let records = [record_on(last_week, &[200; 60], &[])];
         let icu = [icu_on(last_week, 100, 600)];
-        let totals = compute_volume_totals(&records, &icu, today);
+        let totals = compute_volume_totals(&summaries(&records), &icu, today);
         assert_eq!(totals.week_kj, 0.0);
         assert_eq!(totals.week_secs, 0);
         // Both still happened, and both are still this month.
@@ -1350,7 +1297,7 @@ mod tests {
             summary_on(monday - Duration::days(1), 200.0, 200, 3600),
             summary_on(sunday + Duration::days(1), 200.0, 200, 3600),
         ];
-        let weekly = compute_weekly_tss_from_summaries(&summaries, &[], 200, today, 1);
+        let weekly = compute_weekly_tss(&summaries, &[], 200, today, 1);
         // An hour at FTP is 100 TSS, and exactly two of the four rides are in
         // the week — the ones on its first and last day.
         assert!(
@@ -1372,7 +1319,7 @@ mod tests {
             r#"[{"kind":"StuckPower","watts":200}]"#,
         );
         let summaries = [summary_on(monday, 200.0, 200, 3600), flagged.clone()];
-        let weekly = compute_weekly_tss_from_summaries(&summaries, &[], 200, today, 1);
+        let weekly = compute_weekly_tss(&summaries, &[], 200, today, 1);
         assert!(
             (weekly[0].1 - 100.0).abs() < 0.01,
             "expected only the trusted ride's 100 TSS, got {}",
@@ -1382,7 +1329,7 @@ mod tests {
         // And back in once the rider has said to count it.
         flagged.integrity_dismissed = true;
         let summaries = [summary_on(monday, 200.0, 200, 3600), flagged];
-        let weekly = compute_weekly_tss_from_summaries(&summaries, &[], 200, today, 1);
+        let weekly = compute_weekly_tss(&summaries, &[], 200, today, 1);
         assert!(
             (weekly[0].1 - 200.0).abs() < 0.01,
             "expected both rides counted, got {}",
@@ -1516,7 +1463,7 @@ mod tests {
         let first = month_start_of(today);
         let records = [record_on(first, &[200; 60], &[])];
         let icu = [icu_on(first, 100, 600)];
-        let totals = compute_volume_totals(&records, &icu, today);
+        let totals = compute_volume_totals(&summaries(&records), &icu, today);
         assert!(
             (totals.month_kj - 72.0).abs() < 0.01,
             "expected 72 kJ, got {}",
@@ -1530,7 +1477,7 @@ mod tests {
         let last_month = month_start_of(today) - Duration::days(1);
         let records = [record_on(last_month, &[200; 60], &[])];
         let icu = [icu_on(last_month, 100, 600)];
-        let totals = compute_volume_totals(&records, &icu, today);
+        let totals = compute_volume_totals(&summaries(&records), &icu, today);
         assert_eq!(totals.month_kj, 0.0);
     }
 }

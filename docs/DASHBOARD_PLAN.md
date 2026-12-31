@@ -91,10 +91,12 @@ do the heaviest read in the app each time. Three separate risks:
   `load_session_records` still brings every ride's samples in at once, and the page then
   reduces them on the main thread. The heavy load returns totals only, never samples.
 - Keep those totals and reuse them until the rides behind them change. The key is cheap to
-  query: number and latest of sessions and of cached streams, dismissed integrity flags, FTP
-  history, and the date. FTP and maximum heart rate are applied when drawing, as now.
-- One heavy load at a time. Reloads that arrive during it do not start another; if the key
-  moved meanwhile, one more runs afterwards. An older light load never overwrites a newer one.
+  query and reads no samples: each ride's day, FTP, effort rating and planned length, the size
+  of its samples or streams, which synced rides are shown, and the FTP history. The rider's FTP,
+  maximum heart rate and today's date are applied when drawing, so they need no new load.
+- One heavy load at a time. Reloads that arrive during it wait and share its result; if the key
+  moved meanwhile, one more runs. An older light load never overwrites a newer one: that guard
+  belongs to the page, in step 5.
 - Not while a ride is under way, and only when the Dashboard is showing.
 
 **2. Widgets that are never freed.**
@@ -153,6 +155,11 @@ Each step leaves the app working, with its tests, and is its own commit.
    Done: `training/today.rs`, `LoadMetrics::after` and `analytics::ADVERSE_DEVIATION_PCT`.
 3. **Loading.** The light and heavy loads, the reused totals and their key. Prove the totals
    equal today's Fitness page on a copy of the real database before anything uses them.
+   Done: `data/ride_totals.rs` (heavy, reused) and `ui/pages/dashboard/day.rs` (light). On a copy
+   of the rider's database the totals match the Fitness page's figures exactly, and asking again
+   takes 43 ms instead of 7 s in a debug build. The Fitness page already uses them, until step 7.
+   Over ten visits it now grows by 10 MB instead of 40, with 0.5 s of work a visit instead of
+   2.5 s. It still reads every run for the pace bests on each visit, which the new page does not.
 4. **Widgets.** The form gauge and the recovery bar in `ui/widgets/`, drawn with Cairo in theme
    and accent colours, with accessible labels that say the numbers in words. Render both themes.
 5. **The page.** Split `ui/pages/dashboard.rs` into `ui/pages/dashboard/`, one file per section.

@@ -281,7 +281,7 @@ fn build_context(
         atl: metrics.atl,
         tsb: metrics.tsb(),
         ctl_4wk_ago: metrics.ctl_4wk_ago,
-        week_tss: crate::training::analytics::compute_weekly_tss_from_summaries(
+        week_tss: crate::training::analytics::compute_weekly_tss(
             &data.records,
             &data.intervals_pairs,
             athlete.ftp_watts,
