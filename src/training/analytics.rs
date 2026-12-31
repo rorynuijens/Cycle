@@ -356,8 +356,9 @@ pub fn compute_volume_totals(
 /// containing `today`, oldest first.
 ///
 /// Each entry is `(ISO week label, TSS)`. Local sessions and Intervals.icu TSS
-/// pairs are summed; as with [`compute_volume_totals`], the caller must pass
-/// only unlinked Intervals data. Rides the integrity check flagged are skipped
+/// pairs are summed. The pairs hold every synced activity, copies of local
+/// rides included, so a ride with such a copy counts through the copy alone.
+/// Rides the integrity check flagged are skipped
 /// — see [`crate::training::integrity`].
 pub fn compute_weekly_tss(
     summaries: &[SessionSummary],
@@ -377,6 +378,8 @@ pub fn compute_weekly_tss(
                 let d = s.started_at.with_timezone(&Local).date_naive();
                 d >= ws && d <= we
             })
+            // Its synced copy is in `intervals_pairs`, as for the Fitness averages.
+            .filter(|s| !s.counted_via_intervals())
             // Same rule as the Fitness averages: a ride whose recording came
             // apart is left out until the rider says to count it. The morning
             // brief reads this total beside a session list the same ride is
@@ -1307,6 +1310,18 @@ mod tests {
             "expected 200 TSS, got {}",
             weekly[0].1
         );
+    }
+
+    #[test]
+    fn should_count_a_ride_and_its_synced_copy_once_in_the_weekly_total() {
+        let today = date(2026, 8, 5);
+        let monday = week_start_of(today);
+        let own = summary_on(monday, 200.0, 200, 3600);
+        let mut synced = own.clone();
+        synced.icu_id = Some("i1".into());
+        let weekly = compute_weekly_tss(&[own, synced], &[(monday, 98.0)], 200, today, 1);
+        // The unsynced ride's own 100, and the other's as Intervals.icu scored it.
+        assert!((weekly[0].1 - 198.0).abs() < 0.01, "got {}", weekly[0].1);
     }
 
     #[test]
