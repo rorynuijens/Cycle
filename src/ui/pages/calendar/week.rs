@@ -597,7 +597,7 @@ pub fn build_week_view(
                                 .css_classes(["pill"])
                                 .valign(gtk::Align::Center)
                                 .tooltip_text(format!(
-                                    "Ease this session to {}",
+                                    "Change this session to {}",
                                     suggestion.to_name
                                 ))
                                 .build();

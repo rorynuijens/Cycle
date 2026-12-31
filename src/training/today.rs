@@ -6,10 +6,6 @@
 //!
 //! [`suggest`]: crate::training::program::suggest
 
-// Nothing shows it yet: the Dashboard does from step 5 of docs/DASHBOARD_PLAN.md, and this
-// line goes then.
-#![allow(dead_code)]
-
 use chrono::NaiveDate;
 
 use crate::data::workout::{Workout, WorkoutCategory};

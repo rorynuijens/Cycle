@@ -1,142 +1,240 @@
+//! The Dashboard: whether to train today, what to ride, and how the training is going.
+//!
+//! Every section is built once and filled through setters, so a reload makes no widgets. A
+//! reload comes in two parts. The day itself ([`day`]) is cheap and draws all but two
+//! sections. Zones and best power come from every ride's samples ([`RideTotalsStore`]) and
+//! follow when they are ready. See docs/DASHBOARD_PLAN.md.
+
+mod best_power;
+mod coach;
 mod day;
+mod form;
+mod history;
+#[cfg(test)]
+mod screenshots;
+mod today_card;
+mod weekly;
+mod words;
+mod zones;
 
 use adw::prelude::*;
-use chrono::{Duration, Local, Timelike};
-use std::cell::RefCell;
-use std::rc::Rc;
-
+use chrono::{Duration, Local, NaiveDate};
+use gtk::glib;
 use sqlx::SqlitePool;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::sync::Arc;
 
-use crate::data::{
-    ai_cache,
-    athlete::AthleteProfile,
-    db::{self},
-    settings,
-    workout::Workout,
+use crate::data::athlete::AthleteProfile;
+use crate::data::db;
+use crate::data::ride_totals::{RideTotals, RideTotalsStore};
+use crate::data::workout::Workout;
+use crate::training::analytics::{
+    compute_hr_zones, compute_power_curve, compute_volume_totals, compute_weekly_tss,
+    compute_zone_seconds, recovery_signals, MIN_WELLNESS_READINGS, RECENT_WINDOW_DAYS,
 };
-use crate::training::fitness::compute_load_metrics;
-use crate::training::program::CoachVerdict;
-use crate::ui::brief_store::{BriefState, BriefStatus, BriefStore};
-use crate::ui::markdown::{insight_preview, to_pango};
+use crate::training::fitness::compute_pmc_series;
+use crate::ui::brief_store::BriefStore;
 use crate::ui::widgets::api_key_banner::ApiKeyBanner;
-use crate::ui::widgets::workout_graph::WorkoutGraph;
-use crate::ui::AiFailure;
+use crate::ui::widgets::recovery_check::RecoveryCheck;
 
-use crate::ui::ReloadHolder;
+use best_power::BestPower;
+use coach::CoachSection;
+use day::{load_day, DayData};
+use form::FormSection;
+use history::History;
+use today_card::{Action, TodayCard};
+use weekly::Weekly;
+use words::Word;
+use zones::ZonesSection;
 
-/// Everything the dashboard's cards are drawn from, loaded in one pass.
-struct DashboardData {
-    today_entry: Option<db::TodayEntry>,
-    records: Vec<db::SessionSummary>,
-    /// The brief's recommendation resolved against the library, when today is
-    /// open and no program owned the day.
-    suggested_workout: Option<Workout>,
-    ai_workout_detail: String,
-    ai_fitness_insight: String,
-    intervals_pairs: Vec<(chrono::NaiveDate, f32)>,
-    first_use_done: bool,
+/// A section's heading and a quiet caption at the other end of the same line.
+fn section(title: &str) -> (gtk::Box, gtk::Label) {
+    let root = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(6)
+        .build();
+    let head = gtk::Box::builder().spacing(18).build();
+    head.append(
+        &gtk::Label::builder()
+            .label(title)
+            .xalign(0.0)
+            .css_classes(["heading"])
+            .build(),
+    );
+    let caption = gtk::Label::builder()
+        .xalign(1.0)
+        .hexpand(true)
+        .wrap(true)
+        .css_classes(["caption", "dim-label"])
+        .build();
+    head.append(&caption);
+    root.append(&head);
+    (root, caption)
 }
 
-/// Load the dashboard's data off the GTK main thread (CLAUDE.md §2.3).
-///
-/// The hero and the form row read today's brief from the cache rather than
-/// being handed it, so a reload triggered by anything — a finished ride, an FTP
-/// edit — redraws them from the same brief the Coach card above is showing.
-async fn load_dashboard_data(pool: &SqlitePool, today: &str) -> anyhow::Result<DashboardData> {
-    let today_entry = db::load_today_entry(pool, today).await?;
-    let brief = ai_cache::daily_brief(pool)
-        .await?
-        .filter(|b| b.is_for(today));
-
-    // A recommendation only matters on an empty day — with a workout scheduled,
-    // the plan wins and the suggestion hides.
-    let recommended = brief
-        .as_ref()
-        .and_then(|b| b.recommended_workout.as_deref())
-        .map(str::trim)
-        .filter(|n| !n.is_empty());
-
-    let suggested_workout = match (today_entry.is_none(), recommended) {
-        (true, Some(name)) => db::load_workouts(pool)
-            .await?
-            .into_iter()
-            // Case-insensitive — the AI may return different casing.
-            .find(|w| crate::ai::naming::names_match(&w.name, name)),
-        _ => None,
-    };
-
-    let ai_workout_detail = suggested_workout
-        .as_ref()
-        .map(|w| {
-            format!(
-                "{} · {} min · TSS {:.0}",
-                w.category.label(),
-                w.duration_secs / 60,
-                w.tss
-            )
-        })
-        .unwrap_or_default();
-
-    Ok(DashboardData {
-        today_entry,
-        records: db::load_session_summaries(pool).await?,
-        suggested_workout,
-        ai_workout_detail,
-        ai_fitness_insight: brief
-            .as_ref()
-            .and_then(|b| b.form_slice())
-            .unwrap_or_default()
-            .to_string(),
-        intervals_pairs: db::load_intervals_tss_pairs(pool).await?,
-        first_use_done: settings::first_use_complete(pool).await?,
-    })
+/// The box inside a card, with a card's margins.
+fn card_content(spacing: i32) -> gtk::Box {
+    gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(spacing)
+        .margin_top(12)
+        .margin_bottom(12)
+        .margin_start(12)
+        .margin_end(12)
+        .build()
 }
 
-/// Put `name` on today's calendar in place of whatever was there.
-///
-/// Used when the rider accepts the coach's alternative suggestion.
-async fn swap_todays_workout(pool: &SqlitePool, name: &str, today: &str) -> anyhow::Result<()> {
-    let workouts = db::load_workouts(pool).await?;
-    // Case-insensitive match — the AI may return a different casing.
-    let alt = workouts
-        .iter()
-        .find(|w| crate::ai::naming::names_match(&w.name, name))
-        .ok_or_else(|| anyhow::anyhow!("workout '{name}' is not in the library"))?;
+fn card(content: &gtk::Box) -> gtk::Box {
+    let card = gtk::Box::builder()
+        .css_classes(["card"])
+        .vexpand(true)
+        .build();
+    content.set_hexpand(true);
+    card.append(content);
+    card
+}
 
-    // Clear the day first so it reflects what was actually chosen.
-    if let Some(entry) = db::load_today_entry(pool, today).await? {
-        db::delete_today_calendar_entry(pool, entry.workout.id, today).await?;
-    }
-    db::schedule_workout(pool, alt.id, today, None).await?;
-    Ok(())
+/// Everything the page needs from the rest of the app.
+pub struct Links {
+    pub on_start: Rc<dyn Fn(Workout)>,
+    pub on_open_calendar: Rc<dyn Fn()>,
+    pub on_go_to_coaching: Rc<dyn Fn()>,
+    pub on_toast: Rc<dyn Fn(adw::Toast)>,
+    /// Whether a ride is under way. The rides' samples are not read during one.
+    pub riding: Rc<dyn Fn() -> bool>,
 }
 
 pub struct DashboardPage {
     root: gtk::Box,
+    api_banner: ApiKeyBanner,
+    /// "welcome" before the first use, "day" after.
+    views: gtk::Stack,
+    form: Rc<FormSection>,
+    recovery_section: gtk::Box,
+    recovery: RecoveryCheck,
+    recovery_caption: gtk::Label,
+    today: Rc<TodayCard>,
+    history: History,
+    weekly: Weekly,
+    zones: ZonesSection,
+    best_power: BestPower,
+    coach: CoachSection,
+
+    pool: SqlitePool,
+    rt: tokio::runtime::Handle,
+    athlete: Rc<RefCell<AthleteProfile>>,
+    links: Links,
+    totals: Arc<RideTotalsStore>,
+    /// Counts the reloads. What an overtaken one brings back is dropped.
+    reloads: Cell<u64>,
+    /// Asked to reload while out of sight, and still to do so.
+    stale: Cell<bool>,
+    /// The day on screen.
+    date: Cell<NaiveDate>,
 }
 
 impl DashboardPage {
-    /// Returns `(page, reload_fn)`. Call `reload_fn()` whenever data may have changed.
-    #[allow(clippy::too_many_arguments)] // page constructor wiring; grouping deferred
+    /// The page fills itself when it is first shown. Call [`Self::reload`] whenever data may
+    /// have changed.
     pub fn new(
         pool: SqlitePool,
-        rt_handle: tokio::runtime::Handle,
+        rt: tokio::runtime::Handle,
         athlete: Rc<RefCell<AthleteProfile>>,
-        on_start: Rc<dyn Fn(Workout)>,
-        on_view_fitness: Rc<dyn Fn()>,
-        on_open_calendar: Rc<dyn Fn()>,
-        on_toast: Rc<dyn Fn(adw::Toast)>,
-        brief_store: Rc<BriefStore>,
-        on_go_to_coaching: Rc<dyn Fn()>,
-    ) -> (Self, Rc<dyn Fn()>) {
-        let root = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .build();
+        links: Links,
+        brief_store: &Rc<BriefStore>,
+    ) -> Rc<Self> {
+        let page = Rc::new_cyclic(|page: &std::rc::Weak<Self>| {
+            let today = TodayCard::new(Rc::clone(&links.on_start), {
+                let page = page.clone();
+                move |action, button| {
+                    if let Some(page) = page.upgrade() {
+                        page.act(action, button);
+                    }
+                }
+            });
+            let (recovery_section, recovery_caption) = section("Recovery Check");
+            Self {
+                root: gtk::Box::new(gtk::Orientation::Vertical, 0),
+                api_banner: ApiKeyBanner::new("Add an API key to get your morning brief"),
+                views: gtk::Stack::builder().vhomogeneous(false).build(),
+                form: FormSection::new(),
+                recovery_section,
+                recovery: RecoveryCheck::new(),
+                recovery_caption,
+                today,
+                history: History::new(),
+                weekly: Weekly::new(),
+                zones: ZonesSection::new(),
+                best_power: BestPower::new(),
+                coach: CoachSection::new(Rc::clone(brief_store)),
+                pool,
+                rt,
+                athlete,
+                links,
+                totals: Arc::default(),
+                reloads: Cell::new(0),
+                stale: Cell::new(true),
+                date: Cell::new(Local::now().date_naive()),
+            }
+        });
+        page.lay_out();
 
-        let scroll = gtk::ScrolledWindow::builder()
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .vexpand(true)
+        // Weak: the root is the page's own.
+        page.root.connect_map(glib::clone!(
+            #[weak]
+            page,
+            move |_| {
+                if page.stale.get() {
+                    page.reload();
+                }
+            }
+        ));
+        // The store keeps this for as long as the app runs, and so does the window this page.
+        brief_store.observe({
+            let page = Rc::downgrade(&page);
+            let last = RefCell::new(None);
+            move |state| {
+                let Some(page) = page.upgrade() else { return };
+                page.coach.apply(state);
+                // The store also tells of loading and failing, which changes nothing above.
+                if *last.borrow() != state.brief {
+                    last.replace(state.brief.clone());
+                    page.reload();
+                }
+            }
+        });
+        page
+    }
+
+    pub fn widget(&self) -> &gtk::Box {
+        &self.root
+    }
+
+    fn lay_out(self: &Rc<Self>) {
+        self.recovery_section.append(self.recovery.widget());
+        let pair = gtk::Box::builder().spacing(18).homogeneous(true).build();
+        pair.append(self.weekly.widget());
+        pair.append(self.zones.widget());
+
+        let sections = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(24)
+            // In a window taller than the page the cards keep their own height.
+            .valign(gtk::Align::Start)
             .build();
+        sections.append(self.form.widget());
+        sections.append(&self.recovery_section);
+        sections.append(self.today.widget());
+        sections.append(self.history.widget());
+        sections.append(&pair);
+        sections.append(self.best_power.widget());
+        sections.append(self.coach.widget());
+
+        // Nothing until the first load says which of the two it is.
+        self.views.add_child(&gtk::Box::default());
+        self.views.add_named(&sections, Some("day"));
+        self.views.add_named(&self.welcome(), Some("welcome"));
 
         let clamp = adw::Clamp::builder()
             .maximum_size(900)
@@ -144,1078 +242,330 @@ impl DashboardPage {
             .margin_bottom(24)
             .margin_start(24)
             .margin_end(24)
+            .child(&self.views)
             .build();
-
-        let inner = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(18)
-            .build();
-
-        // ── Header: greeting and date share one baseline ─────────────────────
-        let header_row = gtk::Box::builder()
-            .orientation(gtk::Orientation::Horizontal)
-            .spacing(12)
-            .build();
-
-        let greeting_label = gtk::Label::builder()
-            .label("")
-            .halign(gtk::Align::Start)
-            .hexpand(true)
-            .valign(gtk::Align::Baseline)
-            .css_classes(["title-1"])
-            .build();
-
-        let subtitle_label = gtk::Label::builder()
-            .label("")
-            .halign(gtk::Align::End)
-            .valign(gtk::Align::Baseline)
-            .css_classes(["dim-label"])
-            .build();
-
-        header_row.append(&greeting_label);
-        header_row.append(&subtitle_label);
-        inner.append(&header_row);
-
-        // ── Today hero (rebuilt on each reload) ──────────────────────────────
-        // The page's job is "what do I ride today?" — so today's workout,
-        // drawn in its zone colours, comes before everything else.
-        let dynamic_top = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(18)
-            .build();
-        inner.append(&dynamic_top);
-
-        // ── Missing-key banner ───────────────────────────────────────────────
-        // The dashboard is the page whose primary card is written by the AI,
-        // and it was the one page without this — a rider with no key saw a
-        // permanently empty Coach card and nothing explaining why.
-        let api_key_banner = ApiKeyBanner::new("Add an API key to get your morning brief");
-        inner.append(api_key_banner.widget());
-
-        // ── Coach briefing card (static — not rebuilt on each reload) ────────
-        let reload_holder: ReloadHolder = Rc::new(RefCell::new(None));
-        let briefing_card = Self::build_briefing_card(
-            pool.clone(),
-            rt_handle.clone(),
-            Rc::clone(&reload_holder),
-            Rc::clone(&on_toast),
-            Rc::clone(&brief_store),
-            Rc::clone(&on_go_to_coaching),
+        self.root.append(self.api_banner.widget());
+        self.root.append(
+            &gtk::ScrolledWindow::builder()
+                .hscrollbar_policy(gtk::PolicyType::Never)
+                .vexpand(true)
+                .child(&clamp)
+                .build(),
         );
-        inner.append(&briefing_card);
+    }
 
-        // ── Form + recent activity (rebuilt on each reload) ──────────────────
-        let dynamic = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(18)
-            .build();
-        inner.append(&dynamic);
+    /// Read the day and show it. Out of sight this only notes that it is due.
+    pub fn reload(self: &Rc<Self>) {
+        if !self.root.is_mapped() {
+            self.stale.set(true);
+            return;
+        }
+        self.stale.set(false);
+        let reload = self.reloads.get() + 1;
+        self.reloads.set(reload);
 
-        clamp.set_child(Some(&inner));
-        scroll.set_child(Some(&clamp));
-        root.append(&scroll);
-
-        let reload: Rc<dyn Fn()> = {
-            let greeting_label = greeting_label.clone();
-            let subtitle_label = subtitle_label.clone();
-            let dynamic_top = dynamic_top.clone();
-            let dynamic = dynamic.clone();
-            let briefing_card = briefing_card.clone();
-            let pool = pool.clone();
-            let rt_handle = rt_handle.clone();
-            let athlete = Rc::clone(&athlete);
-            let on_start = Rc::clone(&on_start);
-            let on_view_fitness = Rc::clone(&on_view_fitness);
-            let on_open_calendar = Rc::clone(&on_open_calendar);
-            let reload_holder = Rc::clone(&reload_holder);
-            let on_toast_reload = Rc::clone(&on_toast);
-
-            Rc::new(move || {
-                let now = Local::now();
-                // Read the profile fresh on every reload — reload runs on each
-                // navigation to the dashboard, so an FTP or name edit in
-                // Preferences shows up as soon as the rider comes back here.
-                let (ftp, name) = {
-                    let a = athlete.borrow();
-                    (a.ftp_watts, a.name.clone())
-                };
-
-                let salutation = match now.hour() {
-                    5..=11 => "Good morning",
-                    12..=17 => "Good afternoon",
-                    _ => "Good evening",
-                };
-                greeting_label.set_label(&format!("{}, {}", salutation, name));
-
-                let today_naive = now.date_naive();
-                let weekday = today_naive.format("%A, %-d %B %Y").to_string();
-                subtitle_label.set_label(&weekday);
-
-                let today_str = today_naive.format("%Y-%m-%d").to_string();
-
-                // Load everything the summary cards need off the main thread
-                // (CLAUDE.md §2.3), then rebuild the dynamic areas on arrival.
-                let pool_load = pool.clone();
-                let dynamic_top = dynamic_top.clone();
-                let dynamic = dynamic.clone();
-                let briefing_card = briefing_card.clone();
-                // Snapshot for the deferred UI build: taken now, at reload time,
-                // so it is current. An `Rc` cannot cross `spawn_to_main`.
-                let athlete_cb = athlete.borrow().clone();
-                // The snapshot above is for drawing. The onboarding wizard also
-                // has to *write* the shared cell afterwards, so keep the Rc as
-                // well — `on_done` runs on the main thread and may hold it.
-                let athlete_shared = Rc::clone(&athlete);
-                let on_start = Rc::clone(&on_start);
-                let on_view_fitness = Rc::clone(&on_view_fitness);
-                let on_open_calendar = Rc::clone(&on_open_calendar);
-                let reload_holder = Rc::clone(&reload_holder);
-                let today_for_card = today_str.clone();
-                let pool_ob = pool.clone();
-                let rt_ob = rt_handle.clone();
-                let on_toast_r = Rc::clone(&on_toast_reload);
-
-                crate::ui::spawn_to_main(
-                    &rt_handle,
-                    async move { load_dashboard_data(&pool_load, &today_str).await },
-                    move |result| {
-                        // A failed load must not redraw the dashboard as empty:
-                        // with no rides and no load it would show the welcome
-                        // wizard, telling a rider with years of history that they
-                        // are new here.
-                        let DashboardData {
-                            today_entry,
-                            records,
-                            suggested_workout,
-                            ai_workout_detail,
-                            ai_fitness_insight,
-                            intervals_pairs,
-                            first_use_done,
-                        } = match result {
-                            Ok(data) => data,
-                            Err(e) => {
-                                tracing::error!("Could not load dashboard data: {e}");
-                                on_toast_r(
-                                    adw::Toast::builder()
-                                        .title("Could not load your dashboard")
-                                        .timeout(5)
-                                        .build(),
-                                );
-                                return;
-                            }
-                        };
-
-                        // Compute TSB for readiness + 7-day trend
-                        let now =
-                            compute_load_metrics(&records, &intervals_pairs, ftp, today_naive);
-                        let (ctl, atl) = (now.ctl, now.atl);
-                        let tsb = now.tsb();
-                        let week_ago = today_naive - Duration::days(7);
-                        let then = compute_load_metrics(&records, &intervals_pairs, ftp, week_ago);
-                        let (ctl_7d, atl_7d) = (then.ctl, then.atl);
-
-                        while let Some(child) = dynamic_top.first_child() {
-                            dynamic_top.remove(&child);
-                        }
-                        while let Some(child) = dynamic.first_child() {
-                            dynamic.remove(&child);
-                        }
-
-                        // ── First-run onboarding ─────────────────────────────
-                        if !first_use_done
-                            && records.is_empty()
-                            && today_entry.is_none()
-                            && ctl == 0.0
-                        {
-                            briefing_card.set_visible(false);
-                            let get_started_btn = gtk::Button::builder()
-                                .label("Get Started")
-                                .css_classes(["pill", "suggested-action"])
-                                .tooltip_text("Run the first-use setup wizard")
-                                .build();
-
-                            let status = adw::StatusPage::builder()
-                                .icon_name("media-playback-start-symbolic")
-                                .title("Welcome to Tour du Salon")
-                                .description(
-                                    "Set up your profile and connect your services to get \
-                                     personalised training recommendations.",
-                                )
-                                .child(&get_started_btn)
-                                .build();
-
-                            let rh_ob = Rc::clone(&reload_holder);
-                            let athlete_ob = Rc::clone(&athlete_shared);
-                            get_started_btn.connect_clicked(move |btn| {
-                                let root = btn.root().and_downcast::<gtk::Window>();
-                                let pool_w = pool_ob.clone();
-                                let rt_w = rt_ob.clone();
-                                let rh_w = Rc::clone(&rh_ob);
-                                let athlete_w = Rc::clone(&athlete_ob);
-                                let pool_re = pool_ob.clone();
-                                let rt_re = rt_ob.clone();
-                                super::onboarding::show(
-                                    root.as_ref(),
-                                    pool_w,
-                                    rt_w,
-                                    Rc::new(move || {
-                                        // The wizard writes straight to the database,
-                                        // but every page, the workout engine and the
-                                        // Preferences window read the shared athlete
-                                        // cell, which still holds the profile loaded at
-                                        // startup. Leaving it stale is why Preferences
-                                        // opened on the old values and looked like
-                                        // nothing had been saved. Re-read the row, put
-                                        // it in the cell, then redraw.
-                                        let athlete_c = Rc::clone(&athlete_w);
-                                        let rh_c = Rc::clone(&rh_w);
-                                        let pool_c = pool_re.clone();
-                                        crate::ui::spawn_to_main(
-                                            &rt_re,
-                                            async move {
-                                                db::load_or_create_athlete(&pool_c).await
-                                            },
-                                            move |result| {
-                                                match result {
-                                                    Ok(profile) => {
-                                                        *athlete_c.borrow_mut() = profile;
-                                                    }
-                                                    Err(e) => tracing::error!(
-                                                        "reloading profile after setup: {e}"
-                                                    ),
-                                                }
-                                                // Clone the callback out before calling
-                                                // it: reload() rebuilds these widgets and
-                                                // holding the borrow across that risks a
-                                                // re-entrant borrow (CLAUDE.md §2.4).
-                                                let reload = rh_c.borrow().clone();
-                                                if let Some(reload) = reload {
-                                                    reload();
-                                                }
-                                            },
-                                        );
-                                    }),
-                                );
-                            });
-
-                            dynamic_top.append(&status);
-                            return;
-                        }
-                        briefing_card.set_visible(true);
-
-                        // ── Today hero: the workout you're about to ride ──────
-                        dynamic_top.append(&Self::build_workout_card(
-                            today_entry,
-                            suggested_workout,
-                            &ai_workout_detail,
-                            Rc::clone(&on_start),
-                            &athlete_cb,
-                            Rc::clone(&on_open_calendar),
-                            pool_ob.clone(),
-                            rt_ob.clone(),
-                            Rc::clone(&reload_holder),
-                            today_for_card.clone(),
-                        ));
-
-                        // ── Form + last activity list ─────────────────────────
-                        dynamic.append(&Self::build_status_list(
-                            ctl,
-                            atl,
-                            tsb,
-                            ctl_7d,
-                            atl_7d,
-                            &ai_fitness_insight,
-                            records.first(),
-                            ftp,
-                            Rc::clone(&on_view_fitness),
-                            Rc::clone(&on_open_calendar),
-                        ));
-                    },
-                );
-            })
-        };
-
-        *reload_holder.borrow_mut() = Some(Rc::clone(&reload));
-
-        // The Today hero and the form row read the brief from the cache, so
-        // they have to be redrawn when a new one lands. The Coach card above
-        // them updates itself through its own observer.
-        brief_store.observe({
-            let reload = Rc::clone(&reload);
-            let last: RefCell<Option<String>> = RefCell::new(None);
-            move |state: &BriefState| {
-                // Only when the brief itself changed. The store also notifies
-                // for status-only transitions, and redrawing the whole page on
-                // each of those would re-query the database for nothing.
-                let stamp = state
-                    .brief
-                    .as_ref()
-                    .map(|b| format!("{}|{}", b.written_for, b.fingerprint));
-                if last.borrow().as_ref() == stamp.as_ref() {
+        let pool = self.pool.clone();
+        let date = Local::now().date_naive();
+        let page = Rc::downgrade(self);
+        crate::ui::spawn_to_main(
+            &self.rt,
+            async move { load_day(&pool, date).await },
+            move |loaded| {
+                let Some(page) = page.upgrade().filter(|p| p.reloads.get() == reload) else {
                     return;
-                }
-                *last.borrow_mut() = stamp;
-                reload();
-            }
-        });
-
-        reload();
-
-        (Self { root }, reload)
-    }
-
-    pub fn widget(&self) -> &gtk::Box {
-        &self.root
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn build_briefing_card(
-        pool: SqlitePool,
-        rt_handle: tokio::runtime::Handle,
-        reload_holder: ReloadHolder,
-        on_toast: Rc<dyn Fn(adw::Toast)>,
-        brief_store: Rc<BriefStore>,
-        on_go_to_coaching: Rc<dyn Fn()>,
-    ) -> adw::PreferencesGroup {
-        let today_str = Local::now().date_naive().format("%Y-%m-%d").to_string();
-
-        let group = adw::PreferencesGroup::builder().title("Coach").build();
-
-        // ── Briefing text label ───────────────────────────────────────────────
-        let text_label = gtk::Label::builder()
-            .label("")
-            .halign(gtk::Align::Start)
-            .wrap(true)
-            .xalign(0.0)
-            .selectable(true)
-            .css_classes(["body"])
-            .margin_top(6)
-            .margin_bottom(6)
-            .margin_start(12)
-            .margin_end(12)
-            .visible(false)
-            .build();
-
-        // ── Decision badge row ─────────────────────────────────────────────────
-        let action_row = adw::ActionRow::builder().title("").visible(false).build();
-
-        let decision_badge = gtk::Label::builder()
-            .label("")
-            .css_classes(["pill", "caption"])
-            .valign(gtk::Align::Center)
-            .build();
-        action_row.add_suffix(&decision_badge);
-
-        // Modify: "Replace" button (hidden unless decision is Modify)
-        let use_workout_btn = gtk::Button::builder()
-            .label("Replace")
-            .css_classes(["pill"])
-            .valign(gtk::Align::Center)
-            .visible(false)
-            .tooltip_text("Replace today's planned workout with the suggested workout")
-            .build();
-        action_row.add_suffix(&use_workout_btn);
-
-        // Rest: "Remove from calendar" button (hidden unless decision is Rest)
-        let remove_btn = gtk::Button::builder()
-            .label("Remove from calendar")
-            .css_classes(["pill", "destructive-action"])
-            .valign(gtk::Align::Center)
-            .visible(false)
-            .tooltip_text("Remove today's workout — take a rest day as recommended")
-            .build();
-        action_row.add_suffix(&remove_btn);
-
-        // Ease/Rest under a program: the plan owns the change, so send the
-        // rider where it can be made properly rather than editing the calendar
-        // behind the program's back.
-        let see_plan_btn = gtk::Button::builder()
-            .label("See plan")
-            .css_classes(["pill"])
-            .valign(gtk::Align::Center)
-            .visible(false)
-            .tooltip_text("Open your program, where this session can be eased")
-            .build();
-        {
-            let go = Rc::clone(&on_go_to_coaching);
-            see_plan_btn.connect_clicked(move |_| go());
-        }
-        action_row.add_suffix(&see_plan_btn);
-
-        // ── Text label as a fake row (inlined via Box) ────────────────────────
-        let text_box = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .margin_start(12)
-            .margin_end(12)
-            .margin_top(6)
-            .margin_bottom(6)
-            .build();
-        text_box.append(&text_label);
-
-        // Wrap text_box in an ActionRow for consistent styling
-        let content_row = adw::ActionRow::builder().visible(false).build();
-        content_row.set_child(Some(&text_box));
-
-        // ── Spinner + Refresh button ──────────────────────────────────────────
-        // The subtitle is the provenance line: where what is shown came from,
-        // and whether anything has happened since. It is the only place the
-        // rider is told the brief has been overtaken, and pressing Refresh is
-        // the only way a second request is ever made in a day.
-        let generate_row = adw::ActionRow::builder()
-            .title("Morning brief")
-            .subtitle("")
-            .build();
-
-        let spinner = gtk::Spinner::builder().visible(false).build();
-        generate_row.add_prefix(&spinner);
-
-        // Plain pill — the Today hero keeps the page's single primary action.
-        let generate_btn = gtk::Button::builder()
-            .label("Refresh")
-            .css_classes(["pill"])
-            .valign(gtk::Align::Center)
-            .tooltip_text("Ask your coach to write today's brief again")
-            .build();
-        {
-            let store = Rc::clone(&brief_store);
-            generate_btn.connect_clicked(move |_| store.refresh());
-        }
-        generate_row.add_suffix(&generate_btn);
-        generate_row.set_activatable_widget(Some(&generate_btn));
-
-        // Generate on top, then the decision, then the full briefing text.
-        group.add(&generate_row);
-        group.add(&action_row);
-        group.add(&content_row);
-
-        // Shared state: name of the AI-suggested alternative workout (Modify decision)
-        let pending_alt_name: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
-
-        // Wire up "Replace" (Modify) — swaps today's calendar entry for the
-        // suggested alternative; the Today hero then offers Start on it.
-        {
-            let pool_u = pool.clone();
-            let rt_u = rt_handle.clone();
-            let rh = Rc::clone(&reload_holder);
-            let alt_name = Rc::clone(&pending_alt_name);
-            let today = today_str.clone();
-            let on_toast_alt = Rc::clone(&on_toast);
-            use_workout_btn.connect_clicked(move |btn| {
-                let name = match alt_name.borrow().clone() {
-                    Some(n) if !n.is_empty() => n,
-                    _ => return,
                 };
-                let pool_u = pool_u.clone();
-                let rh = Rc::clone(&rh);
-                let today = today.clone();
-                let btn = btn.clone();
-                let on_toast_swap = Rc::clone(&on_toast_alt);
-                crate::ui::spawn_to_main(
-                    &rt_u,
-                    async move { swap_todays_workout(&pool_u, &name, &today).await },
-                    move |result| match result {
-                        Ok(()) => {
-                            btn.set_visible(false);
-                            crate::ui::call_reload(&rh);
-                        }
-                        // The rider pressed a button and something has to happen.
-                        // Previously this path only logged, so a missing workout
-                        // or a failed write left the button sitting there.
-                        Err(e) => {
-                            tracing::error!("Could not swap in the alternative workout: {e}");
-                            on_toast_swap(
-                                adw::Toast::builder()
-                                    .title("Could not switch to that workout")
-                                    .timeout(5)
-                                    .build(),
-                            );
-                        }
-                    },
-                );
-            });
-        }
+                match loaded {
+                    Ok(day) => {
+                        page.show_day(&day);
+                        page.load_totals(reload);
+                    }
+                    // The last good view stays up: an empty page would tell a rider with
+                    // years of history that they are new here.
+                    Err(e) => {
+                        tracing::error!("Could not load the dashboard: {e}");
+                        page.toast("Could not load your dashboard");
+                    }
+                }
+            },
+        );
+    }
 
-        // Wire up "Remove from calendar" (Rest)
-        {
-            let pool_r = pool.clone();
-            let rt_r = rt_handle.clone();
-            let rh = Rc::clone(&reload_holder);
-            let today = today_str.clone();
-            remove_btn.connect_clicked(move |btn| {
-                let pool = pool_r.clone();
-                let rt = rt_r.clone();
-                let rh = Rc::clone(&rh);
-                let today = today.clone();
+    /// Fill zones and best power, which need every ride's samples. During a ride they stay as
+    /// they are: the reload that follows it brings them up to date.
+    fn load_totals(self: &Rc<Self>, reload: u64) {
+        if (self.links.riding)() {
+            return;
+        }
+        let pool = self.pool.clone();
+        let store = Arc::clone(&self.totals);
+        let page = Rc::downgrade(self);
+        crate::ui::spawn_to_main(
+            &self.rt,
+            async move { store.get(&pool).await },
+            move |totals| {
+                let Some(page) = page.upgrade().filter(|p| p.reloads.get() == reload) else {
+                    return;
+                };
+                match totals {
+                    Ok(totals) => page.show_totals(&totals),
+                    Err(e) => {
+                        tracing::error!("Could not add up the rides: {e}");
+                        page.toast("Could not load your zones and best power");
+                    }
+                }
+            },
+        );
+    }
+
+    fn show_day(&self, day: &DayData) {
+        self.date.set(day.date);
+        let ftp = self.athlete.borrow().ftp_watts;
+        let metrics = day.metrics(ftp);
+        let new_here = !day.first_use_done
+            && day.rides.is_empty()
+            && day.entry.is_none()
+            && metrics.ctl == 0.0;
+        self.views
+            .set_visible_child_name(if new_here { "welcome" } else { "day" });
+        if new_here {
+            return;
+        }
+        self.api_banner.refresh();
+
+        let form = (metrics.ctl > 0.0 || metrics.atl > 0.0).then_some(metrics);
+        let signals = recovery_signals(&day.wellness, day.date, MIN_WELLNESS_READINGS);
+        let choice = day.choice(ftp);
+        let word = day.brief.as_ref().map(|brief| Word {
+            verdict: brief.verdict,
+            why: brief.session_slice(),
+        });
+        self.form.set(
+            words::verdict(choice.as_ref(), word, form.map(|m| m.tsb()), &signals),
+            form,
+            choice.as_ref(),
+        );
+        self.recovery.set(&signals);
+        self.recovery_caption.set_label(if day.brief.is_some() {
+            "What the coach weighed alongside your form. Grey band: within 5% of your average."
+        } else {
+            "Grey band: within 5% of your average."
+        });
+        self.today.set(day, choice.as_ref(), ftp);
+
+        self.history.set(
+            compute_pmc_series(
+                &day.rides,
+                &day.intervals_pairs,
+                ftp,
+                day.date,
+                history::DAYS,
+            ),
+            day.activities.len(),
+        );
+        self.weekly.set(
+            compute_weekly_tss(
+                &day.rides,
+                &day.intervals_pairs,
+                ftp,
+                day.date,
+                weekly::WEEKS,
+            )
+            .into_iter()
+            .map(|(_, tss)| tss),
+            &compute_volume_totals(&day.rides, &day.activities, day.date),
+            day.date,
+        );
+    }
+
+    fn show_totals(&self, totals: &RideTotals) {
+        let athlete = self.athlete.borrow();
+        self.zones.set(
+            &compute_zone_seconds(&totals.figures, athlete.ftp_watts),
+            &compute_hr_zones(&totals.figures, athlete.max_hr),
+        );
+        self.best_power.set(compute_power_curve(
+            &totals.figures,
+            self.date.get() - Duration::days(RECENT_WINDOW_DAYS),
+        ));
+    }
+
+    /// Do what the button beside Start says.
+    fn act(self: &Rc<Self>, action: Action, button: &gtk::Button) {
+        let day = self.date.get().format("%Y-%m-%d").to_string();
+        let pool = self.pool.clone();
+        match action {
+            Action::OpenCalendar => (self.links.on_open_calendar)(),
+            Action::SeePlan => (self.links.on_go_to_coaching)(),
+            Action::Adjust(a) => super::calendar::actions::apply_easing(
+                pool,
+                &self.rt,
+                a.entry_id,
+                a.to_workout_id,
+                a.to_name,
+                Rc::clone(&self.links.on_toast),
+                self.reloader(),
+                None,
+            ),
+            Action::Schedule {
+                workout_id,
+                instead_of,
+            } => {
+                // Off until the reload, or a second press would schedule it twice.
+                button.set_sensitive(false);
+                self.write("Could not put that workout on your calendar", async move {
+                    schedule(&pool, workout_id, instead_of, &day).await
+                });
+            }
+            Action::Remove { workout_id } => {
+                let page = Rc::downgrade(self);
                 crate::ui::widgets::dialog::confirm_destructive(
-                    btn,
-                    "Remove Today's Workout?",
-                    "This will remove today's scheduled workout so you can rest as recommended.",
+                    button,
+                    "Remove Today’s Workout?",
+                    "It is taken off today’s calendar, so you can rest.",
                     "_Remove",
                     move || {
-                        let pool = pool.clone();
-                        let rh = Rc::clone(&rh);
-                        let today = today.clone();
-                        crate::ui::spawn_to_main(
-                            &rt,
-                            async move {
-                                // Load today's workout id first, then remove it.
-                                if let Ok(Some(entry)) = db::load_today_entry(&pool, &today).await {
-                                    if let Err(e) = db::delete_today_calendar_entry(
-                                        &pool,
-                                        entry.workout.id,
-                                        &today,
-                                    )
-                                    .await
-                                    {
-                                        tracing::error!("delete_today_calendar_entry failed: {e}");
-                                    }
-                                }
-                            },
-                            move |()| {
-                                crate::ui::call_reload(&rh);
-                            },
-                        );
+                        let Some(page) = page.upgrade() else { return };
+                        let (pool, day) = (pool.clone(), day.clone());
+                        page.write("Could not remove that workout", async move {
+                            db::delete_today_calendar_entry(&pool, workout_id, &day).await
+                        });
                     },
                 );
-            });
-        }
-
-        // ── Subscribe to the daily brief ──────────────────────────────────────
-        // The card never asks for anything itself. One request stands behind
-        // this card, the Fitness page's and the Coaching page's, so whatever
-        // they show cannot disagree — see ai::brief.
-        brief_store.observe({
-            let text_label = text_label.clone();
-            let action_row = action_row.clone();
-            let content_row = content_row.clone();
-            let decision_badge = decision_badge.clone();
-            let use_workout_btn = use_workout_btn.clone();
-            let remove_btn = remove_btn.clone();
-            let see_plan_btn = see_plan_btn.clone();
-            let generate_row = generate_row.clone();
-            let generate_btn = generate_btn.clone();
-            let spinner = spinner.clone();
-            let pending_alt = Rc::clone(&pending_alt_name);
-
-            move |state: &BriefState| {
-                generate_row.set_subtitle(state.provenance());
-                generate_btn.set_sensitive(state.can_refresh());
-
-                let loading = state.status == BriefStatus::Loading;
-                spinner.set_visible(loading);
-                if loading {
-                    spinner.start();
-                } else {
-                    spinner.stop();
-                }
-
-                *pending_alt.borrow_mut() = state
-                    .brief
-                    .as_ref()
-                    .and_then(|b| b.recommended_workout.clone());
-
-                Self::apply_brief(
-                    state,
-                    &text_label,
-                    &action_row,
-                    &content_row,
-                    &decision_badge,
-                    &use_workout_btn,
-                    &remove_btn,
-                    &see_plan_btn,
-                );
             }
-        });
-
-        group
+        }
     }
 
-    /// Render one state of the brief onto the card.
-    ///
-    /// Which actions are offered turns on `program_active`, not on the verdict
-    /// alone. Replacing or deleting a session a program scheduled would drop
-    /// work the plan was counting on, and the plan never makes it up — so with
-    /// a program running the card sends the rider to the Coaching page, where
-    /// easing goes through the plan's own rules and is recorded.
-    #[allow(clippy::too_many_arguments)]
-    fn apply_brief(
-        state: &BriefState,
-        text_label: &gtk::Label,
-        action_row: &adw::ActionRow,
-        content_row: &adw::ActionRow,
-        decision_badge: &gtk::Label,
-        use_workout_btn: &gtk::Button,
-        remove_btn: &gtk::Button,
-        see_plan_btn: &gtk::Button,
+    /// Run a change to the calendar, say so if it failed, and show the day again.
+    fn write(
+        self: &Rc<Self>,
+        failed: &'static str,
+        change: impl std::future::Future<Output = anyhow::Result<()>> + Send + 'static,
     ) {
-        // A failure gets its own sentence rather than a blank card. Previously
-        // this path only logged, and a rider with no key saw nothing at all.
-        if let BriefStatus::Failed(failure) = state.status {
-            if state.brief.is_none() {
-                text_label.set_text(failure.message());
-                text_label.set_visible(true);
-                content_row.set_visible(true);
-                action_row.set_visible(false);
-                return;
+        let page = Rc::downgrade(self);
+        crate::ui::spawn_to_main(&self.rt, change, move |result| {
+            let Some(page) = page.upgrade() else { return };
+            if let Err(e) = result {
+                tracing::error!("{failed}: {e}");
+                page.toast(failed);
             }
-        }
-        if state.status == BriefStatus::NoApiKey && state.brief.is_none() {
-            text_label.set_text(AiFailure::NoApiKey.message());
-            text_label.set_visible(true);
-            content_row.set_visible(true);
-            action_row.set_visible(false);
-            return;
-        }
-
-        let Some(brief) = &state.brief else {
-            content_row.set_visible(false);
-            action_row.set_visible(false);
-            return;
-        };
-
-        let prose = brief.full_prose();
-        if prose.trim().is_empty() {
-            content_row.set_visible(false);
-        } else {
-            text_label.set_markup(&to_pango(&prose));
-            text_label.set_visible(true);
-            content_row.set_visible(true);
-        }
-        action_row.set_visible(true);
-
-        let has_planned = brief.planned_workout.is_some();
-        // Only ever `Some` when no program owns the day — enforced in
-        // ai::brief::parse, so this is safe to act on.
-        let alternative = brief.recommended_workout.as_deref();
-
-        // With a program running, easing is the Coaching page's job.
-        let defer_to_plan = brief.program_active && brief.verdict != CoachVerdict::Proceed;
-        see_plan_btn.set_visible(defer_to_plan);
-
-        match brief.verdict {
-            CoachVerdict::Proceed => {
-                // "As planned" only makes sense when something is on the calendar.
-                if has_planned {
-                    action_row.set_title("Proceed as planned");
-                    action_row.set_subtitle("Your readiness supports today's workout.");
-                } else {
-                    action_row.set_title("Ready to train");
-                    action_row.set_subtitle("Your readiness supports training today.");
-                }
-                decision_badge.set_label("Proceed");
-                decision_badge.set_css_classes(&["pill", "caption", "success"]);
-                use_workout_btn.set_visible(false);
-                remove_btn.set_visible(false);
-            }
-            CoachVerdict::Ease => {
-                let title = match alternative {
-                    Some(name) => format!("Ride easier → {name}"),
-                    None => "Ride easier today".to_string(),
-                };
-                action_row.set_title(&title);
-                action_row.set_subtitle(if defer_to_plan {
-                    "Your program can ease this session for you."
-                } else {
-                    "Your readiness suggests a lighter session today."
-                });
-                decision_badge.set_label("Ease");
-                decision_badge.set_css_classes(&["pill", "caption", "warning"]);
-                use_workout_btn.set_visible(alternative.is_some());
-                remove_btn.set_visible(false);
-            }
-            CoachVerdict::Rest => {
-                action_row.set_title("Rest today");
-                action_row.set_subtitle(if defer_to_plan {
-                    "Your program can ease this session for you."
-                } else {
-                    "Recovery takes priority over training today."
-                });
-                decision_badge.set_label("Rest");
-                decision_badge.set_css_classes(&["pill", "caption", "error"]);
-                use_workout_btn.set_visible(false);
-                // Nothing to remove when nothing is scheduled — and never a
-                // programmed session, which the plan is still counting on.
-                remove_btn.set_visible(has_planned && !brief.program_active);
-            }
-        }
+            page.reload();
+        });
     }
 
-    /// The Today hero — exactly one of three states:
-    /// a scheduled workout (Start), the AI suggestion standing in for an
-    /// empty day (Schedule / Start), or a rest day linking to the Calendar.
-    #[allow(clippy::too_many_arguments)]
-    fn build_workout_card(
-        entry: Option<db::TodayEntry>,
-        suggested: Option<Workout>,
-        ai_detail: &str,
-        on_start: Rc<dyn Fn(Workout)>,
-        athlete: &AthleteProfile,
-        on_open_calendar: Rc<dyn Fn()>,
-        pool: SqlitePool,
-        rt_handle: tokio::runtime::Handle,
-        reload_holder: ReloadHolder,
-        today_str: String,
-    ) -> gtk::Box {
-        let outer = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(6)
+    /// [`Self::reload`] as a callback that does not keep the page alive.
+    fn reloader(self: &Rc<Self>) -> Rc<dyn Fn()> {
+        let page = Rc::downgrade(self);
+        Rc::new(move || {
+            if let Some(page) = page.upgrade() {
+                page.reload();
+            }
+        })
+    }
+
+    fn toast(&self, title: &str) {
+        (self.links.on_toast)(adw::Toast::builder().title(title).timeout(5).build());
+    }
+
+    /// The first-run screen, which leads to the setup wizard.
+    fn welcome(self: &Rc<Self>) -> adw::StatusPage {
+        let start = gtk::Button::builder()
+            .label("Get Started")
+            .css_classes(["pill", "suggested-action"])
+            .halign(gtk::Align::Center)
+            .tooltip_text("Run the first-use setup wizard")
             .build();
-
-        outer.append(
-            &gtk::Label::builder()
-                .label("Today")
-                .halign(gtk::Align::Start)
-                .css_classes(["heading"])
-                .build(),
-        );
-
-        match (entry, suggested) {
-            // ── Scheduled workout ────────────────────────────────────────────
-            (Some(entry), _) => {
-                let subtitle = if entry.workout.description.trim().is_empty() {
-                    Self::workout_meta(&entry.workout)
-                } else {
-                    format!(
-                        "{} — {}",
-                        Self::workout_meta(&entry.workout),
-                        entry.workout.description.trim()
-                    )
-                };
-                let (card, action_area) = Self::hero_card(&entry.workout, athlete, &subtitle);
-
-                if entry.completed {
-                    let done = gtk::Box::builder()
-                        .orientation(gtk::Orientation::Horizontal)
-                        .spacing(6)
-                        .valign(gtk::Align::Center)
-                        .build();
-                    done.append(
-                        &gtk::Image::builder()
-                            .icon_name("object-select-symbolic")
-                            .css_classes(["success"])
-                            .build(),
-                    );
-                    done.append(
-                        &gtk::Label::builder()
-                            .label("Completed")
-                            .css_classes(["success", "caption-heading"])
-                            .build(),
-                    );
-                    action_area.append(&done);
-                } else {
-                    let start_btn = gtk::Button::builder()
-                        .label("Start")
-                        .css_classes(["suggested-action", "pill"])
-                        .valign(gtk::Align::Center)
-                        .tooltip_text("Start today's scheduled workout")
-                        .build();
-                    let w = entry.workout.clone();
-                    start_btn.connect_clicked(move |_| on_start(w.clone()));
-                    action_area.append(&start_btn);
-                }
-
-                outer.append(&card);
-            }
-            // ── Nothing scheduled — the AI suggestion becomes the hero ───────
-            (None, Some(workout)) => {
-                let subtitle = if ai_detail.is_empty() {
-                    Self::workout_meta(&workout)
-                } else {
-                    format!("{} — {}", Self::workout_meta(&workout), ai_detail)
-                };
-                let (card, action_area) = Self::hero_card(&workout, athlete, &subtitle);
-
-                // Schedule: put the suggestion on today's calendar, then reload
-                // so this card becomes the scheduled hero.
-                let schedule_btn = gtk::Button::builder()
-                    .label("Schedule")
-                    .css_classes(["pill"])
-                    .valign(gtk::Align::Center)
-                    .tooltip_text("Add this workout to today's calendar")
-                    .build();
-                {
-                    let pool = pool.clone();
-                    let workout_id = workout.id;
-                    schedule_btn.connect_clicked(move |_| {
-                        let pool = pool.clone();
-                        let today = today_str.clone();
-                        let rh = Rc::clone(&reload_holder);
-                        crate::ui::spawn_to_main(
-                            &rt_handle,
-                            async move {
-                                if let Err(e) =
-                                    db::schedule_workout(&pool, workout_id, &today, None).await
-                                {
-                                    tracing::error!("schedule suggested workout: {e}");
-                                }
-                            },
-                            move |()| {
-                                crate::ui::call_reload(&rh);
-                            },
-                        );
-                    });
-                }
-                action_area.append(&schedule_btn);
-
-                // Start: the day's primary action when nothing else is planned.
-                let start_btn = gtk::Button::builder()
-                    .label("Start")
-                    .css_classes(["suggested-action", "pill"])
-                    .valign(gtk::Align::Center)
-                    .tooltip_text("Start the suggested workout now")
-                    .build();
-                start_btn.connect_clicked(move |_| on_start(workout.clone()));
-                action_area.append(&start_btn);
-
-                outer.append(&card);
-            }
-            // ── Rest day ─────────────────────────────────────────────────────
-            (None, None) => {
-                let list = gtk::ListBox::builder()
-                    .css_classes(["boxed-list"])
-                    .selection_mode(gtk::SelectionMode::None)
-                    .build();
-                // The row performs the action its copy names: click → Calendar.
-                let row = adw::ActionRow::builder()
-                    .title("Rest Day")
-                    .subtitle("No workout scheduled — plan one in Calendar")
-                    .activatable(true)
-                    .tooltip_text("Open Calendar to plan a workout")
-                    .build();
-                row.add_prefix(
-                    &gtk::Image::builder()
-                        .icon_name("weather-clear-night-symbolic")
-                        .css_classes(["dim-label"])
-                        .build(),
+        start.connect_clicked(glib::clone!(
+            #[weak(rename_to = page)]
+            self,
+            move |button| {
+                super::onboarding::show(
+                    button.root().and_downcast::<gtk::Window>().as_ref(),
+                    page.pool.clone(),
+                    page.rt.clone(),
+                    page.after_setup(),
                 );
-                row.add_suffix(
-                    &gtk::Image::builder()
-                        .icon_name("go-next-symbolic")
-                        .css_classes(["dim-label"])
-                        .build(),
-                );
-                row.connect_activated(move |_| on_open_calendar());
-                list.append(&row);
-                outer.append(&list);
             }
+        ));
+        adw::StatusPage::builder()
+            .icon_name("media-playback-start-symbolic")
+            .title("Welcome to Tour du Salon")
+            .description(
+                "Set up your profile and connect your services to get \
+                 personalised training recommendations.",
+            )
+            .child(&start)
+            .build()
+    }
+
+    /// What the wizard calls when it is done. It writes straight to the database, while every
+    /// page, the workout engine and Preferences read the shared profile, so that is read
+    /// again before the page is.
+    fn after_setup(self: &Rc<Self>) -> Rc<dyn Fn()> {
+        let page = Rc::downgrade(self);
+        Rc::new(move || {
+            let Some(page) = page.upgrade() else { return };
+            let pool = page.pool.clone();
+            let rt = page.rt.clone();
+            crate::ui::spawn_to_main(
+                &rt,
+                async move { db::load_or_create_athlete(&pool).await },
+                move |profile| {
+                    match profile {
+                        Ok(profile) => *page.athlete.borrow_mut() = profile,
+                        Err(e) => tracing::error!("reloading profile after setup: {e}"),
+                    }
+                    page.reload();
+                },
+            );
+        })
+    }
+}
+
+/// Put a workout on `day`, in place of `instead_of` if there is one. The new one goes on
+/// first: a failure in between leaves the rider with both rather than with neither.
+async fn schedule(
+    pool: &SqlitePool,
+    workout_id: i64,
+    instead_of: Option<i64>,
+    day: &str,
+) -> anyhow::Result<()> {
+    db::schedule_workout(pool, workout_id, day, None).await?;
+    if let Some(old) = instead_of.filter(|&old| old != workout_id) {
+        db::delete_today_calendar_entry(pool, old, day).await?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::db::testing::{sample_workout, test_pool};
+
+    #[tokio::test]
+    async fn should_replace_only_what_it_was_told_to() {
+        let pool = test_pool().await;
+        let mut ids = Vec::new();
+        for name in ["A", "B"] {
+            let mut workout = sample_workout();
+            workout.name = name.into();
+            ids.push(db::save_workout(&pool, &workout).await.unwrap());
         }
-
-        outer
-    }
-
-    /// Meta line shared by hero cards: duration · TSS · category.
-    fn workout_meta(w: &Workout) -> String {
-        format!(
-            "{} min · TSS {} · {}",
-            w.duration_secs / 60,
-            w.tss as u32,
-            w.category.label()
-        )
-    }
-
-    /// Card with the workout's zone-coloured profile, name, and subtitle.
-    /// Returns `(card, action_area)` — the caller appends its own buttons.
-    fn hero_card(
-        workout: &Workout,
-        athlete: &AthleteProfile,
-        subtitle: &str,
-    ) -> (gtk::Box, gtk::Box) {
-        let card = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .css_classes(["card"])
-            .build();
-
-        let graph = WorkoutGraph::new(workout, athlete.ftp_watts);
-        graph.widget().set_content_height(72);
-        graph.widget().set_margin_top(12);
-        graph.widget().set_margin_start(12);
-        graph.widget().set_margin_end(12);
-        card.append(graph.widget());
-
-        let row = gtk::Box::builder()
-            .orientation(gtk::Orientation::Horizontal)
-            .spacing(12)
-            .margin_top(12)
-            .margin_bottom(12)
-            .margin_start(12)
-            .margin_end(12)
-            .build();
-
-        let text_col = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(6)
-            .hexpand(true)
-            .build();
-        text_col.append(
-            &gtk::Label::builder()
-                .label(&workout.name)
-                .halign(gtk::Align::Start)
-                .ellipsize(gtk::pango::EllipsizeMode::End)
-                .css_classes(["title-2"])
-                .build(),
-        );
-        text_col.append(
-            &gtk::Label::builder()
-                .label(subtitle)
-                .halign(gtk::Align::Start)
-                .wrap(true)
-                .xalign(0.0)
-                .css_classes(["caption", "dim-label"])
-                .build(),
-        );
-        row.append(&text_col);
-        card.append(&row);
-
-        (card, row)
-    }
-
-    /// One quiet list holding form (readiness + CTL/ATL/TSB) and the most
-    /// recent activity — replaces the old banner + two-card row.
-    #[allow(clippy::too_many_arguments)]
-    fn build_status_list(
-        ctl: f64,
-        atl: f64,
-        tsb: f64,
-        ctl_7d: f64,
-        atl_7d: f64,
-        insight: &str,
-        record: Option<&db::SessionSummary>,
-        ftp: u32,
-        on_view_fitness: Rc<dyn Fn()>,
-        on_open_calendar: Rc<dyn Fn()>,
-    ) -> gtk::ListBox {
-        let list = gtk::ListBox::builder()
-            .css_classes(["boxed-list"])
-            .selection_mode(gtk::SelectionMode::None)
-            .build();
-
-        // ── Form row: readiness in plain words, numbers as quiet pills ───────
-        // The same sentence the Fitness page leads with — this row is the same
-        // statement about the same number, so it must not word it differently.
-        let message = crate::training::fitness::tsb_status_text(tsb);
-
-        let form_row = adw::ActionRow::builder()
-            .title(message)
-            .activatable(true)
-            .tooltip_text("Open Fitness for the full picture")
-            // AI text may contain markup-significant characters (& etc.)
-            .use_markup(false)
-            .build();
-        let preview = insight_preview(insight);
-        if !preview.is_empty() {
-            form_row.set_subtitle(&preview);
-        }
-
-        let trend_arrow = |current: f64, prev: f64| -> &'static str {
-            if current > prev + 1.0 {
-                "↑"
-            } else if current < prev - 1.0 {
-                "↓"
-            } else {
-                "→"
-            }
+        let today = |pool: SqlitePool| async move {
+            db::load_today_entry(&pool, "2026-08-12")
+                .await
+                .unwrap()
+                .map(|e| e.workout.name)
         };
-
-        // CTL and ATL only — the readiness message above already expresses
-        // their balance (TSB), so a third number would say nothing new.
-        for (label, value, trend, tip) in [
-            (
-                "CTL",
-                format!("{:.0}", ctl),
-                trend_arrow(ctl, ctl_7d),
-                "Chronic Training Load — 42-day fitness average. Higher means more aerobic base built up.",
-            ),
-            (
-                "ATL",
-                format!("{:.0}", atl),
-                trend_arrow(atl, atl_7d),
-                "Acute Training Load — 7-day fatigue average. Spikes after hard weeks.",
-            ),
-        ] {
-            let pair = gtk::Box::builder()
-                .orientation(gtk::Orientation::Horizontal)
-                .spacing(6)
-                .tooltip_text(tip)
-                .valign(gtk::Align::Center)
-                .build();
-            pair.append(
-                &gtk::Label::builder()
-                    .label(label)
-                    .css_classes(["caption", "dim-label"])
-                    .build(),
-            );
-            pair.append(
-                &gtk::Label::builder()
-                    .label(format!("{value}{trend}"))
-                    .css_classes(["caption-heading", "numeric"])
-                    .build(),
-            );
-            form_row.add_suffix(&pair);
-        }
-
-        form_row.add_suffix(
-            &gtk::Image::builder()
-                .icon_name("go-next-symbolic")
-                .css_classes(["dim-label"])
-                .build(),
-        );
-        form_row.connect_activated(move |_| on_view_fitness());
-        list.append(&form_row);
-
-        // ── Last activity row ────────────────────────────────────────────────
-        let last_row = match record {
-            None => adw::ActionRow::builder()
-                .title("No sessions recorded yet")
-                .subtitle("Complete a workout to see it here")
-                .build(),
-            // Workout names are user/AI-supplied — markup disabled below.
-            Some(r) => {
-                let local_dt = r.started_at.with_timezone(&Local);
-                let title = r.workout_name.as_deref().unwrap_or("Free Ride");
-                let mins = r.duration_secs as u32 / 60;
-                let power_str = match r.normalised_power {
-                    Some(np) => format!("{} W NP", np as u32),
-                    None => match r.average_power {
-                        Some(avg) => format!("{} W avg", avg as u32),
-                        None => String::new(),
-                    },
-                };
-                let tss_str = r
-                    .tss(ftp)
-                    .map(|t| format!(" · TSS {:.0}", t))
-                    .unwrap_or_default();
-                let detail = if power_str.is_empty() {
-                    format!("{} min{}", mins, tss_str)
-                } else {
-                    format!("{} min · {}{}", mins, power_str, tss_str)
-                };
-                adw::ActionRow::builder()
-                    .title(title)
-                    .use_markup(false)
-                    .subtitle(format!("{} — {}", local_dt.format("%-d %b"), detail))
-                    .build()
-            }
-        };
-        last_row.add_prefix(
-            &gtk::Image::builder()
-                .icon_name("document-open-recent-symbolic")
-                .css_classes(["dim-label"])
-                .build(),
-        );
-        // Past sessions live in the Calendar — the row takes you to them.
-        if record.is_some() {
-            last_row.set_activatable(true);
-            last_row.set_tooltip_text(Some("Open Calendar to review past sessions"));
-            last_row.add_suffix(
-                &gtk::Image::builder()
-                    .icon_name("go-next-symbolic")
-                    .css_classes(["dim-label"])
-                    .build(),
-            );
-            last_row.connect_activated(move |_| on_open_calendar());
-        }
-        list.append(&last_row);
-
-        list
+        schedule(&pool, ids[0], None, "2026-08-12").await.unwrap();
+        assert_eq!(today(pool.clone()).await.as_deref(), Some("A"));
+        schedule(&pool, ids[1], Some(ids[0]), "2026-08-12")
+            .await
+            .unwrap();
+        assert_eq!(today(pool.clone()).await.as_deref(), Some("B"));
+        // Its own replacement: it must still be there.
+        schedule(&pool, ids[1], Some(ids[1]), "2026-08-12")
+            .await
+            .unwrap();
+        assert_eq!(today(pool.clone()).await.as_deref(), Some("B"));
     }
 }

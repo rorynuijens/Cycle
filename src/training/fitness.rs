@@ -47,7 +47,6 @@ impl LoadMetrics {
     /// Exact, not an estimate: a day's stress enters each average as one share of it, so more
     /// stress on the day adds the same share of the extra. The day itself has already been
     /// counted, so nothing added leaves every figure as it is.
-    #[allow(dead_code)] // the Dashboard calls it from step 5 of docs/DASHBOARD_PLAN.md
     pub fn after(&self, tss: f32) -> Self {
         let tss = f64::from(tss.max(0.0));
         Self {
@@ -208,7 +207,6 @@ impl TsbBand {
     pub const EDGES: [f64; 4] = [-30.0, -10.0, 5.0, 25.0];
 
     /// Every band, tiredest first: `ALL[i]` ends at `EDGES[i]`.
-    #[allow(dead_code)] // the form gauge's, which the Dashboard shows from step 5
     pub const ALL: [Self; 5] = [
         Self::High,
         Self::Elevated,
@@ -218,7 +216,6 @@ impl TsbBand {
     ];
 
     /// The band in a word or two, for the gauge.
-    #[allow(dead_code)] // as above
     pub fn name(&self) -> &'static str {
         match self {
             Self::VeryFresh => "Very fresh",

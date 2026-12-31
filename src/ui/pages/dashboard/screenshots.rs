@@ -1,0 +1,201 @@
+//! Pictures of the whole page, for looking at rather than asserting on.
+//!
+//! ```text
+//! cargo test -- --ignored --test-threads=1 dashboard_screenshots
+//! ```
+//!
+//! Every figure is invented: each situation gets a small database of its own.
+
+use super::*;
+use crate::ai::brief::{DailyBrief, BRIEF_VERSION};
+use crate::data::ai_cache;
+use crate::data::db::testing::test_pool;
+use crate::data::settings;
+use crate::training::program::CoachVerdict;
+use crate::ui::pages::calendar::screenshots::{shoot, start, theme};
+
+/// Three months of synced rides with a hard spell in the middle, and two weeks of sleep.
+/// Tall enough for the whole page.
+const HEIGHT: i32 = 2150;
+
+async fn seed(pool: &SqlitePool, today: NaiveDate, weekly_tss: [i64; 13], hrv_today: f64) {
+    settings::mark_first_use_complete(pool).await.unwrap();
+    for (i, tss) in weekly_tss.into_iter().enumerate() {
+        for ride in 0..3_i64 {
+            let day = today - Duration::days((12 - i as i64) * 7 + 1 + ride * 2);
+            sqlx::query(
+                "INSERT INTO intervals_activities (icu_id, date, name, sport_type, tss, duration_secs)
+                 VALUES (?, ?, 'Ride', 'Ride', ?, 3600)",
+            )
+            .bind(format!("a{i}-{ride}"))
+            .bind(day.to_string())
+            .bind(tss / 3)
+            .execute(pool)
+            .await
+            .unwrap();
+        }
+    }
+    for ago in 0..14_i64 {
+        let hrv = if ago == 0 {
+            hrv_today
+        } else {
+            38.0 + (ago % 3) as f64
+        };
+        sqlx::query(
+            "INSERT INTO wellness_entries (date, hrv, resting_hr, sleep_score) VALUES (?, ?, ?, ?)",
+        )
+        .bind((today - Duration::days(ago)).to_string())
+        .bind(hrv)
+        .bind(53 + ago % 2)
+        .bind(75 + ago % 5)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+}
+
+async fn brief(pool: &SqlitePool, today: NaiveDate, verdict: CoachVerdict, pick: Option<&str>) {
+    let brief = DailyBrief {
+        version: BRIEF_VERSION,
+        written_for: today.to_string(),
+        verdict,
+        recommended_workout: pick.map(str::to_string),
+        readiness: Some("Your signals sit near your average.".into()),
+        session: Some(
+            "A steady ride gets you going again after three quiet weeks, without costing you \
+             the freshness you have built up. Keep it in zone 2."
+                .into(),
+        ),
+        ..Default::default()
+    };
+    ai_cache::save_daily_brief(pool, &brief).await.unwrap();
+}
+
+/// The first workout of a kind in the built-in library.
+async fn workout(pool: &SqlitePool, easy: bool) -> Workout {
+    use crate::data::workout::WorkoutCategory::{Endurance, Threshold};
+    let wanted = if easy { Endurance } else { Threshold };
+    db::load_workouts(pool)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|w| w.category == wanted)
+        .expect("the built-in library has one")
+}
+
+async fn situation(name: &str, today: NaiveDate) -> SqlitePool {
+    let pool = test_pool().await;
+    db::seed_workouts(&pool).await.unwrap();
+    let day = today.to_string();
+    const STEADY: [i64; 13] = [120, 90, 60, 150, 180, 240, 200, 160, 180, 120, 60, 30, 0];
+    const BUILDING: [i64; 13] = [
+        120, 150, 180, 200, 220, 240, 260, 280, 300, 320, 340, 420, 600,
+    ];
+    match name {
+        "pick" => {
+            seed(&pool, today, STEADY, 38.0).await;
+            let pick = workout(&pool, true).await.name;
+            brief(&pool, today, CoachVerdict::Proceed, Some(&pick)).await;
+        }
+        "program" => {
+            seed(&pool, today, BUILDING, 30.0).await;
+            let program = db::save_program(
+                &pool,
+                crate::training::analytics::week_start_of(today),
+                4,
+                "monday",
+            )
+            .await
+            .unwrap();
+            let hard = workout(&pool, false).await.id;
+            db::schedule_workout(&pool, hard, &day, Some(program))
+                .await
+                .unwrap();
+            brief(&pool, today, CoachVerdict::Ease, None).await;
+        }
+        "rest" => {
+            seed(&pool, today, BUILDING, 30.0).await;
+            let hard = workout(&pool, false).await.id;
+            db::schedule_workout(&pool, hard, &day, None).await.unwrap();
+            brief(&pool, today, CoachVerdict::Rest, None).await;
+        }
+        "quiet" => seed(&pool, today, STEADY, 30.0).await,
+        "done" => {
+            seed(&pool, today, STEADY, 38.0).await;
+            let easy = workout(&pool, true).await.id;
+            let entry = db::schedule_workout(&pool, easy, &day, None).await.unwrap();
+            db::set_entry_completed(&pool, entry, true).await.unwrap();
+        }
+        _ => {}
+    }
+    pool
+}
+
+#[test]
+#[ignore = "a tool for reviewing UI, not an assertion"]
+fn dashboard_screenshots() {
+    start();
+    let rt = tokio::runtime::Runtime::new().expect("a tokio runtime");
+    let today = Local::now().date_naive();
+    let only = std::env::var("CYCLE_SHOTS_ONLY").ok();
+    // The page's width beside the sidebar in the smallest window, and in a wide one.
+    for (width, size) in [(730, "narrow"), (1160, "wide")] {
+        for dark in [false, true] {
+            theme(dark);
+            for name in ["pick", "program", "rest", "quiet", "done", "new"] {
+                if only
+                    .as_deref()
+                    .is_some_and(|o| !o.split(',').any(|n| n == name))
+                {
+                    continue;
+                }
+                let pool = rt.block_on(situation(name, today));
+                let athlete = Rc::new(RefCell::new(AthleteProfile::default()));
+                let store = BriefStore::new(
+                    pool.clone(),
+                    rt.handle().clone(),
+                    Rc::clone(&athlete),
+                    Rc::new(|_| {}),
+                );
+                let page = DashboardPage::new(
+                    pool,
+                    rt.handle().clone(),
+                    athlete,
+                    Links {
+                        on_start: Rc::new(|_| {}),
+                        on_open_calendar: Rc::new(|| {}),
+                        on_go_to_coaching: Rc::new(|| {}),
+                        on_toast: Rc::new(|t| eprintln!("toast: {:?}", t.title())),
+                        riding: Rc::new(|| false),
+                    },
+                    &store,
+                );
+                let window = adw::Window::builder().content(page.widget()).build();
+                window.set_default_size(width, HEIGHT);
+                window.present();
+                // Loaded on the runtime, drawn here: run the main loop until both have come.
+                let until = std::time::Instant::now() + std::time::Duration::from_millis(600);
+                while std::time::Instant::now() < until {
+                    glib::MainContext::default().iteration(false);
+                }
+                // These need a ride's streams, so they are put straight on the page.
+                page.zones.set(
+                    &[9_000, 61_000, 22_000, 12_400, 4_300, 1_100, 190],
+                    &[21_000, 48_000, 25_000, 9_000, 1_500],
+                );
+                page.best_power.set(
+                    [720, 655, 480, 365, 310, 262, 241, 226, 214, 198]
+                        .map(|w| (w, w * 9 / 10))
+                        .to_vec(),
+                );
+                let mode = if dark { "dark" } else { "light" };
+                shoot(
+                    &window,
+                    width,
+                    HEIGHT,
+                    &format!("dash-{name}-{size}-{mode}"),
+                );
+            }
+        }
+    }
+}

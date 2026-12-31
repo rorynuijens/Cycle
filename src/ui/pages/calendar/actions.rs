@@ -15,7 +15,7 @@ use sqlx::SqlitePool;
 
 use crate::data::db;
 
-/// Swap a planned session for the easier one the program suggested.
+/// Swap a planned session for the easier or harder one the program suggested.
 ///
 /// `on_settled` is fired only once the write has landed, for the same reason as
 /// [`set_session_done`]: the detail dialog stays on screen holding the entry it
@@ -46,7 +46,7 @@ pub fn apply_easing(
                     }
                     on_toast(
                         adw::Toast::builder()
-                            .title(format!("Eased to {to_name}"))
+                            .title(format!("Changed to {to_name}"))
                             .timeout(5)
                             .build(),
                     );
@@ -68,7 +68,7 @@ pub fn apply_easing(
                     tracing::error!("applying adjustment to {entry_id}: {e}");
                     on_toast(
                         adw::Toast::builder()
-                            .title("Could not ease that session")
+                            .title("Could not change that session")
                             .timeout(5)
                             .build(),
                     );

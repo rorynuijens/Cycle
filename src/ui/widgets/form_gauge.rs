@@ -3,9 +3,6 @@
 //! The bands are [`TsbBand`]'s own. A line marks form now and an accent dot marks tonight, so
 //! picking another session moves the dot and nothing else.
 
-// The Dashboard shows it from step 5 of docs/DASHBOARD_PLAN.md, and this line goes then.
-#![allow(dead_code)]
-
 use adw::prelude::*;
 use std::cell::Cell;
 use std::f64::consts::{PI, TAU};

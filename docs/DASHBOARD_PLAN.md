@@ -166,6 +166,12 @@ Each step leaves the app working, with its tests, and is its own commit.
    them in every state, in both themes.
 5. **The page.** Split `ui/pages/dashboard.rs` into `ui/pages/dashboard/`, one file per section.
    Move the Fitness sections that stay. The first-run screen and missing-key banner keep working.
+   Built, one file per section, with the words at the top in `words.rs`. On the copy of the
+   rider's database it holds 105 MB after one visit and 108 MB after 20, at 0.3 s a visit, with
+   the number of widgets unchanged; launch is 108 MB. `dashboard_screenshots` draws the page in
+   six situations. Until step 6 the morning brief's text is on the page itself. Found on the
+   way: weekly load counted rides recorded here twice, once as their synced copy, here and in
+   the coach's prompt. Fixed.
 6. **Dialogs.** Morning brief with its Refresh and out-of-date notice, FTP check-in, and
    Retrospective. A check-in with a decision to make must be noticeable on its row.
 7. **Remove Fitness** from the sidebar, the stack and the code. The screenshot harness picks

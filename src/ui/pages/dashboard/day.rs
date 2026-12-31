@@ -3,10 +3,6 @@
 //! Cheap enough for every visit. What does come from the samples (zones, best power, the FTP
 //! check-in) is [`crate::data::ride_totals`], which the page asks for afterwards.
 
-// Nothing shows it yet: the page does from step 5 of docs/DASHBOARD_PLAN.md, and this line
-// goes then.
-#![allow(dead_code)]
-
 use std::collections::HashSet;
 
 use chrono::NaiveDate;
@@ -17,7 +13,7 @@ use crate::data::{ai_cache, db, settings, workout::Workout};
 use crate::training::analytics::WELLNESS_WINDOW_DAYS;
 use crate::training::fitness::{compute_load_metrics, LoadMetrics};
 use crate::training::matching::trained_days;
-use crate::training::program::{plan_view, PlannedSession, Program};
+use crate::training::program::{last_day, plan_view, CoachVerdict, PlannedSession, Program};
 use crate::training::today::{choose, Choice, Coach, Today};
 
 /// One day as the database has it. What depends on the rider's FTP is worked out by the
@@ -82,6 +78,19 @@ impl DayData {
         compute_load_metrics(&self.rides, &self.intervals_pairs, fallback_ftp, self.date)
     }
 
+    /// How hard today should be, as the coach has it; as planned without a brief.
+    pub fn verdict(&self) -> CoachVerdict {
+        self.brief.as_ref().map(|b| b.verdict).unwrap_or_default()
+    }
+
+    /// Whether a program that has not run its course owns the days.
+    pub fn in_program(&self) -> bool {
+        self.program.as_ref().is_some_and(|(program, sessions)| {
+            self.date <= last_day(program)
+                || sessions.iter().any(|s| s.date >= self.date && !s.completed)
+        })
+    }
+
     /// What to offer today, and what to compare it with. `None` once it has been ridden.
     pub fn choice(&self, fallback_ftp: u32) -> Option<Choice> {
         let coach = self.brief.as_ref().map(|brief| Coach {
@@ -129,7 +138,6 @@ mod tests {
     use crate::ai::brief::BRIEF_VERSION;
     use crate::data::db::testing::{sample_workout, test_pool};
     use crate::data::workout::WorkoutCategory;
-    use crate::training::program::CoachVerdict;
     use crate::training::today::Source;
 
     const DAY: &str = "2026-08-12";

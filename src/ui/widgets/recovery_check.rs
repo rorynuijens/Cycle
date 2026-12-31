@@ -3,9 +3,6 @@
 //! The grey band is the coach's own limit ([`ADVERSE_DEVIATION_PCT`]), so a dot outside it is
 //! exactly what the morning brief was told about.
 
-// The Dashboard shows it from step 5 of docs/DASHBOARD_PLAN.md, and this line goes then.
-#![allow(dead_code)]
-
 use adw::prelude::*;
 use std::cell::Cell;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};

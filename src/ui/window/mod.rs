@@ -19,8 +19,14 @@ use async_channel::{Receiver, Sender};
 use sqlx::SqlitePool;
 
 use super::pages::{
-    calendar::CalendarPage, coaching::CoachingPage, dashboard::DashboardPage, devices::DevicesPage,
-    fitness::FitnessPage, library::LibraryPage, player::PlayerPage, route_player::RoutePlayerPage,
+    calendar::CalendarPage,
+    coaching::CoachingPage,
+    dashboard::{DashboardPage, Links},
+    devices::DevicesPage,
+    fitness::FitnessPage,
+    library::LibraryPage,
+    player::PlayerPage,
+    route_player::RoutePlayerPage,
     summary::SummaryPage,
 };
 use crate::data::settings::{self, TrainingSettings, WindowSettings};
@@ -476,11 +482,10 @@ impl CycleGtkWindow {
             Rc::clone(&brief_store),
         );
 
+        // Set while a route ride is under way. The route page itself is built further down.
+        let route_timer_alive = Rc::new(Cell::new(false));
+
         // ── Dashboard page — needs on_library_start for today's workout ────────
-        let stack_for_fitness_nav = stack.clone();
-        let on_view_fitness: Rc<dyn Fn()> = Rc::new(move || {
-            stack_for_fitness_nav.set_visible_child_name("fitness");
-        });
         let stack_for_cal_nav = stack.clone();
         let on_open_calendar: Rc<dyn Fn()> = Rc::new(move || {
             stack_for_cal_nav.set_visible_child_name("calendar");
@@ -489,17 +494,27 @@ impl CycleGtkWindow {
         let toast_fn_dash: Rc<dyn Fn(adw::Toast)> =
             Rc::new(move |toast| toast_overlay_for_dash.add_toast(toast));
 
-        let (dashboard_page, dashboard_reload) = DashboardPage::new(
+        let dashboard_page = DashboardPage::new(
             pool.clone(),
             rt_handle.clone(),
             Rc::clone(&athlete_rc),
-            Rc::clone(&on_library_start),
-            on_view_fitness,
-            on_open_calendar,
-            toast_fn_dash,
-            Rc::clone(&brief_store),
-            on_go_to_coaching_dash,
+            Links {
+                on_start: Rc::clone(&on_library_start),
+                on_open_calendar,
+                on_go_to_coaching: on_go_to_coaching_dash,
+                on_toast: toast_fn_dash,
+                riding: {
+                    let workout = Rc::clone(&workout_active);
+                    let route = Rc::clone(&route_timer_alive);
+                    Rc::new(move || workout.get() || route.get())
+                },
+            },
+            &brief_store,
         );
+        let dashboard_reload: Rc<dyn Fn()> = {
+            let page = Rc::clone(&dashboard_page);
+            Rc::new(move || page.reload())
+        };
 
         // ── Route player page ─────────────────────────────────────────────────
         // Built with a placeholder route; reset_route() is called before each ride.
@@ -536,7 +551,6 @@ impl CycleGtkWindow {
             pool.clone(),
             rt_handle.clone(),
         );
-        let route_timer_alive = Rc::new(Cell::new(false));
         let route_timer_started = Rc::new(Cell::new(false));
 
         // True while a controllable trainer (BLE FTMS or ANT+ FE-C) is connected.
