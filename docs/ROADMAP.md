@@ -26,7 +26,8 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
   review in the app. 0.28.0, passing animals, speed wind and the FTP check-in, on
   2026-12-31, before a ride with it (rider, 2026-12-31). 0.29.0, one Dashboard in place of
   Dashboard and Fitness, the same day, after the rider's review in the app.
-- **Next:** 0.30.0, spin-down and FIT/TCX course import.
+- **Next:** 0.29.1, the Plan page in place of Coaching. Then 0.30.0, spin-down and FIT/TCX
+  course import.
 - **Hardware:** the Van Rysel D500 arrived on 2026-12-16 and is the live trainer, over
   Bluetooth. See [decisions/hardware.md](decisions/hardware.md).
 
@@ -49,6 +50,7 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
 | 0.27.8 | after 0.27.7 | The 3D view's battery use (rider, 2026-12-30; moved from 0.27.7 the same day) (**shipped** 30 Dec) |
 | 0.28.0 | 15 Jan 2027 | Sounds of passing animals, with distance, pan and Doppler; wind that follows riding speed; the FTP check-in says what it is waiting for (rider, 2026-12-26) (**shipped** 31 Dec) |
 | 0.29.0 | 15 Jan 2027 | One Dashboard: form in the centre, what each session does to it, the coach's pick, and the Fitness page folded in (rider, 2026-12-31) (**shipped** 31 Dec). The number was free: its first contents went into 0.27.0 |
+| 0.29.1 | 15 Jan 2027 | The Plan page in place of Coaching: the whole plan as a sheet, a builder with a live outline, and "plan" for "program" everywhere (rider, 2026-12-31) |
 | 0.30.0 | 22 Jan 2027 | Spin-down (1c), FIT/TCX course import (3d); power match (1d) dropped (rider, 2026-12-17) |
 | 0.31.0 | 29 Jan 2027 | W′ balance |
 | 0.32.0 | 5 Feb 2027 | Route generator |
@@ -440,6 +442,15 @@ totals. Over 60 visits the memory in use levels off, and the peak is lower than 
 Also fixed: easing could pick a session no lighter than the planned one, and the weekly load
 counted some synced rides twice.
 
+#### 0.29.1: the Plan page (15 Jan 2027)
+
+The Coaching page becomes the Plan page: the plan and the plan builder, and nothing else. Decided
+by the rider on 2026-12-31, to ship before 0.30.0. The design, the rules and the build order are
+in [PLAN_PAGE.md](PLAN_PAGE.md).
+
+It brings two things forward: the split of `coaching/plan.rs` from 0.42.0, and a fix for plans
+with recovery every third week, whose recovery weeks are labelled wrong.
+
 ### Re-sweep (8–12 Feb 2027)
 
 The findings from the 0.10.0-era audit are out of date. Run the three sweeps again against
@@ -480,7 +491,7 @@ in it. Refactor steps from `docs/REFACTOR_PLAN.md` ride along in the matching te
 | 0.36.0 | Migration coverage map (tests only; the rider sees the list first) |
 | 0.37.0 | `--device=all`: document it in `docs/publishing.md`, and spike the USB portal. Propose an `ant.rs` split. |
 | 0.40.0 | `proptest` for the AI and cloud parsers (`ai/brief/parse.rs`, `ai/garmin.rs`, `ai/intervals.rs`) |
-| 0.42.0 | Shrink the RPE thumbnails; split `coaching/plan.rs` (propose only) |
+| 0.42.0 | Shrink the RPE thumbnails (the `coaching/plan.rs` split moved to 0.29.1) |
 | 0.43.0 | Trim `tokio` and `sqlx` features; slim `CLAUDE.md` (keep every section number); dependency notes |
 
 Item 10.1, the licence, is done (see

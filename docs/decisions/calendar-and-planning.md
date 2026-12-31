@@ -17,3 +17,7 @@
 - **Ride cards (PNG) are for workouts only.** They use a fixed dark look, are written next
   to the `.fit` file on single-ride export, and have no opt-in checkbox. GPX rides don't
   get one, because they have their map.
+- **The Plan page** (rider, 2026-12-31, for 0.29.1) replaces Coaching. It manages the plan and
+  the plan builder, and nothing else; today's advice belongs to the Dashboard. It sits right
+  below the Dashboard in the sidebar. The interface says "plan", never "program"; code, database
+  and settings keys keep their names. See [PLAN_PAGE.md](../PLAN_PAGE.md).
