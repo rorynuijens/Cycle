@@ -1,5 +1,5 @@
 project('cycle',
-  version: '0.27.8',
+  version: '0.28.0',
   meson_version: '>= 1.0',
   license: 'GPL-3.0-or-later',
 )

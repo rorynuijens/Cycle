@@ -114,7 +114,7 @@ Run this whenever you like. It updates Tour du Salon along with everything else 
 Every [release](https://github.com/rorynuijens/Cycle/releases) also has a `.flatpak` file attached. Download it and run:
 
 ```bash
-flatpak install ./cycle-0.27.8.flatpak
+flatpak install ./cycle-0.28.0.flatpak
 ```
 
 This is handy for a machine that cannot reach the repository, but it is a one-off: `flatpak update` will not find new versions, so you have to repeat the download for each release. The repository in step 1 is the better option if it works for you.
@@ -176,6 +176,8 @@ Each route can also be ridden in the morning, by day, in the evening or at night
 
 Each kind of scenery has its own ambient sound: wind, cicadas or wind in the trees, with birds and animals calling over it. It is on by default and can be turned down or off in Preferences → Training → Sound. The recordings are public domain or CC0, and are credited in the About dialog. You can use your own sounds instead: put 48 kHz Ogg Vorbis files in `~/.var/app/io.github.rorynuijens.Cycle/data/cycle/sounds/`, named like those in `data/sounds/`. Any that is missing or won't play falls back to the bundled one.
 
+The wind picks up as you ride faster, and the animals you pass are heard from where they are: from their side, louder as you near them, dropping in pitch as you leave them behind. The bundled recordings cover the goat, gulls, eagle, geese and frogs; the other animals stay silent until you add sounds of your own.
+
 ### Workout library
 
 The library holds structured workouts across eight training categories: Recovery, Endurance, Tempo, Sweet Spot, Threshold, VO₂ Max, Anaerobic, and Custom. A built-in workout creator edits workouts segment by segment — steady blocks and ramps with FTP-percentage targets, reorderable by drag and drop — and existing workouts can be opened in the same editor. Workouts can also be imported from `.zwo` files (Zwift XML format) or `.erg` and `.mrc` files, scheduled to a calendar date, or deleted. GPX files can be loaded to preview a route's elevation profile and ride it in the route player.
@@ -196,6 +198,8 @@ The fitness page computes and displays:
 - **ATL** (Acute Training Load) — 7-day exponentially weighted average of daily TSS
 - **TSB** (Training Stress Balance) — CTL minus ATL
 - Weekly TSS totals and power zone distribution across recent sessions
+
+An FTP check-in on the same page suggests a new FTP when recent threshold work supports one. Until then it says what it is waiting for: how many hard rides are in, and when the next increase is possible.
 
 These metrics are derived from both locally recorded sessions and activities synced from Intervals.icu or Garmin Connect.
 
@@ -289,4 +293,4 @@ Bundled assets keep their own terms, all of which allow this: the ambient sounds
 public domain (`data/sounds/CREDITS.md`), the Fredoka font is under the SIL Open Font License 1.1
 (`data/fonts/`), and the GNOME icon kit icons are CC0 (`data/icons/symbolic/README.md`).
 
-<!-- readme-reviewed-for: 0.27.8 -->
+<!-- readme-reviewed-for: 0.28.0 -->

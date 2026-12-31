@@ -130,13 +130,19 @@ where each evidence string is a human sentence
 
 ## 6. Surfaces
 
-- **Fitness page — "FTP check-in" card**, under the form chart, shown
-  whenever the window holds ≥ 3 hard sessions and no snooze hides it:
+- **Fitness page — "FTP check-in" card**, under the form chart, with
+  a verdict whenever the window holds ≥ 3 hard sessions and no snooze hides it:
   suggested value, delta, evidence lines, `Set FTP to <N> W`
   (suggested-action) / `Not now`, or `Got it` on a hold. Built
   (0.18.0) in `ui/pages/fitness/ftp_check_in.rs`; the verdict is
   `ftp_detect::check_in`. Accepting goes through `ui::ftp_change::accept`,
   shared with the ramp test, and logs source `suggestion`.
+- **While it waits** (0.28.0): with fewer than three hard rides the same
+  card counts them ("2 of 3 hard rides") and names the lowest target that
+  counts, in watts. While the 21-day cooldown runs it names the first day an
+  increase is possible, on a hold too. A verdict the rider set aside stays
+  hidden; the snooze that accepting a change stores does not hide the date.
+  `ftp_detect::card` decides which is shown; the rules are unchanged.
 - **The post-ride toast offering 95 % of the best 20 minutes is gone**
   (0.18.0): in ERG that number is what the workout asked for, and it
   could contradict the check-in.

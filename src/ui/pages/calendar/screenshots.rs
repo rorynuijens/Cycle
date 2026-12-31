@@ -1167,7 +1167,9 @@ fn screenshots() {
         theme(true);
         shoot_check_in("37-check-in-up-dark", Direction::Up);
         shoot_check_in("38-check-in-hold-dark", Direction::Hold);
+        shoot_check_in_waiting("39-check-in-waiting-dark");
         theme(false);
+        shoot_check_in_waiting("40-check-in-waiting-light");
     }
 
     // The window a failed start leaves on screen — the real refusal message a
@@ -1358,8 +1360,7 @@ fn shoot_devices(name: &str, width: i32, height: i32, state: Radio) {
 }
 
 fn shoot_check_in(name: &str, direction: crate::training::ftp_detect::Direction) {
-    use crate::training::ftp_detect::{Direction, FtpSuggestion};
-    use crate::ui::pages::fitness::ftp_check_in::FtpCheckIn;
+    use crate::training::ftp_detect::{CheckIn, Direction, FtpSuggestion};
 
     let held = "13 of 13 threshold intervals completed, averaging 99% of target";
     let rpe = "Average RPE 4.3 across 3 threshold sessions";
@@ -1384,14 +1385,31 @@ fn shoot_check_in(name: &str, direction: crate::training::ftp_detect::Direction)
             ],
         ),
     };
+    let suggestion = FtpSuggestion {
+        new_ftp,
+        delta_pct,
+        direction,
+        evidence: evidence.into_iter().map(String::from).collect(),
+    };
+    shoot_check_in_card(name, CheckIn::Verdict(suggestion));
+}
+
+/// The check-in with nothing to suggest yet, waiting on both its rules.
+fn shoot_check_in_waiting(name: &str) {
+    use crate::training::ftp_detect::{CheckIn, Waiting};
+    let waiting = Waiting {
+        hard_rides: 2,
+        hard_watts: 182,
+        next_increase: chrono::NaiveDate::from_ymd_opt(2027, 1, 7),
+    };
+    shoot_check_in_card(name, CheckIn::Waiting(waiting));
+}
+
+fn shoot_check_in_card(name: &str, state: crate::training::ftp_detect::CheckIn) {
+    use crate::ui::pages::fitness::ftp_check_in::FtpCheckIn;
     let card = FtpCheckIn::new(Rc::new(|_| {}), Rc::new(|_| {}));
     card.set(
-        Some(FtpSuggestion {
-            new_ftp,
-            delta_pct,
-            direction,
-            evidence: evidence.into_iter().map(String::from).collect(),
-        }),
+        Some(state),
         200,
         chrono::NaiveDate::from_ymd_opt(2026, 10, 23).expect("valid date"),
     );

@@ -11,7 +11,7 @@ there will be a 1.0 has not been decided.
 The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled on
 2026-12-01.
 
-## Status (2026-12-30)
+## Status (2026-12-31)
 
 - **Shipped:** 0.26.0 and 0.26.1, both on 2026-12-16. 0.26.1 holds the rider's own sounds,
   which just missed 0.26.0. 0.27.0, virtual shifting with the Di2 hood buttons, and 0.27.1,
@@ -23,8 +23,9 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
   2026-12-27). 0.27.5 and 0.27.6 together, as 0.27.6, on 2026-12-30, after a ride with them.
   0.27.7, the cadence after a change of chainring, also on 2026-12-30, before a ride with it
   (rider, 2026-12-30). 0.27.8, the 3D view's battery use, the same day, after the rider's
-  review in the app.
-- **Next:** 0.28.0, passing animals, speed wind and the FTP check-in.
+  review in the app. 0.28.0, passing animals, speed wind and the FTP check-in, on
+  2026-12-31, before a ride with it (rider, 2026-12-31).
+- **Next:** 0.30.0, spin-down and FIT/TCX course import.
 - **Hardware:** the Van Rysel D500 arrived on 2026-12-16 and is the live trainer, over
   Bluetooth. See [decisions/hardware.md](decisions/hardware.md).
 
@@ -45,7 +46,7 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
 | 0.27.6 | after 0.27.5 | Dialogs that stayed in memory; API keys read only when needed; one timer per ride; a question before a new ride replaces one under way (rider, 2026-12-27) (**shipped** 30 Dec) |
 | 0.27.7 | after 0.27.6 | The trainer's cadence after a change of chainring (rider, 2026-12-30) (**shipped** 30 Dec) |
 | 0.27.8 | after 0.27.7 | The 3D view's battery use (rider, 2026-12-30; moved from 0.27.7 the same day) (**shipped** 30 Dec) |
-| 0.28.0 | 15 Jan 2027 | Sounds of passing animals, with distance, pan and Doppler; wind that follows riding speed; the FTP check-in says what it is waiting for (rider, 2026-12-26) |
+| 0.28.0 | 15 Jan 2027 | Sounds of passing animals, with distance, pan and Doppler; wind that follows riding speed; the FTP check-in says what it is waiting for (rider, 2026-12-26) (**shipped** 31 Dec) |
 | 0.29.0 | — | Folded into 0.27.0 (rider, 2026-12-16); later versions keep their numbers and dates |
 | 0.30.0 | 22 Jan 2027 | Spin-down (1c), FIT/TCX course import (3d); power match (1d) dropped (rider, 2026-12-17) |
 | 0.31.0 | 29 Jan 2027 | W′ balance |
@@ -414,6 +415,13 @@ Three items. If the week gets tight, the wind is the one to drop.
    rule is what they are waiting on. Show the progress instead, along the lines of "2 of 3
    hard rides, next increase possible from 7 January". Only the display changes, not the
    rules (`training/ftp_detect.rs`); update `docs/ftp-detection.md` with it.
+
+**Shipped 2026-12-31**, not yet ridden. The sounds are approved by ear, with the Doppler
+shift at three times the real one.
+
+Also fixed: crossings a slow rider never met. They started 25 to 30 m ahead, but counted as
+too late from 33 m, so below 8 to 20 km/h, by kind, the deer, squirrel, rabbits, snake, frogs
+and tumbleweed were skipped.
 
 ### Re-sweep (8–12 Feb 2027)
 

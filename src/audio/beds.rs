@@ -155,6 +155,9 @@ fn call_pcms_in(dir: &Path, call: Call) -> Vec<Arc<[i16]>> {
         LOCAL_IN_USE.store(true, Ordering::Relaxed);
         return local;
     }
+    if let Some(other) = call.stand_in() {
+        return call_pcms_in(dir, other);
+    }
     takes(call)
         .iter()
         .filter_map(|bytes| match decode_take(bytes) {
@@ -537,6 +540,16 @@ mod tests {
     }
 
     #[test]
+    fn should_play_the_stand_in_for_a_passing_animal_without_takes() {
+        let dir = ScratchDir::new("sounds");
+        let goat = call_pcms_in(&dir, Call::Goat);
+        assert_eq!(call_pcms_in(&dir, Call::GoatBells), goat);
+        assert!(call_pcms_in(&dir, Call::Dogs).is_empty());
+        put(&dir, "calls/goat_bells_1.ogg", takes(Call::Gull)[0]);
+        assert_eq!(call_pcms_in(&dir, Call::GoatBells).len(), 1);
+    }
+
+    #[test]
     fn should_play_only_the_local_takes_when_there_are_some() {
         let dir = ScratchDir::new("sounds");
         put(&dir, "calls/goat_1.ogg", takes(Call::Gull)[0]);
@@ -690,6 +703,119 @@ mod tests {
                 println!("{name}: {cries} calls");
             }
         }
+    }
+
+    /// Not a test: renders the rider passing each encounter at 29 km/h over its
+    /// biome's bed, and the wind of riding from 10 to 55 km/h and back, for the rider
+    /// to listen to. Set up as `render_biome_mixes`; `CYCLE_RENDER_DOPPLER=3` makes the
+    /// Doppler shift three times the real one.
+    #[test]
+    #[ignore]
+    fn render_passings() {
+        use crate::audio::mix::Mixer;
+        use crate::data::ambience::{gains, playable, with_ride_wind};
+        use crate::data::biome::{Biome, COUNT};
+        use crate::data::course3d::RoadPoint;
+        use crate::data::encounters::{Director, Kind, Trigger};
+        use crate::data::passing::{Ear, Listener, DOPPLER_SCALE};
+
+        let (Some(dir), Some(to)) = (
+            std::env::var_os("CYCLE_CHECK_SOUNDS"),
+            std::env::var_os("CYCLE_RENDER_TO"),
+        ) else {
+            panic!("set CYCLE_CHECK_SOUNDS and CYCLE_RENDER_TO");
+        };
+        let (dir, to) = (std::path::PathBuf::from(dir), std::path::PathBuf::from(to));
+        std::fs::create_dir_all(&to).unwrap();
+        let doppler: f32 = std::env::var("CYCLE_RENDER_DOPPLER")
+            .ok()
+            .and_then(|d| d.parse().ok())
+            .unwrap_or(DOPPLER_SCALE);
+        const TICK_S: f32 = 0.05;
+        const AT_M: f32 = 500.0;
+        let local = local_beds_in(&dir);
+        let road: Vec<RoadPoint> = (0..150)
+            .map(|i| RoadPoint {
+                pos: [0.0, 0.0, -10.0 * i as f32],
+                distance_m: 10.0 * i as f32,
+            })
+            .collect();
+        // Renders `secs` of `biome` with the speed `speed(t)`, `trigger` on the road.
+        let render = |biome: Biome, secs: f32, from_m: f32, speed: &dyn Fn(f32) -> f32, trigger| {
+            let mut land = [0.0f32; COUNT];
+            land[biome as usize] = 1.0;
+            let mut mixer = Mixer::new();
+            mixer.set_master(0.7);
+            let mut director = Director::new(Vec::from_iter(trigger));
+            let mut ear = Ear::new(doppler);
+            let (mut rider, mut last, mut plays) = (from_m, None, 0);
+            let mut out = vec![0.0f32; (TICK_S * RATE as f32) as usize * CHANNELS];
+            let mut pcm: Vec<i16> = Vec::new();
+            for k in 0..(secs / TICK_S) as i64 {
+                let t = k as f32 * TICK_S;
+                let v = speed(t);
+                let bed = with_ride_wind(&gains(&land, false), v);
+                mixer.set_targets(&playable(&bed, &local));
+                for bed in mixer.wanted() {
+                    mixer.install(bed, bed_pcm_in(&dir, bed).unwrap());
+                }
+                director.update(&road, rider, v, t);
+                if let Some(s) = director.sounding() {
+                    let me = Listener {
+                        pos: [0.0, 0.0, -rider],
+                        yaw: -std::f32::consts::FRAC_PI_2,
+                    };
+                    let h = ear.listen(s.encounter, s.pos, s.voice.near_m, &me, k * 50_000);
+                    if let Some(id) = s.play {
+                        if s.play != last {
+                            last = s.play;
+                            plays += 1;
+                            let takes = call_pcms_in(&dir, s.voice.call);
+                            if !takes.is_empty() {
+                                let take = Arc::clone(&takes[s.take as usize % takes.len()]);
+                                mixer.pass(id, take, &h);
+                            }
+                        }
+                        mixer.steer(id, &h);
+                    }
+                }
+                mixer.fill(&mut out);
+                pcm.extend(out.iter().map(|&s| (s * 32_767.0) as i16));
+                rider += v * TICK_S;
+            }
+            (pcm, plays)
+        };
+        let render_kind = |kind: Kind| {
+            let biome = Biome::ALL
+                .into_iter()
+                .find(|&b| Kind::choices(b).contains(&kind))
+                .unwrap();
+            let trigger = Trigger {
+                at_m: AT_M,
+                kind,
+                side: 1.0,
+                seed: 5,
+            };
+            let (pcm, plays) = render(biome, 30.0, AT_M - 150.0, &|_| 8.0, Some(trigger));
+            let name = format!("{kind:?}.wav").to_lowercase();
+            write_wav(&to.join(&name), &pcm);
+            println!("{name}: {plays} sounds");
+        };
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..6 {
+                scope.spawn(|| {
+                    while let Some(&kind) = Kind::ALL.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        if kind.voice().is_some() {
+                            render_kind(kind);
+                        }
+                    }
+                });
+            }
+        });
+        let speed = |t: f32| (10.0 + 45.0 * (t / 50.0 * std::f32::consts::PI).sin()) / 3.6;
+        let (pcm, _) = render(Biome::Temperate, 50.0, 0.0, &speed, None);
+        write_wav(&to.join("ride-wind.wav"), &pcm);
     }
 
     /// 16-bit stereo PCM at the mix rate, as a WAV file.

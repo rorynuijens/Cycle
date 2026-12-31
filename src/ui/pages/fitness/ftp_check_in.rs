@@ -4,13 +4,15 @@
 //! Accept-only, like the ramp test's card (`ui/widgets/ftp_result.rs`): FTP is
 //! the number every target, zone and load figure is scaled to, so it moves when
 //! the rider presses the button and not before. The verdict is reached in
-//! [`crate::training::ftp_detect::check_in`]; this only says what it found.
+//! [`crate::training::ftp_detect::card`]; this only says what it found.
 
 use adw::prelude::*;
 use chrono::NaiveDate;
 use std::rc::Rc;
 
-use crate::training::ftp_detect::{Direction, FtpSuggestion, Snooze};
+use crate::training::ftp_detect::{
+    CheckIn, Direction, FtpSuggestion, Snooze, Waiting, MIN_HARD_SECONDS, MIN_HARD_SESSIONS,
+};
 
 /// Said before the rider accepts: nothing has changed yet.
 const OFFERED: &str = "From your threshold work over the last four weeks. Nothing has \
@@ -19,6 +21,9 @@ const OFFERED: &str = "From your threshold work over the last four weeks. Nothin
 const ACCEPTED: &str = "Your FTP is updated, and this check-in is in your FTP history.";
 /// Said over a verdict that leaves the number where it is.
 const HOLDING: &str = "From your threshold work over the last four weeks.";
+
+/// Said while there is no verdict yet.
+const WAITING: &str = "Suggests a new FTP once your threshold work shows it should change.";
 
 pub struct FtpCheckIn {
     holder: gtk::Box,
@@ -45,15 +50,23 @@ impl FtpCheckIn {
         &self.holder
     }
 
-    /// Show `suggestion`, or hide the card when there is none. `today` dates
-    /// the snooze if the rider sets the card aside.
-    pub fn set(&self, suggestion: Option<FtpSuggestion>, current_ftp: u32, today: NaiveDate) {
+    /// Show `card`, or hide it when there is none. `today` dates the snooze if
+    /// the rider sets a verdict aside.
+    pub fn set(&self, card: Option<CheckIn>, current_ftp: u32, today: NaiveDate) {
         while let Some(child) = self.holder.first_child() {
             self.holder.remove(&child);
         }
-        let Some(suggestion) = suggestion else {
-            self.holder.set_visible(false);
-            return;
+        let suggestion = match card {
+            None => {
+                self.holder.set_visible(false);
+                return;
+            }
+            Some(CheckIn::Waiting(waiting)) => {
+                self.holder.set_visible(true);
+                self.holder.append(&build_waiting(&waiting));
+                return;
+            }
+            Some(CheckIn::Verdict(suggestion)) => suggestion,
         };
         self.holder.set_visible(true);
         self.holder.append(&build(
@@ -65,6 +78,50 @@ impl FtpCheckIn {
             Rc::clone(&self.on_snooze),
         ));
     }
+}
+
+/// The card while the check-in has nothing to suggest: what it waits for.
+fn build_waiting(waiting: &Waiting) -> adw::PreferencesGroup {
+    let group = adw::PreferencesGroup::builder()
+        .title("FTP Check-in")
+        .description(WAITING)
+        .build();
+    for (title, subtitle) in waiting_rows(waiting) {
+        group.add(
+            &adw::ActionRow::builder()
+                .title(title)
+                .subtitle(subtitle)
+                .title_lines(0)
+                .subtitle_lines(0)
+                .use_markup(false)
+                .build(),
+        );
+    }
+    group
+}
+
+/// What the check-in waits for, a title and a sentence each: the hard rides
+/// while there are too few, and the day an increase is possible again.
+fn waiting_rows(waiting: &Waiting) -> Vec<(String, String)> {
+    let mut rows = Vec::new();
+    if waiting.hard_rides < MIN_HARD_SESSIONS {
+        rows.push((
+            format!("{} of {MIN_HARD_SESSIONS} hard rides", waiting.hard_rides),
+            format!(
+                "In the last four weeks. A ride counts with at least {} minutes at a target of \
+                 {} W or more.",
+                MIN_HARD_SECONDS / 60,
+                waiting.hard_watts
+            ),
+        ));
+    }
+    if let Some(day) = waiting.next_increase {
+        rows.push((
+            format!("Next increase possible from {}", day.format("%-d %B")),
+            "Your FTP changed recently, and a new one needs three weeks to settle.".to_string(),
+        ));
+    }
+    rows
 }
 
 fn build(
@@ -216,6 +273,27 @@ mod tests {
             direction,
             evidence: vec![],
         }
+    }
+
+    #[test]
+    fn should_say_only_what_is_still_being_waited_for() {
+        let day = NaiveDate::from_ymd_opt(2027, 1, 7);
+        let titles = |hard_rides, next_increase| -> Vec<String> {
+            waiting_rows(&Waiting {
+                hard_rides,
+                hard_watts: 182,
+                next_increase,
+            })
+            .into_iter()
+            .map(|(title, _)| title)
+            .collect()
+        };
+        assert_eq!(titles(2, None), ["2 of 3 hard rides"]);
+        assert_eq!(
+            titles(0, day),
+            ["0 of 3 hard rides", "Next increase possible from 7 January"]
+        );
+        assert_eq!(titles(3, day), ["Next increase possible from 7 January"]);
     }
 
     #[test]

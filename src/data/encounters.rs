@@ -19,6 +19,7 @@
 //!
 //! Pure: no GTK, no GL. Scene space as in `course3d`: metres, x east, z south.
 
+use crate::data::ambience::Call;
 use crate::data::biome::{self, Biome};
 use crate::data::course3d::{position_at, RoadPoint};
 use crate::data::palette::{self, Rgb};
@@ -141,6 +142,40 @@ impl Kind {
         }
     }
 
+    /// What it sounds like; `None` for the silent ones.
+    pub fn voice(self) -> Option<Voice> {
+        let v = |call, near_m, first, again_s| {
+            Some(Voice {
+                call,
+                near_m,
+                first,
+                again_s,
+            })
+        };
+        match self {
+            Kind::Dogs => v(Call::Dogs, 8.0, First::After(1.2), Some([5.0, 10.0])),
+            Kind::Goat => v(Call::GoatBells, 8.0, First::Near, None),
+            Kind::Snake => v(Call::Snake, 6.0, First::After(0.5), None),
+            Kind::Tumbleweed => v(Call::Tumbleweed, 8.0, First::After(0.8), None),
+            Kind::Camels => v(Call::Camels, 15.0, First::Near, None),
+            Kind::Deer => v(Call::Deer, 12.0, First::After(0.2), None),
+            Kind::Squirrel => v(Call::Squirrel, 8.0, First::After(0.2), None),
+            Kind::Owl => v(Call::Owl, 10.0, First::After(0.0), None),
+            Kind::Flock => v(Call::Sheepdog, 25.0, First::After(1.0), Some([7.0, 12.0])),
+            Kind::Chickens => v(Call::Chickens, 8.0, First::Startled, None),
+            Kind::Gulls => v(Call::Gull, 10.0, First::After(2.0), Some([5.0, 9.0])),
+            Kind::Dolphins => v(Call::Dolphins, 130.0, First::After(2.0), Some([7.0, 12.0])),
+            Kind::Eagle => v(Call::EagleDive, 20.0, First::After(4.8), None),
+            Kind::Marmots => v(Call::Marmot, 12.0, First::Near, None),
+            Kind::FlockRun => v(Call::FlockRun, 14.0, First::After(1.0), Some([6.0, 10.0])),
+            Kind::Geese => v(Call::Geese, 20.0, First::After(2.0), Some([7.0, 10.0])),
+            Kind::Heron => v(Call::Heron, 12.0, First::Startled, None),
+            Kind::Frogs => v(Call::Frog, 8.0, First::After(0.3), None),
+            Kind::Ducks => v(Call::Ducks, 15.0, First::Startled, None),
+            Kind::Rabbits => None,
+        }
+    }
+
     /// A crossing: the animals go over the road, ahead of the rider.
     fn crossing(self) -> Option<Crossing> {
         let c = |seconds, lead_m, half_m, clear_m| {
@@ -183,6 +218,48 @@ impl Kind {
     }
 }
 
+/// What an encounter sounds like.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Voice {
+    pub call: Call,
+    /// At full loudness within this, in metres: how far it carries.
+    pub near_m: f32,
+    first: First,
+    /// The gap to the next one, in seconds, for animals that go on calling.
+    again_s: Option<[f32; 2]>,
+}
+
+/// When an encounter is first heard.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum First {
+    /// This many seconds after it starts.
+    After(f32),
+    /// Just before the rider passes, so they pass it while it sounds.
+    Near,
+    /// As the animals take fright.
+    Startled,
+}
+
+/// An animal that waits to be passed is heard this many seconds before...
+const NEAR_S: f32 = 2.5;
+/// ...and from this far off however slow the rider, in metres.
+const NEAR_M: f32 = 12.0;
+
+/// The animal heard now, and where it is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Sounding {
+    pub voice: Voice,
+    /// Which encounter this is.
+    pub encounter: u32,
+    /// Counts every sound of the ride: a new number is a new sound to play.
+    /// `None` until this encounter's first.
+    pub play: Option<u32>,
+    /// Any number, to pick a take by.
+    pub take: u32,
+    /// In scene space.
+    pub pos: [f32; 3],
+}
+
 /// How a crossing goes: it takes `seconds` at its own pace, starts when the
 /// rider is `lead_m` off (further, the faster they ride), runs from
 /// `half_m` one side of the road to `half_m` the other, and is over before
@@ -197,10 +274,17 @@ struct Crossing {
 
 impl Crossing {
     /// How far off the rider is when it starts, at `speed_ms`: far enough
-    /// that at that speed the crossing is over with room to spare.
+    /// that at that speed the crossing is over with room to spare, and always
+    /// before it is [`Self::too_late`], or a slow rider would never see one.
     fn start_gap(&self, speed_ms: f32) -> f32 {
         self.lead_m
             .max(speed_ms.max(0.0) * self.seconds + self.clear_m + 6.0)
+            .max(self.too_late() + 3.0)
+    }
+
+    /// Nearer than this there is no room left to cross in.
+    fn too_late(&self) -> f32 {
+        self.clear_m + 15.0
     }
 }
 
@@ -349,6 +433,15 @@ pub struct Director {
     leaving: Vec<Actor>,
     left_s: f32,
     last_m: Option<f32>,
+    /// What is heard, and when it is next due — `None` for no more.
+    sounding: Option<Sounding>,
+    due_s: Option<f32>,
+    encounters: u32,
+    plays: u32,
+    /// Whether the animal heard is still about: gone, its sound stays where
+    /// it was last.
+    lead_here: bool,
+    now_s: f32,
 }
 
 impl Director {
@@ -361,6 +454,61 @@ impl Director {
             leaving: Vec::new(),
             left_s: 0.0,
             last_m: None,
+            sounding: None,
+            due_s: None,
+            encounters: 0,
+            plays: 0,
+            lead_here: false,
+            now_s: 0.0,
+        }
+    }
+
+    /// The animal heard as of the last [`Self::update`].
+    pub fn sounding(&self) -> Option<Sounding> {
+        self.sounding
+    }
+
+    /// Moves what is heard to `lead`, and starts its next sound when due.
+    fn sound(&mut self, road: &[RoadPoint], a: &Active, lead: Spot, rider_m: f32, speed: f32) {
+        let t = a.trigger;
+        let Some(pos) = place(road, lead) else {
+            return;
+        };
+        let number = self.encounters;
+        if self.sounding.is_none_or(|s| s.encounter != number) {
+            self.sounding = t.kind.voice().map(|voice| Sounding {
+                voice,
+                encounter: number,
+                play: None,
+                take: 0,
+                pos,
+            });
+            self.due_s = None;
+        }
+        let Some(s) = self.sounding.as_mut() else {
+            return;
+        };
+        s.pos = pos;
+        let now_s = self.now_s;
+        let due = if s.play.is_none() {
+            match s.voice.first {
+                First::After(wait) => now_s - a.started_s >= wait,
+                First::Near => t.at_m - rider_m <= NEAR_M.max(speed * NEAR_S),
+                First::Startled => a.cue.is_some(),
+            }
+        } else {
+            // Dogs that gave up the chase have barked enough.
+            a.cue.is_none() && self.due_s.is_some_and(|at| now_s >= at)
+        };
+        if due {
+            self.plays += 1;
+            let h = splitmix(t.seed ^ 0x50D0 ^ self.plays as u64);
+            s.play = Some(self.plays);
+            s.take = (h >> 8) as u32;
+            self.due_s = s
+                .voice
+                .again_s
+                .map(|[lo, hi]| now_s + lo + (hi - lo) * biome::unit(h));
         }
     }
 
@@ -393,10 +541,12 @@ impl Director {
                 self.active = None;
                 self.last_actors.clear();
                 self.leaving.clear();
+                self.sounding = None;
                 self.next = self.triggers.partition_point(|t| t.at_m <= rider_m);
             }
         }
         self.last_m = Some(rider_m);
+        self.now_s = now_s;
         if self.active.is_none() {
             self.start_next(rider_m, speed, now_s);
         }
@@ -413,12 +563,28 @@ impl Director {
                 now.clear();
             } else {
                 self.active = Some(active);
+                if let Some(lead) = now.first() {
+                    self.lead_here = true;
+                    self.sound(road, &active, lead.now, rider_m, speed);
+                }
                 self.last_actors.clone_from(&now);
             }
         }
         let since = (now_s - self.left_s).max(0.0);
         if since > LEAVE_MAX_S {
             self.leaving.clear();
+        }
+        // The one heard leads the leavers till it goes.
+        if self.active.is_none() && self.lead_here {
+            let lead = self.leaving.first().map(|a| leave(a, since));
+            match lead.filter(|a| !out_of_sight(a, rider_m)) {
+                Some(a) => {
+                    if let (Some(s), Some(pos)) = (self.sounding.as_mut(), place(road, a.now)) {
+                        s.pos = pos;
+                    }
+                }
+                None => self.lead_here = false,
+            }
         }
         // Once out of sight, gone for good: a flock outrunning a slow rider
         // must not run back into the picture from behind the camera.
@@ -432,7 +598,7 @@ impl Director {
         while let Some(t) = self.triggers.get(self.next).copied() {
             let gap = t.at_m - rider_m;
             let (start, too_late) = match t.kind.crossing() {
-                Some(c) => (c.start_gap(speed), c.clear_m + 15.0),
+                Some(c) => (c.start_gap(speed), c.too_late()),
                 None => t.kind.window(),
             };
             if gap < too_late {
@@ -442,6 +608,7 @@ impl Director {
             }
             if gap <= start {
                 self.next += 1;
+                self.encounters += 1;
                 self.active = Some(Active {
                     trigger: t,
                     started_s: now_s,
@@ -1348,6 +1515,71 @@ mod tests {
             side,
             seed,
         }])
+    }
+
+    /// Rides one encounter at `speed` and notes every new sound: when, how
+    /// far the rider still had to its spot, and where it was.
+    fn sounds(kind: Kind, speed: f32) -> Vec<(f32, f32, Sounding)> {
+        let road = north_road(300);
+        let mut d = one(kind, 1_000.0, 1.0, 5);
+        let (mut rider, mut clock, mut last) = (700.0f32, 0.0f32, None);
+        let mut out = Vec::new();
+        while rider < 1_400.0 {
+            d.update(&road, rider, speed, clock);
+            if let Some(s) = d.sounding().filter(|s| s.play.is_some() && s.play != last) {
+                last = s.play;
+                out.push((clock, 1_000.0 - rider, s));
+            }
+            rider += speed / 30.0;
+            clock += 1.0 / 30.0;
+        }
+        out
+    }
+
+    #[test]
+    fn should_give_every_encounter_but_the_rabbits_a_sound() {
+        for kind in Kind::ALL {
+            // From a steep climb, 7 km/h, to a fast descent.
+            for speed in [2.0, 4.0, 5.5, 8.0, 16.0] {
+                let heard = sounds(kind, speed);
+                assert_eq!(heard.is_empty(), kind == Kind::Rabbits, "{kind:?} {speed}");
+                let again = kind.voice().and_then(|v| v.again_s);
+                if again.is_none() {
+                    assert!(heard.len() <= 1, "{kind:?} at {speed}: {}", heard.len());
+                }
+                for pair in heard.windows(2) {
+                    let gap = pair[1].0 - pair[0].0;
+                    let [lo, hi] = again.unwrap();
+                    assert!(gap > lo - 0.05 && gap < hi + 0.05, "{kind:?}: {gap} s");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn should_ring_the_goats_bell_as_the_rider_passes_it() {
+        for (speed, from_m) in [(3.0, NEAR_M), (10.0, 10.0 * NEAR_S)] {
+            let heard = sounds(Kind::Goat, speed);
+            assert!(
+                (heard[0].1 - from_m).abs() <= speed / 30.0 + 0.01,
+                "{heard:?}"
+            );
+            assert!((heard[0].2.pos[0] - 4.8).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn should_leave_the_sound_behind_and_drop_it_on_a_jump() {
+        let road = north_road(300);
+        let mut d = one(Kind::Goat, 1_000.0, 1.0, 5);
+        for k in 0..400 {
+            d.update(&road, 940.0 + k as f32 * 0.3, 9.0, k as f32 / 30.0);
+        }
+        // 59 m past it and long out of the picture: still heard back there.
+        let s = d.sounding().expect("the goat");
+        assert!((-s.pos[2] - 1_000.0).abs() < 5.0, "{:?}", s.pos);
+        d.update(&road, 500.0, 9.0, 14.0);
+        assert_eq!(d.sounding(), None);
     }
 
     /// Ride `road` with speeds from `speed(t)`, 30 frames a second, calling
