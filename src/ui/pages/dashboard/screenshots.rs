@@ -199,3 +199,60 @@ fn dashboard_screenshots() {
         }
     }
 }
+
+/// The Coach rows, and the dialog each one opens.
+#[test]
+#[ignore = "a tool for reviewing UI, not an assertion"]
+fn dashboard_dialog_screenshots() {
+    use crate::ai::retrospective::RetroPeriod;
+    use crate::ui::leak_tests::{coach_section, press_row};
+    start();
+    let rt = tokio::runtime::Runtime::new().expect("a tokio runtime");
+    let today = Local::now().date_naive();
+    let pool = rt.block_on(async {
+        let pool = situation("pick", today).await;
+        let text = "1. **Training load**: Three rides and 180 TSS, a little more than the week \
+                    before.\n2. **Quality**: Both threshold sessions were finished on target.\n\
+                    3. **Next week**: Keep two hard days, and leave a day between them.";
+        ai_cache::set_retrospective(&pool, RetroPeriod::Weekly, text)
+            .await
+            .unwrap();
+        pool
+    });
+    let wait = || {
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(500);
+        while std::time::Instant::now() < until {
+            glib::MainContext::default().iteration(false);
+        }
+    };
+    for (dark, mode) in [(false, "light"), (true, "dark")] {
+        theme(dark);
+        for (title, name) in [
+            ("", "rows"),
+            ("Morning Brief", "brief"),
+            ("FTP Check-in", "ftp"),
+            ("Retrospective", "retro"),
+        ] {
+            let (section, store) = coach_section(&pool, rt.handle());
+            let shown = Rc::clone(&section);
+            store.observe(move |state| shown.set_brief(state));
+            store.start();
+            let content = gtk::Box::builder()
+                .margin_top(24)
+                .margin_start(24)
+                .margin_end(24)
+                .build();
+            section.widget().set_hexpand(true);
+            content.append(section.widget());
+            let window = adw::Window::builder().content(&content).build();
+            window.set_default_size(936, 760);
+            window.present();
+            wait();
+            if !title.is_empty() {
+                press_row(section.widget().upcast_ref(), title);
+                wait();
+            }
+            shoot(&window, 936, 760, &format!("coach-{name}-{mode}"));
+        }
+    }
+}

@@ -66,7 +66,9 @@ pub(crate) fn shoot(window: &impl IsA<gtk::Window>, width: i32, height: i32, nam
     // ground, and on a cold first run after a rebuild it produced no node at
     // all — a spurious failure in a tool whose whole job is to be looked at.
     let node = (0..10)
-        .find_map(|_| {
+        .find_map(|attempt| {
+            // A compositor answers in its own time, so later tries wait for it.
+            std::thread::sleep(std::time::Duration::from_millis(attempt * 20));
             for _ in 0..200 {
                 while glib::MainContext::default().iteration(false) {}
             }
@@ -1156,7 +1158,7 @@ fn screenshots() {
         theme(false);
     }
 
-    // The Fitness page's FTP check-in, in each of its three verdicts. The
+    // The Dashboard's FTP check-in, in each of its three verdicts. The
     // hold is what the rider's own data says today (2026-10-23).
     {
         use crate::training::ftp_detect::Direction;
@@ -1406,23 +1408,27 @@ fn shoot_check_in_waiting(name: &str) {
 }
 
 fn shoot_check_in_card(name: &str, state: crate::training::ftp_detect::CheckIn) {
-    use crate::ui::pages::fitness::ftp_check_in::FtpCheckIn;
-    let card = FtpCheckIn::new(Rc::new(|_| {}), Rc::new(|_| {}));
-    card.set(
-        Some(state),
-        200,
-        chrono::NaiveDate::from_ymd_opt(2026, 10, 23).expect("valid date"),
-    );
-    let clamp = adw::Clamp::builder()
-        .maximum_size(1200)
-        .margin_top(24)
-        .margin_bottom(24)
-        .margin_start(24)
-        .margin_end(24)
-        .child(card.widget())
-        .build();
-    let window = adw::Window::builder().content(&clamp).build();
-    shoot(&window, 900, 360, name);
+    use crate::ui::pages::dashboard::ftp_check_in::{open, Answers};
+    let page = gtk::Box::default();
+    let window = adw::Window::builder().content(&page).build();
+    let answers = Answers {
+        on_accept: Rc::new(|_| {}),
+        on_snooze: Rc::new(|_| {}),
+    };
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 10, 23).expect("valid date");
+    // The dialog needs a window with a size to open in, and time to lay itself out.
+    let settle = || {
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(300);
+        while std::time::Instant::now() < until {
+            glib::MainContext::default().iteration(false);
+        }
+    };
+    window.set_default_size(900, 660);
+    window.present();
+    settle();
+    open(&page, &state, 200, today, answers);
+    settle();
+    shoot(&window, 900, 660, name);
 }
 
 fn find_combo(w: &gtk::Widget) -> Option<adw::ComboRow> {

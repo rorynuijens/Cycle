@@ -56,6 +56,55 @@ fn remove_buttons(widget: &gtk::Widget) -> Vec<gtk::Button> {
         .collect()
 }
 
+/// Press the row called `title` under `widget`.
+pub(crate) fn press_row(widget: &gtk::Widget, title: &str) {
+    let mut all = Vec::new();
+    collect(widget, &mut all);
+    let row = all
+        .iter()
+        .filter_map(glib::WeakRef::upgrade)
+        .filter_map(|w| w.downcast::<adw::ActionRow>().ok())
+        .find(|row| row.title() == title)
+        .unwrap_or_else(|| panic!("no row {title}"));
+    adw::prelude::ActionRowExt::activate(&row);
+}
+
+/// The Dashboard's Coach rows, with a new FTP on offer.
+pub(crate) fn coach_section(
+    pool: &sqlx::SqlitePool,
+    rt: &tokio::runtime::Handle,
+) -> (
+    Rc<pages::dashboard::coach::CoachSection>,
+    Rc<crate::ui::brief_store::BriefStore>,
+) {
+    use crate::training::ftp_detect::{CheckIn, Direction, FtpSuggestion};
+    use pages::dashboard::{coach, ftp_check_in, retrospective};
+    let athlete = Rc::new(RefCell::new(AthleteProfile::default()));
+    let store = crate::ui::brief_store::BriefStore::new(
+        pool.clone(),
+        rt.clone(),
+        Rc::clone(&athlete),
+        Rc::new(|_| {}),
+    );
+    let section = coach::CoachSection::new(
+        Rc::clone(&store),
+        retrospective::Retrospective::new(pool.clone(), rt.clone(), athlete),
+        ftp_check_in::Answers {
+            on_accept: Rc::new(|_| {}),
+            on_snooze: Rc::new(|_| {}),
+        },
+    );
+    let offer = FtpSuggestion {
+        new_ftp: 206,
+        delta_pct: 3.0,
+        direction: Direction::Up,
+        evidence: vec!["Three hard rides, all finished on target".into()],
+    };
+    let today = chrono::Local::now().date_naive();
+    section.set_check_in(Some(CheckIn::Verdict(offer)), 200, today);
+    (section, store)
+}
+
 /// Open a dialog on `host`, close it, and return what it leaves behind.
 fn left_by_dialog(host: &adw::Window, name: &str, open: impl FnOnce()) -> Vec<String> {
     open();
@@ -133,10 +182,14 @@ fn should_free_every_dialog_when_it_closes() {
     app.register(gio::Cancellable::NONE).expect("registered");
 
     let anchor = gtk::Button::with_label("anchor");
+    let (coach, _store) = coach_section(&pool, &handle);
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    content.append(&anchor);
+    content.append(coach.widget());
     let host = adw::Window::builder()
         .default_width(1000)
         .default_height(800)
-        .content(&anchor)
+        .content(&content)
         .build();
     host.present();
     run_for(Duration::from_millis(300));
@@ -231,6 +284,15 @@ fn should_free_every_dialog_when_it_closes() {
             );
         }),
     ));
+
+    for title in ["Morning Brief", "FTP Check-in", "Retrospective"] {
+        leaks.push((
+            title,
+            left_by_dialog(&host, title, || {
+                press_row(coach.widget().upcast_ref(), title)
+            }),
+        ));
+    }
 
     // The other two are windows of their own.
     let parent = adw::ApplicationWindow::builder().application(&app).build();

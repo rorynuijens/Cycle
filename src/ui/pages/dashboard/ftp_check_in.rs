@@ -25,65 +25,61 @@ const HOLDING: &str = "From your threshold work over the last four weeks.";
 /// Said while there is no verdict yet.
 const WAITING: &str = "Suggests a new FTP once your threshold work shows it should change.";
 
-pub struct FtpCheckIn {
-    holder: gtk::Box,
+/// What the rider's answer does.
+#[derive(Clone)]
+pub struct Answers {
     /// Handed the new FTP; it is what actually changes anything.
-    on_accept: Rc<dyn Fn(u32)>,
-    /// Handed the snooze to store when the rider sets the card aside.
-    on_snooze: Rc<dyn Fn(Snooze)>,
+    pub on_accept: Rc<dyn Fn(u32)>,
+    /// Handed the snooze to store when the rider sets the check-in aside.
+    pub on_snooze: Rc<dyn Fn(Snooze)>,
 }
 
-impl FtpCheckIn {
-    pub fn new(on_accept: Rc<dyn Fn(u32)>, on_snooze: Rc<dyn Fn(Snooze)>) -> Self {
-        let holder = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .visible(false)
-            .build();
-        Self {
-            holder,
-            on_accept,
-            on_snooze,
-        }
-    }
+/// Open `check_in` over `parent`. `today` dates the snooze if the rider sets it aside.
+pub fn open(
+    parent: &impl IsA<gtk::Widget>,
+    check_in: &CheckIn,
+    current_ftp: u32,
+    today: NaiveDate,
+    answers: Answers,
+) -> adw::Dialog {
+    let content = super::dialog_content();
+    content.append(&match check_in {
+        CheckIn::Waiting(waiting) => build_waiting(waiting),
+        CheckIn::Verdict(suggestion) => build(suggestion, current_ftp, today, answers),
+    });
+    let dialog = super::dialog("FTP Check-in", &content, None);
+    dialog.present(Some(parent));
+    dialog
+}
 
-    pub fn widget(&self) -> &gtk::Box {
-        &self.holder
-    }
-
-    /// Show `card`, or hide it when there is none. `today` dates the snooze if
-    /// the rider sets a verdict aside.
-    pub fn set(&self, card: Option<CheckIn>, current_ftp: u32, today: NaiveDate) {
-        while let Some(child) = self.holder.first_child() {
-            self.holder.remove(&child);
+/// The row on the page: a line that says where the check-in stands, and whether it asks the
+/// rider to decide something.
+pub fn summary(check_in: &CheckIn, current_ftp: u32) -> (String, bool) {
+    match check_in {
+        CheckIn::Verdict(s) if offers_change(s.direction) => (
+            format!(
+                "Suggests {} W. {}",
+                s.new_ftp,
+                change_sentence(s, current_ftp)
+            ),
+            true,
+        ),
+        CheckIn::Verdict(s) => (headline(s), false),
+        CheckIn::Waiting(w) => {
+            let rows = waiting_rows(w);
+            let line = match (w.hard_rides < MIN_HARD_SESSIONS, rows.first()) {
+                (true, Some((title, _))) => format!("{title} in the last four weeks"),
+                (false, Some((title, _))) => title.clone(),
+                (_, None) => WAITING.to_string(),
+            };
+            (line, false)
         }
-        let suggestion = match card {
-            None => {
-                self.holder.set_visible(false);
-                return;
-            }
-            Some(CheckIn::Waiting(waiting)) => {
-                self.holder.set_visible(true);
-                self.holder.append(&build_waiting(&waiting));
-                return;
-            }
-            Some(CheckIn::Verdict(suggestion)) => suggestion,
-        };
-        self.holder.set_visible(true);
-        self.holder.append(&build(
-            &suggestion,
-            current_ftp,
-            today,
-            &self.holder,
-            Rc::clone(&self.on_accept),
-            Rc::clone(&self.on_snooze),
-        ));
     }
 }
 
 /// The card while the check-in has nothing to suggest: what it waits for.
 fn build_waiting(waiting: &Waiting) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::builder()
-        .title("FTP Check-in")
         .description(WAITING)
         .build();
     for (title, subtitle) in waiting_rows(waiting) {
@@ -128,13 +124,13 @@ fn build(
     suggestion: &FtpSuggestion,
     current_ftp: u32,
     today: NaiveDate,
-    holder: &gtk::Box,
-    on_accept: Rc<dyn Fn(u32)>,
-    on_snooze: Rc<dyn Fn(Snooze)>,
+    Answers {
+        on_accept,
+        on_snooze,
+    }: Answers,
 ) -> adw::PreferencesGroup {
     let moves = offers_change(suggestion.direction);
     let group = adw::PreferencesGroup::builder()
-        .title("FTP Check-in")
         .description(if moves { OFFERED } else { HOLDING })
         .build();
 
@@ -160,8 +156,18 @@ fn build(
 
     let buttons = gtk::Box::builder()
         .orientation(gtk::Orientation::Horizontal)
-        .spacing(6)
-        .valign(gtk::Align::Center)
+        .spacing(12)
+        .halign(gtk::Align::End)
+        .margin_top(12)
+        .margin_bottom(12)
+        .margin_start(12)
+        .margin_end(12)
+        .build();
+
+    let actions = adw::PreferencesRow::builder()
+        .activatable(false)
+        .focusable(false)
+        .child(&buttons)
         .build();
 
     // "Not now" on a change, "Got it" on a hold: either way the card goes for
@@ -173,15 +179,15 @@ fn build(
         .build();
     let direction = suggestion.direction;
     let on_snooze_accept = Rc::clone(&on_snooze);
-    snooze_btn.connect_clicked(glib::clone!(
-        // Weak: the holder owns this button through the group.
-        #[weak]
-        holder,
-        move |_| {
-            on_snooze(Snooze::starting(today, direction));
-            holder.set_visible(false);
+    snooze_btn.connect_clicked(move |button| {
+        on_snooze(Snooze::starting(today, direction));
+        let dialog = button
+            .ancestor(adw::Dialog::static_type())
+            .and_downcast::<adw::Dialog>();
+        if let Some(dialog) = dialog {
+            dialog.close();
         }
-    ));
+    });
     buttons.append(&snooze_btn);
 
     if moves {
@@ -197,9 +203,9 @@ fn build(
             #[weak]
             group,
             #[weak]
-            buttons,
+            actions,
             move |_| {
-                buttons.set_visible(false);
+                actions.set_visible(false);
                 group.set_description(Some(ACCEPTED));
                 on_accept(new_ftp);
                 // The change starts the cooldown, and a card saying "looks
@@ -210,7 +216,7 @@ fn build(
         ));
         buttons.append(&accept_btn);
     }
-    group.set_header_suffix(Some(&buttons));
+    group.add(&actions);
     group
 }
 
@@ -294,6 +300,32 @@ mod tests {
             ["0 of 3 hard rides", "Next increase possible from 7 January"]
         );
         assert_eq!(titles(3, day), ["Next increase possible from 7 January"]);
+    }
+
+    #[test]
+    fn should_ask_for_a_decision_only_when_the_number_moves() {
+        let up = CheckIn::Verdict(suggestion(206, 3.0, Direction::Up));
+        assert_eq!(
+            summary(&up, 200),
+            ("Suggests 206 W. Up 3% from 200 W.".into(), true)
+        );
+        let hold = CheckIn::Verdict(suggestion(200, 0.0, Direction::Hold));
+        assert_eq!(summary(&hold, 200), ("FTP 200 W looks right".into(), false));
+        let waiting = |hard_rides| {
+            CheckIn::Waiting(Waiting {
+                hard_rides,
+                hard_watts: 182,
+                next_increase: NaiveDate::from_ymd_opt(2027, 1, 7),
+            })
+        };
+        assert_eq!(
+            summary(&waiting(1), 200),
+            ("1 of 3 hard rides in the last four weeks".into(), false)
+        );
+        assert_eq!(
+            summary(&waiting(3), 200),
+            ("Next increase possible from 7 January".into(), false)
+        );
     }
 
     #[test]

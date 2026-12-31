@@ -8,10 +8,9 @@ use std::sync::Arc;
 use chrono::NaiveDate;
 use sqlx::SqlitePool;
 
+use crate::data::db;
 use crate::data::ride_totals::{RideTotals, RideTotalsStore};
-use crate::data::{db, settings};
 use crate::training::analytics::{run_figures, RunFigures, WELLNESS_WINDOW_DAYS};
-use crate::training::ftp_detect::Snooze;
 
 /// Everything the page's charts are drawn from, loaded in one pass.
 pub struct FitnessData {
@@ -20,11 +19,8 @@ pub struct FitnessData {
     pub icu_activities: Vec<db::IntervalsActivity>,
     pub wellness: Vec<db::WellnessEntry>,
     pub runs: Vec<RunFigures>,
-    /// What the rides' samples add up to, the FTP check-in's evidence included.
+    /// What the rides' samples add up to.
     pub totals: Arc<RideTotals>,
-    /// The day of the most recent FTP change, whatever made it.
-    pub last_ftp_change: Option<NaiveDate>,
-    pub snooze: Option<Snooze>,
 }
 
 /// Reduce each synced run to its best paces, one run's samples in memory at a time.
@@ -52,51 +48,6 @@ pub async fn load_fitness_data(
         wellness: db::load_wellness_recent(pool, WELLNESS_WINDOW_DAYS as u32).await?,
         runs: load_run_figures(pool).await?,
         totals: totals.get(pool).await?,
-        // Oldest first, so the last entry is the latest change.
-        last_ftp_change: db::load_ftp_history(pool)
-            .await?
-            .last()
-            .map(|(day, _)| *day),
-        snooze: settings::ftp_check_in_snooze(pool).await?,
-    })
-}
-
-/// The training history behind a retrospective prompt.
-pub struct RetroPromptData {
-    /// Sessions inside the retrospective period.
-    pub records: Vec<db::SessionRecord>,
-    pub icu_acts: Vec<db::IntervalsActivity>,
-    pub intervals_all: Vec<(NaiveDate, f32)>,
-    pub wellness: Vec<db::WellnessEntry>,
-    /// Every ride ever, as summaries — the fitness trend needs history from
-    /// before the period. Summaries, not records: the trend only reads stored
-    /// metrics, and loading each ride's samples to compute figures the columns
-    /// already hold costs half a megabyte of JSON per riding hour.
-    pub all_rides: Vec<db::SessionSummary>,
-    pub athlete_context: String,
-}
-
-/// Load the history a retrospective is based on. Aborts on the first failure,
-/// for the same reason as [`load_fitness_prompt_data`].
-pub async fn load_retro_prompt_data(
-    pool: &SqlitePool,
-    start_utc: &str,
-    end_utc: &str,
-    start_date: NaiveDate,
-    today: NaiveDate,
-) -> anyhow::Result<RetroPromptData> {
-    Ok(RetroPromptData {
-        records: db::load_sessions_between(pool, start_utc, end_utc).await?,
-        icu_acts: db::load_unlinked_intervals_activities(pool).await?,
-        intervals_all: db::load_intervals_tss_pairs(pool).await?,
-        wellness: db::load_wellness_between(
-            pool,
-            &start_date.format("%Y-%m-%d").to_string(),
-            &today.format("%Y-%m-%d").to_string(),
-        )
-        .await?,
-        all_rides: db::load_session_summaries(pool).await?,
-        athlete_context: settings::coaching_context(pool).await?,
     })
 }
 

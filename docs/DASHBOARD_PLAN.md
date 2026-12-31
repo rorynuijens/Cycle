@@ -174,6 +174,9 @@ Each step leaves the app working, with its tests, and is its own commit.
    the coach's prompt. Fixed.
 6. **Dialogs.** Morning brief with its Refresh and out-of-date notice, FTP check-in, and
    Retrospective. A check-in with a decision to make must be noticeable on its row.
+   Built. The three rows are in `coach.rs`, and the leak test opens each dialog from its row
+   and finds nothing left once it closes. A retrospective belongs to the page, not to its
+   dialog: closing the dialog neither loses the answer nor lets a second request be sent.
 7. **Remove Fitness** from the sidebar, the stack and the code. The screenshot harness picks
    sidebar rows by number, so its later rows move up one.
 8. **Leaks.** The checks above, then `ui-reviewer` at 936 and 1400 px in light and dark.

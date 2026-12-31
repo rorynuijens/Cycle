@@ -5,11 +5,14 @@
 //! sections. Zones and best power come from every ride's samples ([`RideTotalsStore`]) and
 //! follow when they are ready. See docs/DASHBOARD_PLAN.md.
 
+pub(crate) mod ai_output;
 mod best_power;
-mod coach;
+pub(crate) mod coach;
 mod day;
 mod form;
+pub(crate) mod ftp_check_in;
 mod history;
+pub(crate) mod retrospective;
 #[cfg(test)]
 mod screenshots;
 mod today_card;
@@ -28,12 +31,14 @@ use std::sync::Arc;
 use crate::data::athlete::AthleteProfile;
 use crate::data::db;
 use crate::data::ride_totals::{RideTotals, RideTotalsStore};
+use crate::data::settings;
 use crate::data::workout::Workout;
 use crate::training::analytics::{
     compute_hr_zones, compute_power_curve, compute_volume_totals, compute_weekly_tss,
     compute_zone_seconds, recovery_signals, MIN_WELLNESS_READINGS, RECENT_WINDOW_DAYS,
 };
 use crate::training::fitness::compute_pmc_series;
+use crate::training::ftp_detect::{self, Snooze};
 use crate::ui::brief_store::BriefStore;
 use crate::ui::widgets::api_key_banner::ApiKeyBanner;
 use crate::ui::widgets::recovery_check::RecoveryCheck;
@@ -42,7 +47,9 @@ use best_power::BestPower;
 use coach::CoachSection;
 use day::{load_day, DayData};
 use form::FormSection;
+use ftp_check_in::Answers;
 use history::History;
+use retrospective::Retrospective;
 use today_card::{Action, TodayCard};
 use weekly::Weekly;
 use words::Word;
@@ -95,6 +102,65 @@ fn card(content: &gtk::Box) -> gtk::Box {
     card
 }
 
+/// How tall a dialog that is all text opens.
+const READING_HEIGHT: i32 = 600;
+
+/// The box inside a dialog.
+fn dialog_content() -> gtk::Box {
+    gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(18)
+        .margin_top(12)
+        .margin_bottom(24)
+        .margin_start(24)
+        .margin_end(24)
+        .build()
+}
+
+/// A dialog with a header bar and scrolling content, `height` tall or as tall as the content
+/// when that is `None`.
+fn dialog(title: &str, content: &gtk::Box, height: Option<i32>) -> adw::Dialog {
+    let view = adw::ToolbarView::new();
+    view.add_top_bar(&adw::HeaderBar::new());
+    view.set_content(Some(
+        &gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_height(true)
+            .child(content)
+            .build(),
+    ));
+    let dialog = adw::Dialog::builder()
+        .title(title)
+        .content_width(600)
+        .child(&view)
+        .build();
+    // Never set to -1: only a height that was not set at all follows the content.
+    if let Some(height) = height {
+        dialog.set_content_height(height);
+    }
+    dialog
+}
+
+/// What comes from the rides' samples, and what the check-in needs beside it.
+struct Figures {
+    totals: Arc<RideTotals>,
+    /// The day of the most recent FTP change, whatever made it.
+    last_ftp_change: Option<NaiveDate>,
+    snooze: Option<Snooze>,
+}
+
+async fn load_figures(pool: &SqlitePool, store: &RideTotalsStore) -> anyhow::Result<Figures> {
+    Ok(Figures {
+        totals: store.get(pool).await?,
+        // Oldest first, so the last entry is the latest change.
+        last_ftp_change: db::load_ftp_history(pool)
+            .await?
+            .last()
+            .map(|(day, _)| *day),
+        snooze: settings::ftp_check_in_snooze(pool).await?,
+    })
+}
+
 /// Everything the page needs from the rest of the app.
 pub struct Links {
     pub on_start: Rc<dyn Fn(Workout)>,
@@ -119,7 +185,7 @@ pub struct DashboardPage {
     weekly: Weekly,
     zones: ZonesSection,
     best_power: BestPower,
-    coach: CoachSection,
+    coach: Rc<CoachSection>,
 
     pool: SqlitePool,
     rt: tokio::runtime::Handle,
@@ -153,6 +219,11 @@ impl DashboardPage {
                     }
                 }
             });
+            let coach = CoachSection::new(
+                Rc::clone(brief_store),
+                Retrospective::new(pool.clone(), rt.clone(), Rc::clone(&athlete)),
+                Self::ftp_answers(page),
+            );
             let (recovery_section, recovery_caption) = section("Recovery Check");
             Self {
                 root: gtk::Box::new(gtk::Orientation::Vertical, 0),
@@ -167,7 +238,7 @@ impl DashboardPage {
                 weekly: Weekly::new(),
                 zones: ZonesSection::new(),
                 best_power: BestPower::new(),
-                coach: CoachSection::new(Rc::clone(brief_store)),
+                coach,
                 pool,
                 rt,
                 athlete,
@@ -196,7 +267,7 @@ impl DashboardPage {
             let last = RefCell::new(None);
             move |state| {
                 let Some(page) = page.upgrade() else { return };
-                page.coach.apply(state);
+                page.coach.set_brief(state);
                 // The store also tells of loading and failing, which changes nothing above.
                 if *last.borrow() != state.brief {
                     last.replace(state.brief.clone());
@@ -277,7 +348,7 @@ impl DashboardPage {
                 match loaded {
                     Ok(day) => {
                         page.show_day(&day);
-                        page.load_totals(reload);
+                        page.load_figures(reload);
                     }
                     // The last good view stays up: an empty page would tell a rider with
                     // years of history that they are new here.
@@ -290,9 +361,9 @@ impl DashboardPage {
         );
     }
 
-    /// Fill zones and best power, which need every ride's samples. During a ride they stay as
+    /// Fill zones, best power and the FTP check-in, which need every ride's samples. During a ride they stay as
     /// they are: the reload that follows it brings them up to date.
-    fn load_totals(self: &Rc<Self>, reload: u64) {
+    fn load_figures(self: &Rc<Self>, reload: u64) {
         if (self.links.riding)() {
             return;
         }
@@ -301,13 +372,13 @@ impl DashboardPage {
         let page = Rc::downgrade(self);
         crate::ui::spawn_to_main(
             &self.rt,
-            async move { store.get(&pool).await },
-            move |totals| {
+            async move { load_figures(&pool, &store).await },
+            move |figures| {
                 let Some(page) = page.upgrade().filter(|p| p.reloads.get() == reload) else {
                     return;
                 };
-                match totals {
-                    Ok(totals) => page.show_totals(&totals),
+                match figures {
+                    Ok(figures) => page.show_figures(&figures),
                     Err(e) => {
                         tracing::error!("Could not add up the rides: {e}");
                         page.toast("Could not load your zones and best power");
@@ -377,7 +448,8 @@ impl DashboardPage {
         );
     }
 
-    fn show_totals(&self, totals: &RideTotals) {
+    fn show_figures(&self, figures: &Figures) {
+        let totals = &figures.totals;
         let athlete = self.athlete.borrow();
         self.zones.set(
             &compute_zone_seconds(&totals.figures, athlete.ftp_watts),
@@ -387,6 +459,46 @@ impl DashboardPage {
             &totals.figures,
             self.date.get() - Duration::days(RECENT_WINDOW_DAYS),
         ));
+        self.coach.set_check_in(
+            ftp_detect::card(
+                &totals.evidence,
+                athlete.ftp_watts,
+                figures.last_ftp_change,
+                self.date.get(),
+                figures.snooze.as_ref(),
+            ),
+            athlete.ftp_watts,
+            self.date.get(),
+        );
+    }
+
+    /// What the check-in's buttons do. Accepting also stores a snooze, last of all, so the
+    /// reload after that sees both.
+    fn ftp_answers(page: &std::rc::Weak<Self>) -> Answers {
+        let (accept, snooze) = (page.clone(), page.clone());
+        Answers {
+            on_accept: Rc::new(move |new_ftp| {
+                if let Some(page) = accept.upgrade() {
+                    crate::ui::ftp_change::accept(
+                        &page.pool,
+                        &page.rt,
+                        &page.athlete,
+                        &*page.links.on_toast,
+                        new_ftp,
+                        "suggestion",
+                        "FTP check-in",
+                    );
+                }
+            }),
+            on_snooze: Rc::new(move |snooze_until| {
+                if let Some(page) = snooze.upgrade() {
+                    let pool = page.pool.clone();
+                    page.write("Could not set the check-in aside", async move {
+                        settings::set_ftp_check_in_snooze(&pool, &snooze_until).await
+                    });
+                }
+            }),
+        }
     }
 
     /// Do what the button beside Start says.
