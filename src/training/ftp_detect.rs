@@ -794,8 +794,64 @@ impl Direction {
     }
 }
 
-/// What the Fitness page's check-in card should say today, or `None` to leave
-/// it hidden.
+/// What the check-in is waiting for while it has no verdict to show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Waiting {
+    /// Rides in the window with enough threshold work to count.
+    pub hard_rides: usize,
+    /// The lowest whole-watt target that counts as threshold work at today's FTP.
+    pub hard_watts: u32,
+    /// The first day a rise may be suggested, when that is still to come.
+    pub next_increase: Option<NaiveDate>,
+}
+
+/// What the Fitness page's check-in card shows.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CheckIn {
+    Verdict(FtpSuggestion),
+    Waiting(Waiting),
+}
+
+/// The first day a rise may be suggested after the FTP change on `last_change`,
+/// or `None` when that day has come.
+fn next_increase(last_change: Option<NaiveDate>, today: NaiveDate) -> Option<NaiveDate> {
+    let day = last_change?.checked_add_signed(chrono::Duration::days(UP_COOLDOWN_DAYS))?;
+    (day > today).then_some(day)
+}
+
+/// The card for today: the verdict of [`check_in`], or what it is waiting for.
+///
+/// `None`, a hidden card, when the rider set the verdict aside or there is no FTP
+/// to judge against. Accepting a new FTP also stores a snooze, on the day of the
+/// change; that one is not the rider asking for quiet, so the card says when the
+/// next rise is possible.
+pub fn card(
+    evidence: &[SessionEvidence],
+    current_ftp: u32,
+    last_change: Option<NaiveDate>,
+    today: NaiveDate,
+    snooze: Option<&Snooze>,
+) -> Option<CheckIn> {
+    if let Some(s) = check_in(evidence, current_ftp, last_change, today, snooze) {
+        return Some(CheckIn::Verdict(s));
+    }
+    if current_ftp == 0 {
+        return None;
+    }
+    let waiting = Waiting {
+        hard_rides: summarise(evidence, today).n_hard,
+        hard_watts: (current_ftp.saturating_mul(HARD_TARGET_PCT)).div_ceil(100),
+        next_increase: next_increase(last_change, today),
+    };
+    let accepted = waiting.next_increase.is_some()
+        && snooze.is_some_and(|z| {
+            last_change.is_some_and(|day| *z == Snooze::starting(day, Direction::Hold))
+        });
+    (waiting.hard_rides < MIN_HARD_SESSIONS || accepted).then_some(CheckIn::Waiting(waiting))
+}
+
+/// The verdict on today's evidence, or `None` when there is none to show.
+///
 ///
 /// Hidden when the window is too thin to judge ([`suggest`]), when the rider
 /// snoozed this same verdict, or when there is no FTP to judge against. A move
@@ -821,6 +877,14 @@ pub fn check_in(
     if suggestion.new_ftp == current_ftp {
         suggestion.direction = Direction::Hold;
         suggestion.delta_pct = 0.0;
+    }
+    if suggestion.direction == Direction::Hold {
+        if let Some(day) = next_increase(last_change, today) {
+            suggestion.evidence.push(format!(
+                "The next increase is possible from {}",
+                day.format("%-d %B")
+            ));
+        }
     }
     if snooze.is_some_and(|z| z.hides(&suggestion, today)) {
         return None;
@@ -1921,6 +1985,83 @@ mod tests {
     #[test]
     fn should_say_nothing_about_an_ftp_of_zero() {
         assert_eq!(check_in(&clean_window(), 0, None, today(), None), None);
+    }
+
+    fn waiting(card: Option<CheckIn>) -> Waiting {
+        match card {
+            Some(CheckIn::Waiting(w)) => w,
+            other => panic!("not waiting: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn should_count_the_hard_rides_while_there_are_too_few_for_a_verdict() {
+        let two = &clean_window()[..2];
+        let w = waiting(card(two, FTP, None, today(), None));
+        assert_eq!(
+            w,
+            Waiting {
+                hard_rides: 2,
+                hard_watts: 182,
+                next_increase: None
+            }
+        );
+        assert_eq!(waiting(card(&[], FTP, None, today(), None)).hard_rides, 0);
+        // The third brings the verdict.
+        assert!(matches!(
+            card(&clean_window(), FTP, None, today(), None),
+            Some(CheckIn::Verdict(_))
+        ));
+        assert_eq!(card(&[], 0, None, today(), None), None);
+    }
+
+    #[test]
+    fn should_name_the_lowest_target_the_rules_count_as_hard() {
+        // 91 % of 250 is 227.5: 227 W does not count, 228 W does.
+        assert_eq!(waiting(card(&[], 250, None, today(), None)).hard_watts, 228);
+        for ftp in 1..=MAX_FTP_WATTS {
+            let watts = waiting(card(&[], ftp, None, today(), None)).hard_watts;
+            assert!(watts * 100 >= ftp * HARD_TARGET_PCT);
+            assert!((watts - 1) * 100 < ftp * HARD_TARGET_PCT);
+        }
+        waiting(card(&[], u32::MAX, None, today(), None));
+    }
+
+    #[test]
+    fn should_promise_an_increase_on_the_very_day_the_rules_allow_one() {
+        for ago in 0..=UP_COOLDOWN_DAYS + 1 {
+            let change = Some(days_ago(ago));
+            let s = check_in(&clean_window(), FTP, change, today(), None).expect("a verdict");
+            let day = next_increase(change, today());
+            assert_eq!(s.direction == Direction::Up, day.is_none(), "{ago} days");
+            if let Some(day) = day {
+                assert_eq!((day - today()).num_days(), UP_COOLDOWN_DAYS - ago);
+            }
+        }
+        assert_eq!(next_increase(Some(NaiveDate::MAX), today()), None);
+    }
+
+    #[test]
+    fn should_say_on_a_hold_when_the_next_increase_is_possible() {
+        let s = check_in(&clean_window(), FTP, Some(days_ago(10)), today(), None).expect("a hold");
+        assert_eq!(
+            s.evidence.last().map(String::as_str),
+            Some("The next increase is possible from 17 September")
+        );
+    }
+
+    #[test]
+    fn should_stay_hidden_when_set_aside_but_not_after_accepting() {
+        let change = Some(days_ago(3));
+        let aside = Snooze::starting(days_ago(1), Direction::Hold);
+        assert_eq!(
+            card(&clean_window(), FTP, change, today(), Some(&aside)),
+            None
+        );
+        let accepted = Snooze::starting(days_ago(3), Direction::Hold);
+        let w = waiting(card(&clean_window(), FTP, change, today(), Some(&accepted)));
+        assert_eq!(w.hard_rides, 3);
+        assert_eq!(w.next_increase, Some(days_ago(3 - UP_COOLDOWN_DAYS)));
     }
 
     #[test]

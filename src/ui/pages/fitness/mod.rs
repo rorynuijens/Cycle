@@ -75,7 +75,7 @@ impl Sections {
         let ftp_watts = athlete.ftp_watts;
 
         self.check_in.set(
-            crate::training::ftp_detect::check_in(
+            crate::training::ftp_detect::card(
                 &check_in.evidence,
                 ftp_watts,
                 check_in.last_change,
