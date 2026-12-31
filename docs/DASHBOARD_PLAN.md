@@ -119,15 +119,32 @@ them, or both pages load and redraw on every brief.
 - A unit test checks that a second heavy load with nothing changed reads no samples, and that
   each part of the key triggers a new one.
 - Memory is measured on a **copy** of the rider's database, before and after, in the same kind
-  of build: at launch, after 1 visit and after 20. The target is no growth from visit 2 to 20,
-  and no more at launch than the current version. For scale: 0.27.3 brought the Fitness data to
-  94 MB after three loads, in a debug build without the window.
+  of build: at launch, after 1 visit and after 20. The figures and the bar are below.
+
+### Measured before the change (step 1, 2026-12-31)
+
+`src/ui/window/memory.rs` opens the real window on a copy of the rider's database (35 rides,
+1,635 synced activities with samples) and visits one page 20 times, by way of Devices. A release build of
+0.28.0, drawn in software, with no API key and nothing syncing. "Held" is `RssAnon`.
+
+| | Launch | Visit 1 | Visit 5 | Visit 10 | Visit 20 | Peak | Work per visit |
+|---|---|---|---|---|---|---|---|
+| Dashboard | 113 MB | 113 MB | 114 MB | 115 MB | 115 MB | 195 MB | 0.3 s |
+| Fitness | 97 MB | 114 MB | 147 MB | 154 MB | 163 MB | 254 MB | 2.5 s |
+
+Launch differs by about 15 MB between runs of the same code, so compare growth first. The
+number of widgets in the window stayed at 2,502 on both. Fitness grew by 49 MB between its
+first visit and its 20th; whether that is a leak or freed memory the allocator keeps was not
+looked into, because the reused totals stop the repeated reading that goes with it.
+
+**The bar for the new page:** growth from visit 1 to visit 20 like the Dashboard's now (2 MB),
+0.3 s a visit when no ride has changed, and a launch no heavier than now.
 
 ## Build order
 
 Each step leaves the app working, with its tests, and is its own commit.
 
-1. **Measure** the current version, so there is something to compare with.
+1. **Measure** the current version, so there is something to compare with: done, above.
 2. **Rules, no interface.** In `training/`: the projection, the shared 5 % limit, and one
    function that turns program, suggestion, verdict and calendar into the first button, its
    label and the comparisons. Tests cover every table row and the uncovered days above, form on

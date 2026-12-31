@@ -6,6 +6,8 @@ mod ride_guard;
 mod session;
 
 #[cfg(test)]
+mod memory;
+#[cfg(test)]
 mod screenshots;
 
 use adw::prelude::*;
