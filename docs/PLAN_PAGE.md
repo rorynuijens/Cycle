@@ -36,15 +36,20 @@ are shortened, with the full name in the tooltip and for screen readers.
 
 A page pushed over the plan, with a back button.
 
-- **Settings:** the wizard's questions as rows on one page: goal, event date or length, approach,
-  the day after a hard session, two hard days in a row, experience, training days. Choices only.
+- **Settings:** the wizard's questions as rows on one page: goal, event date or length, start
+  week, training days, approach, the day after a hard session, two hard days in a row,
+  experience. Choices only.
+- **The start week is a Monday chosen here,** not on the draft. The coach plans the taper and time
+  off around fixed dates, so moving a finished draft would put the taper after the event.
 - **Outline:** weeks against days, drawn at once from local rules: how many weeks and rides, which
   weeks are recovery, planned time off, and the taper before an event. It shows no workouts,
   because the coach picks those.
 - **Build Plan** says it uses the AI key once.
-- **The draft** is drawn as the sheet, with a start week chosen from Mondays, Use This Plan and
-  Discard. Nothing changes until Use This Plan. When it replaces a plan, it says that rides
-  already done are kept.
+- **The draft** is drawn as the sheet, with Use This Plan and Discard. Nothing changes until Use
+  This Plan. When it replaces a plan, it says that rides already done are kept. Going back keeps
+  the draft, because it was paid for; only Discard throws it away.
+- **When a plan is finished,** the page offers the next block from the rider's own library, or New
+  Plan, which opens the builder with the last answers. That replaces the AI rebuild there.
 
 At 936 px the outline goes under the settings.
 
@@ -72,9 +77,17 @@ days (`BlockPattern::TwoOne`). `program::phase_of` always counts every **fourth*
 told week 3 is a build week and week 4 recovery, and the suggestions follow that. The current plan
 is 3:1, so it is right today, but the sheet labels every week and the outline shows the pattern.
 
-Fix: store the block length with the plan (a `block_weeks` column on `programs`, default 4, with a
-migration), and have `phase_of`, `status`, `suggest` and the roll-over read it. Existing plans keep
-4, because what they were built with was not stored.
+Fixed in step 2, together with a second case of the same fault: a next block that opens on its easy
+week was still read as recovering in week 4, so its labels were the wrong way round and the block
+after it skipped the easy week it owed. `programs` now stores `block_weeks` and `easy_first` (schema
+v11), and `training::program::Cycle` is the one rule that `status`, `suggest` and the roll-over read.
+Existing plans keep 4 and not easy first, because what they were built with was not stored. A next
+block is one cycle long, so a 2:1 plan is followed by three weeks.
+
+**Still open: Rebuild Remaining Weeks.** The revision prompt asks for recovery "every fourth week"
+of the coach's answer, while the page counts from the start of the plan. A rebuild in week 3 can so
+put recovery in a week the page calls build. Naming the recovery weeks in that prompt would fix it,
+but its fixture is frozen: the rider decides.
 
 ## Words
 
@@ -101,9 +114,9 @@ could not be read.
 
 Each step is its own commit, and the app works after each.
 
-1. **Mockups for the rest.** The builder, the draft, no plan, and plan finished. The rider agrees
-   to these before step 6.
-2. **Recovery weeks.** The migration and `block_weeks`. Tests first: a 2:1 plan has recovery in
+1. **Mockups for the rest. Done, agreed on 2027-01-01.** The builder, the draft, no plan, and plan
+   finished.
+2. **Recovery weeks. Done.** The migration and `block_weeks`. Tests first: a 2:1 plan has recovery in
    weeks 3 and 6, an existing plan in 4 and 8. Try the migration on a copy of the database.
 3. **The outline rules,** without GTK, in `training/plan_outline.rs`: a plan's weeks with phase,
    load and session state; and a new plan's shape from the training profile. Tests: week edges, 1

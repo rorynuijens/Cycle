@@ -12,7 +12,7 @@ use chrono::{NaiveDate, Utc};
 use sqlx::{AssertSqlSafe, Row, SqlitePool};
 
 use crate::data::workout::WorkoutCategory;
-use crate::training::program::{PlannedSession, Program};
+use crate::training::program::{Cycle, PlannedSession, Program};
 
 /// Persist a new program and return its id. Does not schedule anything — the
 /// caller writes the calendar entries against the id this returns.
@@ -21,15 +21,19 @@ pub async fn save_program(
     start_monday: NaiveDate,
     num_weeks: u32,
     training_days: &str,
+    cycle: Cycle,
 ) -> Result<i64> {
     let result = sqlx::query(
-        "INSERT INTO programs (created_at, start_monday, num_weeks, training_days, active)
-         VALUES (?, ?, ?, ?, 1)",
+        "INSERT INTO programs
+             (created_at, start_monday, num_weeks, training_days, block_weeks, easy_first, active)
+         VALUES (?, ?, ?, ?, ?, ?, 1)",
     )
     .bind(Utc::now().to_rfc3339())
     .bind(start_monday.format("%Y-%m-%d").to_string())
     .bind(num_weeks as i64)
     .bind(training_days)
+    .bind(cycle.weeks() as i64)
+    .bind(cycle.is_easy_first())
     .execute(pool)
     .await?;
     Ok(result.last_insert_rowid())
@@ -42,7 +46,7 @@ pub async fn save_program(
 /// than something a stale row can break.
 pub async fn active_program(pool: &SqlitePool) -> Result<Option<Program>> {
     let row = sqlx::query(
-        "SELECT id, start_monday, num_weeks, training_days
+        "SELECT id, start_monday, num_weeks, training_days, block_weeks, easy_first
            FROM programs
           WHERE active = 1
           ORDER BY id DESC
@@ -72,6 +76,12 @@ pub async fn active_program(pool: &SqlitePool) -> Result<Option<Program>> {
             // At least a week: a program of none has no span to lay out.
             num_weeks: super::stored_count_or(r.get("num_weeks"), 1, "programs.num_weeks").max(1),
             training_days: r.get("training_days"),
+            cycle: Cycle::new(super::stored_count_or(
+                r.get("block_weeks"),
+                Cycle::default().weeks(),
+                "programs.block_weeks",
+            ))
+            .opening_easy(r.get::<i64, _>("easy_first") != 0),
         })
     }))
 }
@@ -459,7 +469,9 @@ mod tests {
     async fn should_read_an_impossible_program_length_as_one_week() {
         // Too big for a u32: cast straight, 5 000 000 000 wrapped to 705 032 704.
         let pool = test_pool().await;
-        save_program(&pool, date(2026, 8, 3), 12, "").await.unwrap();
+        save_program(&pool, date(2026, 8, 3), 12, "", Cycle::default())
+            .await
+            .unwrap();
         for weeks in ["5000000000", "-3", "0"] {
             sqlx::query(AssertSqlSafe(format!(
                 "UPDATE programs SET num_weeks = {weeks}"
@@ -500,9 +512,15 @@ mod tests {
     }
 
     async fn program_with_one_session(pool: &SqlitePool) -> (i64, i64, i64) {
-        let program = save_program(pool, date(2026, 8, 3), 12, "monday,wednesday")
-            .await
-            .unwrap();
+        let program = save_program(
+            pool,
+            date(2026, 8, 3),
+            12,
+            "monday,wednesday",
+            Cycle::default(),
+        )
+        .await
+        .unwrap();
         let workout = workout_named(pool, "Threshold 4x8", WorkoutCategory::Threshold).await;
         let entry = schedule_workout(pool, workout, "2026-08-05", Some(program))
             .await
@@ -513,9 +531,15 @@ mod tests {
     #[tokio::test]
     async fn should_round_trip_the_active_program() {
         let pool = test_pool().await;
-        let id = save_program(&pool, date(2026, 8, 3), 12, "monday,friday")
-            .await
-            .unwrap();
+        let id = save_program(
+            &pool,
+            date(2026, 8, 3),
+            12,
+            "monday,friday",
+            Cycle::default(),
+        )
+        .await
+        .unwrap();
 
         let loaded = active_program(&pool).await.unwrap().expect("just saved");
         assert_eq!(loaded.id, id);
@@ -525,11 +549,49 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn should_move_a_programs_span_when_it_is_replanned() {
+    async fn should_round_trip_every_cycle_a_program_can_have() {
         let pool = test_pool().await;
-        let id = save_program(&pool, date(2026, 8, 3), 12, "monday,friday")
+        for weeks in [3, 4] {
+            for easy_first in [false, true] {
+                let cycle = Cycle::new(weeks).opening_easy(easy_first);
+                save_program(&pool, date(2026, 8, 3), 8, "monday", cycle)
+                    .await
+                    .unwrap();
+                let read = active_program(&pool).await.unwrap().unwrap();
+                assert_eq!(read.cycle, cycle);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn should_read_a_damaged_cycle_as_three_and_one() {
+        let pool = test_pool().await;
+        save_program(&pool, date(2026, 8, 3), 8, "monday", Cycle::new(3))
             .await
             .unwrap();
+        for stored in [0_i64, -3, 99, i64::MAX] {
+            sqlx::query("UPDATE programs SET block_weeks = ?")
+                .bind(stored)
+                .execute(&pool)
+                .await
+                .unwrap();
+            let read = active_program(&pool).await.unwrap().unwrap();
+            assert_eq!(read.cycle, Cycle::default(), "stored {stored}");
+        }
+    }
+
+    #[tokio::test]
+    async fn should_move_a_programs_span_when_it_is_replanned() {
+        let pool = test_pool().await;
+        let id = save_program(
+            &pool,
+            date(2026, 8, 3),
+            12,
+            "monday,friday",
+            Cycle::default(),
+        )
+        .await
+        .unwrap();
 
         assert!(update_program_span(&pool, id, 18).await.unwrap());
         let loaded = active_program(&pool).await.unwrap().expect("just saved");
@@ -540,9 +602,15 @@ mod tests {
     async fn should_keep_the_start_and_the_training_days_when_only_the_span_moves() {
         // A program really did begin when it began; a replan moves the far end.
         let pool = test_pool().await;
-        let id = save_program(&pool, date(2026, 8, 3), 12, "monday,friday")
-            .await
-            .unwrap();
+        let id = save_program(
+            &pool,
+            date(2026, 8, 3),
+            12,
+            "monday,friday",
+            Cycle::default(),
+        )
+        .await
+        .unwrap();
 
         update_program_span(&pool, id, 18).await.unwrap();
         let loaded = active_program(&pool).await.unwrap().expect("just saved");
@@ -561,12 +629,18 @@ mod tests {
         // The roll-over writes the new block before standing the old one down,
         // so both rows are briefly active. Newest must win throughout.
         let pool = test_pool().await;
-        let old = save_program(&pool, date(2026, 6, 15), 15, "")
+        let old = save_program(&pool, date(2026, 6, 15), 15, "", Cycle::default())
             .await
             .unwrap();
-        let new = save_program(&pool, date(2026, 9, 28), 4, "monday,wednesday,friday")
-            .await
-            .unwrap();
+        let new = save_program(
+            &pool,
+            date(2026, 9, 28),
+            4,
+            "monday,wednesday,friday",
+            Cycle::default(),
+        )
+        .await
+        .unwrap();
 
         assert_eq!(active_program(&pool).await.unwrap().unwrap().id, new);
         deactivate_program(&pool, old).await.unwrap();
@@ -647,7 +721,7 @@ mod tests {
         // and another program's, are not the rider's to lose by ending this one.
         let pool = test_pool().await;
         let (program, workout, _) = program_with_one_session(&pool).await;
-        let other = save_program(&pool, date(2026, 10, 5), 4, "monday")
+        let other = save_program(&pool, date(2026, 10, 5), 4, "monday", Cycle::default())
             .await
             .unwrap();
         schedule_workout(&pool, workout, "2026-10-12", Some(program))
@@ -733,7 +807,7 @@ mod tests {
             &["2026-10-12", "2026-10-18", "2026-10-19", "2026-10-21"],
         )
         .await;
-        let current = save_program(&pool, date(2026, 10, 19), 4, "monday")
+        let current = save_program(&pool, date(2026, 10, 19), 4, "monday", Cycle::default())
             .await
             .unwrap();
         schedule_workout(&pool, workout, "2026-10-19", Some(current))
@@ -752,7 +826,7 @@ mod tests {
     async fn should_never_count_unassigned_workouts_or_the_running_programs_own() {
         let pool = test_pool().await;
         let workout = workout_named(&pool, "Endurance", WorkoutCategory::Endurance).await;
-        let current = save_program(&pool, date(2026, 10, 5), 4, "monday")
+        let current = save_program(&pool, date(2026, 10, 5), 4, "monday", Cycle::default())
             .await
             .unwrap();
         schedule_workout(&pool, workout, "2026-10-12", Some(current))
@@ -805,7 +879,7 @@ mod tests {
     #[tokio::test]
     async fn should_forget_a_deactivated_program() {
         let pool = test_pool().await;
-        let id = save_program(&pool, date(2026, 8, 3), 8, "monday")
+        let id = save_program(&pool, date(2026, 8, 3), 8, "monday", Cycle::default())
             .await
             .unwrap();
         deactivate_program(&pool, id).await.unwrap();
@@ -815,10 +889,10 @@ mod tests {
     #[tokio::test]
     async fn should_prefer_the_newest_of_two_active_programs() {
         let pool = test_pool().await;
-        save_program(&pool, date(2026, 6, 1), 4, "monday")
+        save_program(&pool, date(2026, 6, 1), 4, "monday", Cycle::default())
             .await
             .unwrap();
-        let newer = save_program(&pool, date(2026, 8, 3), 12, "friday")
+        let newer = save_program(&pool, date(2026, 8, 3), 12, "friday", Cycle::default())
             .await
             .unwrap();
         assert_eq!(active_program(&pool).await.unwrap().unwrap().id, newer);
@@ -844,7 +918,7 @@ mod tests {
     async fn should_not_see_sessions_belonging_to_another_program() {
         let pool = test_pool().await;
         let (program, _, _) = program_with_one_session(&pool).await;
-        let other = save_program(&pool, date(2026, 8, 3), 4, "monday")
+        let other = save_program(&pool, date(2026, 8, 3), 4, "monday", Cycle::default())
             .await
             .unwrap();
 
@@ -1060,7 +1134,7 @@ mod tests {
     #[tokio::test]
     async fn should_clear_only_the_future_and_unridden() {
         let pool = test_pool().await;
-        let program = save_program(&pool, date(2026, 8, 3), 12, "monday")
+        let program = save_program(&pool, date(2026, 8, 3), 12, "monday", Cycle::default())
             .await
             .unwrap();
         let w = workout_named(&pool, "Endurance", WorkoutCategory::Endurance).await;
@@ -1094,7 +1168,7 @@ mod tests {
     async fn should_leave_another_programs_future_alone() {
         let pool = test_pool().await;
         let (mine, _, _) = program_with_one_session(&pool).await;
-        let theirs = save_program(&pool, date(2026, 8, 3), 4, "monday")
+        let theirs = save_program(&pool, date(2026, 8, 3), 4, "monday", Cycle::default())
             .await
             .unwrap();
         let w = workout_named(&pool, "Other", WorkoutCategory::Endurance).await;
@@ -1148,7 +1222,7 @@ mod tests {
             .unwrap();
         set_entry_completed(&pool, ridden, true).await.unwrap();
 
-        let program = save_program(&pool, date(2026, 6, 15), 15, "monday")
+        let program = save_program(&pool, date(2026, 6, 15), 15, "monday", Cycle::default())
             .await
             .unwrap();
         let adopted = adopt_orphan_entries(&pool, program).await.unwrap();

@@ -218,9 +218,15 @@ mod tests {
     async fn should_offer_the_step_down_the_program_makes_of_an_ease() {
         let (pool, [.., hard]) = pool().await;
         let monday = NaiveDate::from_ymd_opt(2026, 8, 10).expect("hardcoded valid date");
-        let program = db::save_program(&pool, monday, 4, "wednesday")
-            .await
-            .unwrap();
+        let program = db::save_program(
+            &pool,
+            monday,
+            4,
+            "wednesday",
+            crate::training::program::Cycle::default(),
+        )
+        .await
+        .unwrap();
         let entry = db::schedule_workout(&pool, hard, DAY, Some(program))
             .await
             .unwrap();
@@ -253,9 +259,15 @@ mod tests {
     async fn should_offer_nothing_once_other_training_settled_the_programs_day() {
         let (pool, [easy, ..]) = pool().await;
         let monday = NaiveDate::from_ymd_opt(2026, 8, 10).expect("hardcoded valid date");
-        let program = db::save_program(&pool, monday, 4, "wednesday")
-            .await
-            .unwrap();
+        let program = db::save_program(
+            &pool,
+            monday,
+            4,
+            "wednesday",
+            crate::training::program::Cycle::default(),
+        )
+        .await
+        .unwrap();
         db::schedule_workout(&pool, easy, DAY, Some(program))
             .await
             .unwrap();

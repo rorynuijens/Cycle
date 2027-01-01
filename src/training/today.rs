@@ -313,6 +313,7 @@ mod tests {
             start_monday: day() - chrono::Days::new(2),
             num_weeks: 4,
             training_days: "monday,wednesday,friday".into(),
+            cycle: crate::training::program::Cycle::default(),
         };
         program::status(&program, &[session], day())
     }

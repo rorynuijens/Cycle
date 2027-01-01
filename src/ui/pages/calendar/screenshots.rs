@@ -578,6 +578,7 @@ fn shoot_week(name: &str, width: i32, height: i32) {
             start_monday: monday - chrono::Duration::weeks(11),
             num_weeks: 15,
             training_days: "tuesday,thursday,saturday".into(),
+            cycle: crate::training::program::Cycle::default(),
         }),
         adjustment: None,
     });

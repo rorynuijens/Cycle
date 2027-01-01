@@ -107,6 +107,7 @@ async fn situation(name: &str, today: NaiveDate) -> SqlitePool {
                 crate::training::analytics::week_start_of(today),
                 4,
                 "monday",
+                crate::training::program::Cycle::default(),
             )
             .await
             .unwrap();

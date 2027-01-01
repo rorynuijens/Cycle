@@ -28,8 +28,87 @@ use crate::data::workout::{Workout, WorkoutCategory};
 use crate::training::analytics::{build_wellness_series, wellness_baseline, MIN_WELLNESS_READINGS};
 use crate::training::fitness::{signed, LoadMetrics, PmcPoint, TsbBand};
 
-/// Weeks in a block: three building, then one easier.
+/// Weeks in a block unless the plan says otherwise: three building, one easier.
 pub(crate) const BLOCK_WEEKS: u32 = 4;
+
+/// The build/recover cycle a program runs on.
+///
+/// Stored with the program rather than assumed: the builder asks for recovery
+/// every third week when the rider is new or recovers slowly, and a block that
+/// follows a building week opens on its easy one. Reading every program as
+/// three-and-one told those riders to build in the weeks planned as rest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cycle {
+    /// Weeks from one recovery week to the next, counting one of them.
+    weeks: u32,
+    /// Whether week 1 is the recovery week, with the building weeks after it.
+    easy_first: bool,
+}
+
+impl Default for Cycle {
+    /// Three building weeks, then a recovery one: what every program stored
+    /// before its cycle was recorded is read as.
+    fn default() -> Self {
+        Self::new(BLOCK_WEEKS)
+    }
+}
+
+impl Cycle {
+    /// A cycle of `weeks` that ends on its recovery week.
+    ///
+    /// Anything but three or four is not a cycle this app has ever planned, so
+    /// it reads as the default. That also keeps a zero out of the arithmetic.
+    pub fn new(weeks: u32) -> Self {
+        Self {
+            weeks: if matches!(weeks, 3 | 4) {
+                weeks
+            } else {
+                BLOCK_WEEKS
+            },
+            easy_first: false,
+        }
+    }
+
+    /// The same cycle, opening on its recovery week when `easy_first`.
+    pub fn opening_easy(self, easy_first: bool) -> Self {
+        Self { easy_first, ..self }
+    }
+
+    pub fn weeks(self) -> u32 {
+        self.weeks
+    }
+
+    pub fn is_easy_first(self) -> bool {
+        self.easy_first
+    }
+
+    /// Where a 1-based week sits in the cycle, 1-based. The last position is
+    /// the recovery week.
+    ///
+    /// **Phase and volume both read this.** They were two expressions once, and
+    /// they came apart the first time a block opened easy: the deload moved to
+    /// week one while the volume ramp stayed where it was. One position, one
+    /// answer.
+    pub fn position(self, week: u32) -> u32 {
+        let from_zero = week.max(1) - 1;
+        // One step back when the recovery week leads: week 1 takes the last
+        // position and the building weeks follow it.
+        let shift = if self.easy_first { self.weeks - 1 } else { 0 };
+        (from_zero % self.weeks + shift) % self.weeks + 1
+    }
+
+    /// Whether a 1-based week builds or recovers.
+    ///
+    /// A program shorter than its cycle never reaches a recovery week at the
+    /// end, which falls out of the arithmetic.
+    pub fn phase(self, week: u32) -> Phase {
+        if self.position(week) == self.weeks {
+            Phase::Recovery
+        } else {
+            Phase::Build
+        }
+    }
+}
 
 /// Consecutive missed sessions before the next one is eased.
 ///
@@ -96,6 +175,8 @@ pub struct Program {
     pub num_weeks: u32,
     /// The days the plan was built around, as stored. Shown, not computed on.
     pub training_days: String,
+    /// Which of its weeks recover.
+    pub cycle: Cycle,
 }
 
 /// One session the program put on the calendar.
@@ -366,18 +447,6 @@ pub fn week_of(program: &Program, today: NaiveDate) -> u32 {
     week.min(program.num_weeks.max(1))
 }
 
-/// Whether a week builds or recovers, on the classic three-up-one-down block.
-///
-/// Programs shorter than a full block never reach a recovery week, which falls
-/// out of the arithmetic rather than needing a case of its own.
-pub fn phase_of(week: u32) -> Phase {
-    if week > 0 && week.is_multiple_of(BLOCK_WEEKS) {
-        Phase::Recovery
-    } else {
-        Phase::Build
-    }
-}
-
 /// Sort the program's sessions into what has happened and what has not.
 pub fn status(program: &Program, sessions: &[PlannedSession], today: NaiveDate) -> ProgramStatus {
     let mut ordered = sessions.to_vec();
@@ -404,7 +473,7 @@ pub fn status(program: &Program, sessions: &[PlannedSession], today: NaiveDate) 
     ProgramStatus {
         week,
         total_weeks: program.num_weeks,
-        phase: phase_of(week),
+        phase: program.cycle.phase(week),
         planned: ordered.len(),
         completed,
         missed,
@@ -896,6 +965,7 @@ mod tests {
             start_monday: start(),
             num_weeks: weeks,
             training_days: "monday,wednesday,friday".into(),
+            cycle: crate::training::program::Cycle::default(),
         }
     }
 
@@ -1173,17 +1243,68 @@ mod tests {
 
     #[test]
     fn should_make_every_fourth_week_a_recovery_week() {
-        assert_eq!(phase_of(4), Phase::Recovery);
-        assert_eq!(phase_of(8), Phase::Recovery);
-        for week in [1, 2, 3, 5, 6, 7, 9] {
-            assert_eq!(phase_of(week), Phase::Build, "week {week}");
+        assert_eq!(recovery_weeks(Cycle::default(), 9), [4, 8]);
+    }
+
+    #[test]
+    fn should_make_every_third_week_a_recovery_week_on_a_two_one_plan() {
+        assert_eq!(recovery_weeks(Cycle::new(3), 9), [3, 6, 9]);
+    }
+
+    #[test]
+    fn should_recover_first_when_the_cycle_opens_easy() {
+        assert_eq!(
+            recovery_weeks(Cycle::default().opening_easy(true), 9),
+            [1, 5, 9]
+        );
+        assert_eq!(
+            recovery_weeks(Cycle::new(3).opening_easy(true), 7),
+            [1, 4, 7]
+        );
+    }
+
+    #[test]
+    fn should_read_an_impossible_cycle_as_three_and_one() {
+        for weeks in [0, 1, 2, 5, u32::MAX] {
+            assert_eq!(Cycle::new(weeks), Cycle::default(), "{weeks} weeks");
         }
+        // The ends of the week range must not overflow either.
+        for cycle in [Cycle::default(), Cycle::new(3).opening_easy(true)] {
+            assert_eq!(cycle.position(0), cycle.position(1));
+            assert!((1..=cycle.weeks()).contains(&cycle.position(u32::MAX)));
+        }
+    }
+
+    /// The same Monday in week 3 is rest on one plan and work on another, and
+    /// the suggestion has to follow the plan: a recovery week is never changed.
+    #[test]
+    fn should_report_the_phase_the_program_was_built_with() {
+        let week_three = date(2026, 8, 17);
+        for (cycle, phase) in [
+            (Cycle::default(), Phase::Build),
+            (Cycle::new(3), Phase::Recovery),
+            (Cycle::default().opening_easy(true), Phase::Build),
+        ] {
+            let program = Program {
+                start_monday: date(2026, 8, 3),
+                cycle,
+                ..program(8)
+            };
+            let s = status(&program, &[], week_three);
+            assert_eq!((s.week, s.phase), (3, phase), "{cycle:?}");
+        }
+    }
+
+    fn recovery_weeks(cycle: Cycle, through: u32) -> Vec<u32> {
+        (1..=through)
+            .filter(|w| cycle.phase(*w) == Phase::Recovery)
+            .collect()
     }
 
     #[test]
     fn should_never_reach_a_recovery_week_in_a_short_program() {
         for week in 1..=3 {
-            assert_eq!(phase_of(week), Phase::Build);
+            assert_eq!(Cycle::default().phase(week), Phase::Build);
         }
     }
 

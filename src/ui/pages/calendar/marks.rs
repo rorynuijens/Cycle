@@ -157,6 +157,7 @@ mod tests {
             start_monday: date(2026, 8, 3),
             num_weeks: 8,
             training_days: "Mon,Wed,Fri".into(),
+            cycle: crate::training::program::Cycle::default(),
         }
     }
 

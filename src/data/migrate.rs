@@ -20,7 +20,7 @@ use sqlx::{AssertSqlSafe, SqlitePool};
 ///
 /// Bump this when adding to [`MIGRATIONS`]; the test at the bottom of this file
 /// fails if the two disagree.
-pub const SCHEMA_VERSION: i32 = 10;
+pub const SCHEMA_VERSION: i32 = 11;
 
 /// Version describing the schema as it stood before versioning existed.
 ///
@@ -242,6 +242,19 @@ const MIGRATIONS: &[Migration] = &[
             // the clear day the 3D view has always drawn.
             "ALTER TABLE routes ADD COLUMN time_of_day TEXT",
             "ALTER TABLE routes ADD COLUMN weather TEXT",
+        ],
+    },
+    Migration {
+        version: 11,
+        name: "know which of a program's weeks recover",
+        statements: &[
+            // Weeks from one recovery week to the next. 4 for every program
+            // before this: what those were built with was never stored, and
+            // 4 is what they have always been read as.
+            "ALTER TABLE programs ADD COLUMN block_weeks INTEGER NOT NULL DEFAULT 4",
+            // Set when week 1 is the recovery week, as in a next block that
+            // owed one. 0 for the same reason.
+            "ALTER TABLE programs ADD COLUMN easy_first INTEGER NOT NULL DEFAULT 0",
         ],
     },
 ];
@@ -936,6 +949,36 @@ mod tests {
             .await
             .expect("the column is NOT NULL, so this cannot come back empty");
         assert_eq!(flag, 0, "an existing ride was training, not a test");
+    }
+
+    // ── v11: which weeks recover ─────────────────────────────────────────────
+
+    #[tokio::test]
+    async fn should_keep_a_program_saved_before_v11_on_three_and_one() {
+        let pool = empty_pool().await;
+        establish_baseline(&pool).await.unwrap();
+        set_user_version(&pool, BASELINE_VERSION).await.unwrap();
+        for m in MIGRATIONS.iter().filter(|m| m.version <= 10) {
+            apply(&pool, m).await.unwrap();
+        }
+        sqlx::query(
+            "INSERT INTO programs (created_at, start_monday, num_weeks, training_days)
+             VALUES ('2026-12-14', '2026-12-14', 8, 'monday,wednesday,friday')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        run(&pool).await.expect("v11 applies to a v10 database");
+
+        let program = crate::data::db::active_program(&pool)
+            .await
+            .unwrap()
+            .expect("the plan must survive the upgrade");
+        let recovery: Vec<u32> = (1..=program.num_weeks)
+            .filter(|w| program.cycle.phase(*w) == crate::training::program::Phase::Recovery)
+            .collect();
+        assert_eq!(recovery, [4, 8]);
     }
 
     // ── v8: a route's scenery ────────────────────────────────────────────────

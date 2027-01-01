@@ -399,9 +399,15 @@ mod tests {
             .await
             .unwrap();
         let monday = NaiveDate::from_ymd_opt(2026, 8, 10).expect("hardcoded valid date");
-        let program = db::save_program(&pool, monday, 4, "wednesday")
-            .await
-            .unwrap();
+        let program = db::save_program(
+            &pool,
+            monday,
+            4,
+            "wednesday",
+            crate::training::program::Cycle::default(),
+        )
+        .await
+        .unwrap();
         db::schedule_workout(&pool, hard, DAY, Some(program))
             .await
             .unwrap();

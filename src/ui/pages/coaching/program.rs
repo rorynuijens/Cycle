@@ -16,6 +16,7 @@ use crate::ai::context::{
 use crate::data::training_profile::{TrainingProfile, ROLLING_WEEKS};
 use crate::data::{athlete::AthleteProfile, db, keystore, settings, workout::Workout};
 use crate::training::fitness::compute_load_metrics;
+use crate::training::program::Cycle;
 use crate::ui::markdown::to_pango;
 use crate::ui::AiFailure;
 
@@ -414,6 +415,13 @@ impl ProgramSection {
                         .join(",")
                 })
                 .unwrap_or_default();
+            // And the cycle it was asked for, so its weeks are labelled the
+            // way the coach planned them.
+            let cycle = profile
+                .borrow()
+                .as_ref()
+                .map(|p| Cycle::new(p.block_pattern().weeks()))
+                .unwrap_or_default();
             let btn = btn.clone();
             let pool_for_check = pool.clone();
 
@@ -490,6 +498,7 @@ impl ProgramSection {
                         entries,
                         workouts,
                         training_days,
+                        cycle,
                         replacing,
                         pool,
                         rt_handle,
@@ -512,6 +521,7 @@ impl ProgramSection {
         entries: Vec<ProgramEntry>,
         workouts: Rc<Vec<Workout>>,
         training_days: String,
+        cycle: Cycle,
         replacing: Option<i64>,
         pool: SqlitePool,
         rt_handle: tokio::runtime::Handle,
@@ -625,6 +635,7 @@ impl ProgramSection {
                             start_monday,
                             weeks,
                             &training_days,
+                            cycle,
                         )
                         .await
                         {

@@ -247,6 +247,14 @@ pub enum BlockPattern {
 }
 
 impl BlockPattern {
+    /// Weeks from one recovery week to the next, as stored with the program.
+    pub fn weeks(self) -> u32 {
+        match self {
+            BlockPattern::ThreeOne => 4,
+            BlockPattern::TwoOne => 3,
+        }
+    }
+
     /// The sentence the program builder prompt uses.
     pub fn build_sentence(self) -> &'static str {
         match self {
@@ -532,6 +540,18 @@ mod tests {
                 pattern,
                 "{experience:?} {recovery:?}"
             );
+        }
+    }
+
+    #[test]
+    fn should_store_the_cycle_the_coach_was_asked_for() {
+        // The label on the week and the week in the prompt are one fact.
+        for (pattern, weeks) in [(BlockPattern::ThreeOne, 4), (BlockPattern::TwoOne, 3)] {
+            assert_eq!(pattern.weeks(), weeks);
+            assert_eq!(crate::training::program::Cycle::new(weeks).weeks(), weeks);
+            assert!(pattern
+                .build_sentence()
+                .contains(&format!("week {weeks} is a recovery week")));
         }
     }
 

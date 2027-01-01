@@ -1,7 +1,7 @@
 //! The next block, built locally when a program runs out.
 //!
 //! A finished plan used to leave the rider one offer: pay for an AI rebuild.
-//! This is the other one — four weeks assembled from their own library by the
+//! This is the other one — one cycle, usually four weeks, assembled from their own library by the
 //! same rules that already ease and harden sessions, costing nothing and
 //! sending nothing anywhere.
 //!
@@ -20,15 +20,17 @@ use chrono::{Datelike, Duration, NaiveDate, Weekday};
 
 use crate::data::workout::{Workout, WorkoutCategory};
 use crate::training::ftp_detect::{hard_evidence_seconds, MIN_HARD_SECONDS};
-use crate::training::program::{
-    last_day, phase_of, pick_replacement, Phase, PlannedSession, Program, BLOCK_WEEKS,
-};
+use crate::training::program::{last_day, pick_replacement, Cycle, Phase, PlannedSession, Program};
 
-/// How the weekly volume moves through a block: three building, then the deload.
+/// How the weekly volume climbs through a block's building weeks.
 ///
-/// Indexed by the week's position in the block, so the shape is stated once
-/// rather than reconstructed from a week number at each use.
-const RAMP: [f32; BLOCK_WEEKS as usize] = [1.00, 1.06, 1.12, 0.70];
+/// Indexed by the week's position in its cycle, so the shape is stated once
+/// rather than reconstructed from a week number at each use. A shorter cycle
+/// stops climbing sooner.
+const BUILD_RAMP: [f32; 3] = [1.00, 1.06, 1.12];
+
+/// The recovery week's share of the same volume.
+const RECOVERY_VOLUME: f32 = 0.70;
 
 /// Session length assumed when the finished block offers nothing to measure.
 const FALLBACK_SESSION_SECS: u32 = 3600;
@@ -58,6 +60,8 @@ pub enum RolloverError {
 pub struct NextBlock {
     pub start_monday: NaiveDate,
     pub weeks: u32,
+    /// Which of its weeks recover, to be stored with the program.
+    pub cycle: Cycle,
     /// `(workout_id, date)`, oldest first — the shape
     /// [`crate::ai::context::drop_time_off_days`] takes.
     pub sessions: Vec<(i64, NaiveDate)>,
@@ -119,33 +123,13 @@ pub fn opens_easy(
     start_monday: NaiveDate,
     time_off: &HashSet<NaiveDate>,
 ) -> bool {
-    if phase_of(finished.num_weeks.max(1)) == Phase::Recovery {
+    if finished.cycle.phase(finished.num_weeks.max(1)) == Phase::Recovery {
         return false;
     }
     let rested = (1..=7)
         .filter(|n| time_off.contains(&(start_monday - Duration::days(*n))))
         .count();
     rested < REST_DAYS_FOR_A_TAKEN_BREAK
-}
-
-/// Where a week of the block sits in the build/recover cycle, 1-based.
-///
-/// The block numbers from one, like the program row it will be stored as, so
-/// [`phase_of`] reads it directly. `easy_first` rotates the deload to the front
-/// for a block that owes one.
-///
-/// **Phase and volume both read this.** They were two expressions once, and
-/// they came apart the first time a block opened easy: the deload moved to week
-/// one while the volume ramp stayed where it was, so week one was a recovery
-/// week at full length and week four a threshold week at deload length. One
-/// position, one answer.
-fn cycle_position(week: u32, easy_first: bool) -> u32 {
-    if easy_first {
-        // Rotate by one so week 1 is the deload and the building weeks follow.
-        ((week + BLOCK_WEEKS - 2) % BLOCK_WEEKS) + 1
-    } else {
-        ((week - 1) % BLOCK_WEEKS) + 1
-    }
 }
 
 /// How many sessions of real intensity a week should carry.
@@ -251,14 +235,18 @@ fn pick_hard<'a>(
         .or_else(|| closest(None, false))
 }
 
-/// The session length a week of the block aims at, by its cycle position.
+/// The session length a week of the block aims at.
 ///
 /// Separated out so the progression is one testable expression rather than
 /// something to be inferred from which workouts happened to be picked — with
 /// variety in play, two weeks aiming at different lengths can still land on
 /// neighbouring rows in a thin library.
-fn week_target(baseline: u32, position: u32) -> u32 {
-    (baseline as f32 * RAMP[(position - 1) as usize % RAMP.len()]) as u32
+fn week_target(baseline: u32, cycle: Cycle, week: u32) -> u32 {
+    let share = match cycle.phase(week) {
+        Phase::Recovery => RECOVERY_VOLUME,
+        Phase::Build => BUILD_RAMP[(cycle.position(week) - 1) as usize % BUILD_RAMP.len()],
+    };
+    (baseline as f32 * share) as u32
 }
 
 /// [`pick_replacement`], but preferring a workout the week has not used yet.
@@ -292,13 +280,15 @@ fn pick_varied<'a>(
 /// been dragged around for fifteen weeks — the live block's 26 entries touch
 /// all seven — and a block built from that union would prescribe daily
 /// training. The dialog asks; this takes the answer.
+///
+/// The block is one `cycle` long, so it holds exactly one recovery week.
 pub fn next_block(
     finished: &[PlannedSession],
     library: &[Workout],
     start_monday: NaiveDate,
     training_days: &[Weekday],
     ftp: u32,
-    easy_first: bool,
+    cycle: Cycle,
 ) -> Result<NextBlock, RolloverError> {
     if training_days.is_empty() {
         return Err(RolloverError::NoTrainingDays);
@@ -315,10 +305,9 @@ pub fn next_block(
     let mut sessions = Vec::new();
     let mut weeks_without_hard_evidence = Vec::new();
 
-    for week in 1..=BLOCK_WEEKS {
-        let position = cycle_position(week, easy_first);
-        let phase = phase_of(position);
-        let target = week_target(baseline, position);
+    for week in 1..=cycle.weeks() {
+        let phase = cycle.phase(week);
+        let target = week_target(baseline, cycle, week);
         let hard = hard_slots(&days, hard_target(days.len(), phase));
         let mut hard_found = 0usize;
         // Reset each week: variety within a week is what stops a deload reading
@@ -370,7 +359,8 @@ pub fn next_block(
     sessions.sort_by_key(|(_, d)| *d);
     Ok(NextBlock {
         start_monday,
-        weeks: BLOCK_WEEKS,
+        weeks: cycle.weeks(),
+        cycle,
         sessions,
         weeks_without_hard_evidence,
     })
@@ -394,6 +384,7 @@ mod tests {
             start_monday: date(2026, 6, 15),
             num_weeks: weeks,
             training_days: String::new(),
+            cycle: Cycle::default(),
         }
     }
 
@@ -452,7 +443,7 @@ mod tests {
             date(2026, 9, 28),
             days,
             FTP,
-            easy_first,
+            Cycle::default().opening_easy(easy_first),
         )
         .expect("a block from a full library")
     }
@@ -504,7 +495,9 @@ mod tests {
         // Three building weeks at one apiece is exactly MIN_HARD_SESSIONS
         // inside the detector's own 28-day window.
         let b = block(&mwf(), false);
-        let total: usize = (1..=BLOCK_WEEKS).map(|w| hard_count(&b, w)).sum();
+        let total: usize = (1..=Cycle::default().weeks())
+            .map(|w| hard_count(&b, w))
+            .sum();
         assert!(total >= crate::training::ftp_detect::MIN_HARD_SESSIONS);
     }
 
@@ -544,7 +537,7 @@ mod tests {
             workout(1, "Sweet Spot", WorkoutCategory::SweetSpot, 55, 90.0),
             workout(2, "Endurance", WorkoutCategory::Endurance, 60, 65.0),
         ];
-        let b = next_block(&[], &lib, date(2026, 9, 28), &mwf(), FTP, false)
+        let b = next_block(&[], &lib, date(2026, 9, 28), &mwf(), FTP, Cycle::default())
             .expect("a block, even a compromised one");
         assert_eq!(b.weeks_without_hard_evidence, vec![1, 2, 3]);
     }
@@ -554,16 +547,16 @@ mod tests {
     #[test]
     fn should_grow_the_target_across_the_building_weeks() {
         let base = 3600;
-        assert!(week_target(base, 2) > week_target(base, 1));
-        assert!(week_target(base, 3) > week_target(base, 2));
+        assert!(week_target(base, Cycle::default(), 2) > week_target(base, Cycle::default(), 1));
+        assert!(week_target(base, Cycle::default(), 3) > week_target(base, Cycle::default(), 2));
     }
 
     #[test]
     fn should_cut_the_target_in_the_recovery_week() {
         let base = 3600;
         assert!(
-            week_target(base, 4) < week_target(base, 1),
-            "the fourth position is the easy one"
+            week_target(base, Cycle::default(), 4) < week_target(base, Cycle::default(), 1),
+            "the fourth week is the easy one"
         );
     }
 
@@ -573,33 +566,56 @@ mod tests {
         // volume ramp stayed put, so week one was a recovery week at full
         // length and week four a threshold week at deload length.
         let base = 3600;
-        for easy_first in [false, true] {
-            for week in 1..=BLOCK_WEEKS {
-                let pos = cycle_position(week, easy_first);
-                let light = week_target(base, pos) < week_target(base, 1);
-                if phase_of(pos) == Phase::Recovery {
-                    assert!(
-                        light,
-                        "easy_first={easy_first} week {week}: recovery week is not the light one"
-                    );
-                }
-            }
-        }
+        let targets = |cycle: Cycle| -> Vec<u32> {
+            (1..=cycle.weeks())
+                .map(|w| week_target(base, cycle, w))
+                .collect()
+        };
+        let four = Cycle::default();
+        assert_eq!(targets(four), [3600, 3815, 4032, 2520]);
+        assert_eq!(targets(four.opening_easy(true)), [2520, 3600, 3815, 4032]);
+        let three = Cycle::new(3);
+        assert_eq!(targets(three), [3600, 3815, 2520]);
+        assert_eq!(targets(three.opening_easy(true)), [2520, 3600, 3815]);
     }
 
     #[test]
-    fn should_put_the_deload_in_week_one_when_the_block_opens_easy() {
-        assert_eq!(cycle_position(1, true), BLOCK_WEEKS);
-        assert_eq!(cycle_position(2, true), 1);
-        assert_eq!(cycle_position(3, true), 2);
-        assert_eq!(cycle_position(4, true), 3);
+    fn should_follow_a_two_one_plan_with_a_two_one_block() {
+        let b = next_block(
+            &[],
+            &library(),
+            date(2026, 9, 28),
+            &mwf(),
+            FTP,
+            Cycle::new(3),
+        )
+        .expect("a block from a full library");
+        assert_eq!(b.weeks, 3);
+        assert_eq!(b.sessions.len(), 9);
+        assert_eq!([1, 2, 3].map(|w| hard_count(&b, w)), [1, 1, 0]);
     }
 
     #[test]
-    fn should_run_the_cycle_straight_through_when_nothing_is_owed() {
-        for week in 1..=BLOCK_WEEKS {
-            assert_eq!(cycle_position(week, false), week);
-        }
+    fn should_owe_an_easy_week_after_a_block_that_opened_on_one() {
+        // Four weeks that opened easy close on their third building week.
+        // Reading week 4 as the recovery week skipped the rest it was owed.
+        let finished = Program {
+            cycle: Cycle::default().opening_easy(true),
+            ..program(4)
+        };
+        assert!(opens_easy(&finished, date(2026, 7, 13), &HashSet::new()));
+    }
+
+    #[test]
+    fn should_read_the_finished_plans_own_cycle_when_deciding_what_it_owes() {
+        // Six weeks close a 2:1 plan on recovery and a 3:1 plan on a build.
+        let two_one = Program {
+            cycle: Cycle::new(3),
+            ..program(6)
+        };
+        let start = date(2026, 7, 27);
+        assert!(!opens_easy(&two_one, start, &HashSet::new()));
+        assert!(opens_easy(&program(6), start, &HashSet::new()));
     }
 
     #[test]
@@ -648,7 +664,8 @@ mod tests {
             workout(4, "Endurance 60", WorkoutCategory::Endurance, 60, 65.0),
             workout(5, "Threshold 2x15", WorkoutCategory::Threshold, 60, 100.0),
         ];
-        let b = next_block(&[], &lib, date(2026, 9, 28), &mwf(), FTP, false).expect("a block");
+        let b = next_block(&[], &lib, date(2026, 9, 28), &mwf(), FTP, Cycle::default())
+            .expect("a block");
 
         let from = b.start_monday + Duration::days(3 * 7);
         let mut week4: Vec<i64> = b
@@ -672,8 +689,9 @@ mod tests {
             workout(2, "Endurance 60", WorkoutCategory::Endurance, 60, 65.0),
             workout(3, "Threshold 2x15", WorkoutCategory::Threshold, 60, 100.0),
         ];
-        let b = next_block(&[], &lib, date(2026, 9, 28), &mwf(), FTP, false).expect("a block");
-        assert_eq!(b.sessions.len(), 3 * BLOCK_WEEKS as usize);
+        let b = next_block(&[], &lib, date(2026, 9, 28), &mwf(), FTP, Cycle::default())
+            .expect("a block");
+        assert_eq!(b.sessions.len(), 3 * Cycle::default().weeks() as usize);
     }
 
     #[test]
@@ -690,19 +708,26 @@ mod tests {
     #[test]
     fn should_run_for_a_whole_block_of_weeks() {
         let b = block(&mwf(), false);
-        assert_eq!(b.weeks, BLOCK_WEEKS);
-        assert_eq!(b.sessions.len(), 3 * BLOCK_WEEKS as usize);
+        assert_eq!(b.weeks, Cycle::default().weeks());
+        assert_eq!(b.sessions.len(), 3 * Cycle::default().weeks() as usize);
     }
 
     #[test]
     fn should_refuse_a_block_when_no_training_day_was_chosen() {
-        let r = next_block(&[], &library(), date(2026, 9, 28), &[], FTP, false);
+        let r = next_block(
+            &[],
+            &library(),
+            date(2026, 9, 28),
+            &[],
+            FTP,
+            Cycle::default(),
+        );
         assert_eq!(r, Err(RolloverError::NoTrainingDays));
     }
 
     #[test]
     fn should_refuse_a_block_when_the_library_is_empty() {
-        let r = next_block(&[], &[], date(2026, 9, 28), &mwf(), FTP, false);
+        let r = next_block(&[], &[], date(2026, 9, 28), &mwf(), FTP, Cycle::default());
         assert_eq!(r, Err(RolloverError::EmptyLibrary));
     }
 

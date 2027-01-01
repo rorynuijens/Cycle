@@ -25,7 +25,7 @@ use std::rc::Rc;
 use crate::data::{athlete::AthleteProfile, db, workout::Workout};
 use crate::training::fitness::TsbBand;
 use crate::training::program::{
-    block_summary, last_day, plan_view, Adjustment, BlockSummary, CoachVerdict, Phase,
+    block_summary, last_day, plan_view, Adjustment, BlockSummary, CoachVerdict, Cycle, Phase,
     ProgramStatus,
 };
 use crate::training::rollover;
@@ -149,7 +149,7 @@ impl PlanCard {
             .label("Start the Next Block")
             .css_classes(["pill", "suggested-action"])
             .tooltip_text(
-                "Build the next four weeks from your own workout library. \
+                "Build the next block from your own workout library. \
                  Local rules only — nothing is sent to your AI provider.",
             )
             .visible(false)
@@ -891,12 +891,15 @@ impl PlanCard {
             }
         };
 
-        let easy_first = rollover::opens_easy(&program, start, &time_off);
+        // The cycle carries on, turned round when the block opens on its easy week.
+        let cycle = program
+            .cycle
+            .opening_easy(rollover::opens_easy(&program, start, &time_off));
         let dialog = adw::AlertDialog::new(
             Some("Start the next block"),
             Some(&Self::rollover_body(
                 start,
-                easy_first,
+                cycle,
                 &time_off,
                 &days_for_start,
             )),
@@ -941,7 +944,7 @@ impl PlanCard {
                 return;
             }
             let training_days = toggles_for_response.selected_csv();
-            card.write_next_block(program.clone(), days, training_days, start, easy_first);
+            card.write_next_block(program.clone(), days, training_days, start, cycle);
         });
 
         dialog.present(Some(anchor));
@@ -953,17 +956,21 @@ impl PlanCard {
     /// in this flow — any session the opening week will lose to time off.
     fn rollover_body(
         start: NaiveDate,
-        easy_first: bool,
+        cycle: Cycle,
         time_off: &std::collections::HashSet<NaiveDate>,
         days: &[chrono::Weekday],
     ) -> String {
-        let shape = if easy_first {
-            "an easy week first, then three building ones"
+        let (weeks, building) = match cycle.weeks() {
+            3 => ("Three", "two"),
+            _ => ("Four", "three"),
+        };
+        let shape = if cycle.is_easy_first() {
+            format!("an easy week first, then {building} building ones")
         } else {
-            "three building weeks, then an easy one"
+            format!("{building} building weeks, then an easy one")
         };
         let mut body = format!(
-            "Four weeks from {}, built from your own workout library — {shape}. \
+            "{weeks} weeks from {}, built from your own workout library — {shape}. \
              Nothing is sent to your AI provider.",
             start.format("%A %-d %B")
         );
@@ -1016,7 +1023,7 @@ impl PlanCard {
         days: Vec<chrono::Weekday>,
         training_days: String,
         start: NaiveDate,
-        easy_first: bool,
+        cycle: Cycle,
     ) {
         let pool = self.pool.clone();
         let on_toast = Rc::clone(&self.on_toast);
@@ -1036,7 +1043,7 @@ impl PlanCard {
                     days,
                     &training_days,
                     start,
-                    easy_first,
+                    cycle,
                     ftp,
                 )
                 .await
@@ -1185,7 +1192,8 @@ impl PlanCard {
                     // long enough to cover the last session.
                     let start = week_start(first);
                     let weeks = ((last - start).num_days() / 7 + 1).max(1) as u32;
-                    let id = db::save_program(&pool_read, start, weeks, "").await?;
+                    let id =
+                        db::save_program(&pool_read, start, weeks, "", Cycle::default()).await?;
                     let adopted = db::adopt_orphan_entries(&pool_read, id).await?;
                     anyhow::Ok(adopted)
                 },
@@ -1362,10 +1370,10 @@ async fn roll_over(
     days: Vec<chrono::Weekday>,
     training_days: &str,
     start: NaiveDate,
-    easy_first: bool,
+    cycle: Cycle,
     ftp: u32,
 ) -> anyhow::Result<Written> {
-    let block = rollover::next_block(sessions, library, start, &days, ftp, easy_first)?;
+    let block = rollover::next_block(sessions, library, start, &days, ftp, cycle)?;
 
     // Re-read rather than trusting what the card was drawn from: the rider may
     // have booked a trip between opening the dialog and pressing the button,
@@ -1391,7 +1399,7 @@ async fn roll_over(
         return Ok(Written::Nothing);
     }
 
-    let new_id = db::save_program(pool, start, block.weeks, training_days).await?;
+    let new_id = db::save_program(pool, start, block.weeks, training_days, block.cycle).await?;
     let mut written = 0usize;
     for (workout_id, date) in &planned {
         match db::schedule_workout(
@@ -1683,6 +1691,71 @@ mod tests {
     use crate::data::workout::WorkoutCategory;
 
     #[test]
+    fn should_say_which_weeks_of_the_next_block_are_easy() {
+        let monday = date(2027, 2, 8);
+        let none = std::collections::HashSet::new();
+        for (cycle, says) in [
+            (
+                Cycle::default(),
+                "Four weeks from Monday 8 February, built from your own workout library — \
+                 three building weeks, then an easy one.",
+            ),
+            (
+                Cycle::new(3).opening_easy(true),
+                "Three weeks from Monday 8 February, built from your own workout library — \
+                 an easy week first, then two building ones.",
+            ),
+        ] {
+            let body = PlanCard::rollover_body(monday, cycle, &none, &[]);
+            assert!(body.starts_with(says), "{body}");
+        }
+    }
+
+    /// The block that is written and the plan that is saved must agree on which
+    /// weeks are easy, or the page calls the easy week a building one.
+    #[tokio::test]
+    async fn should_save_the_cycle_the_next_block_was_built_on() {
+        let pool = db::testing::test_pool().await;
+        // An endurance ride, so that every week has something to put on a day.
+        let mut ride = Workout {
+            category: WorkoutCategory::Endurance,
+            ..db::testing::sample_workout()
+        };
+        ride.id = db::save_workout(&pool, &ride)
+            .await
+            .expect("the library workout saves");
+        let cycle = Cycle::new(3).opening_easy(true);
+        db::save_program(&pool, date(2026, 12, 14), 8, "monday", Cycle::default())
+            .await
+            .expect("the finished plan saves");
+        let old = db::active_program(&pool)
+            .await
+            .expect("the finished plan reads back")
+            .expect("it is the one being followed");
+
+        let written = roll_over(
+            &pool,
+            &old,
+            &[],
+            &[ride],
+            vec![chrono::Weekday::Mon],
+            "monday",
+            date(2027, 2, 8),
+            cycle,
+            200,
+        )
+        .await
+        .expect("the block is written");
+        assert!(matches!(written, Written::Block { .. }));
+
+        let saved = db::active_program(&pool)
+            .await
+            .expect("the plan reads back")
+            .expect("a plan is being followed");
+        assert_eq!((saved.num_weeks, saved.cycle), (3, cycle));
+    }
+
+    #[test]
     fn should_word_the_leftover_banner_for_one_and_for_many() {
         assert_eq!(
             leftover_title(1),
@@ -1724,6 +1797,7 @@ mod tests {
             start_monday: date(2026, 8, 3),
             num_weeks: 12,
             training_days: "monday".into(),
+            cycle: crate::training::program::Cycle::default(),
         }
     }
 
@@ -1938,6 +2012,7 @@ mod shots {
             start_monday: date(2026, 6, 15),
             num_weeks: 15,
             training_days: String::new(),
+            cycle: crate::training::program::Cycle::default(),
         }
     }
 
