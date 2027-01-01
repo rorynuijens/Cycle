@@ -56,7 +56,7 @@ pub struct DailyBrief {
     /// What the training load has been doing.
     #[serde(default)]
     pub form: Option<String>,
-    /// What to do about today, and why. The Coaching page's slice.
+    /// What to do about today, and why. The Dashboard's "why".
     #[serde(default)]
     pub session: Option<String>,
     /// Pre, intra and post-ride fuelling.
@@ -134,7 +134,7 @@ impl DailyBrief {
         out.join("\n\n")
     }
 
-    /// The Coaching page's slice, falling back to the readiness read.
+    /// Why today's verdict is what it is, falling back to the readiness read.
     pub fn session_slice(&self) -> Option<&str> {
         present(&self.session).or_else(|| present(&self.readiness))
     }

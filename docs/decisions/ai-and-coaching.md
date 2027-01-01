@@ -35,7 +35,8 @@ Four decisions:
 3. **The brief never produces an `Adjustment` itself.** It enters `program::suggest` as
    `Reason::CoachAdvised` (severity 0), so the local rules stay the single easing authority.
 4. **Cards:** the Dashboard shows the verdict as its headline and opens the full prose in a
-   dialog, from the Morning Brief row (0.29.0). Coaching shows a slice of it, with a shared
+   dialog, from the Morning Brief row (0.29.0). Coaching shows none of it since 0.29.1,
+   but its verdict still reaches the plan's suggestions. The cards have a shared
    line saying where it came from, and there is one shared Refresh. After
    the launch call, a card marks itself out of date when its inputs change and waits for a
    press.

@@ -1,15 +1,13 @@
-//! The Coaching page: what to ride today, what to aim at, and a plan to get there.
+//! The Coaching page: the plan, what to aim at, and the builder for a new plan.
 //!
-//! Three independent sections stacked in a clamp. Only the goals list and the
-//! cached suggestion come from the database on reload; everything else is driven
-//! by the rider pressing a button.
+//! What to ride today is the Dashboard's to say. The morning brief still counts
+//! here: its verdict goes to the plan, whose rules may ease a session over it.
 
 pub(crate) mod data;
 mod goals;
 mod plan;
 pub(crate) mod profile_wizard;
 mod program;
-mod suggestion;
 
 use adw::prelude::*;
 use sqlx::SqlitePool;
@@ -19,11 +17,9 @@ use std::rc::Rc;
 use crate::data::{athlete::AthleteProfile, db, workout::Workout};
 use crate::ui::widgets::api_key_banner::ApiKeyBanner;
 
-use data::{load_coaching_data, CoachingData};
 use goals::GoalsSection;
 use plan::PlanCard;
 use program::ProgramSection;
-use suggestion::SuggestionCard;
 
 pub struct CoachingPage {
     root: gtk::Box,
@@ -37,7 +33,6 @@ impl CoachingPage {
         rt_handle: tokio::runtime::Handle,
         athlete: Rc<RefCell<AthleteProfile>>,
         workouts: Vec<Workout>,
-        on_start_workout: Rc<dyn Fn(Workout)>,
         on_toast: Rc<dyn Fn(adw::Toast)>,
         brief_store: Rc<crate::ui::brief_store::BriefStore>,
     ) -> (Self, Rc<dyn Fn()>) {
@@ -65,15 +60,6 @@ impl CoachingPage {
 
         let workouts = Rc::new(workouts);
 
-        let suggestion = Rc::new(SuggestionCard::new(
-            pool.clone(),
-            rt_handle.clone(),
-            Rc::clone(&athlete),
-            Rc::clone(&workouts),
-            on_start_workout,
-            Rc::clone(&on_toast),
-            Rc::clone(&brief_store),
-        ));
         let goals = Rc::new(GoalsSection::new(pool.clone(), rt_handle.clone()));
         let plan = PlanCard::new(
             pool.clone(),
@@ -102,22 +88,6 @@ impl CoachingPage {
             on_toast.clone(),
         );
 
-        // The rider's Intervals.icu templates, refreshed on each page load. The
-        // brief can arrive before or after them, so both paths render through
-        // whatever is currently here rather than assuming an order.
-        let icu_workouts: Rc<RefCell<Rc<Vec<db::IntervalsWorkout>>>> =
-            Rc::new(RefCell::new(Rc::new(vec![])));
-
-        brief_store.observe({
-            let suggestion = Rc::clone(&suggestion);
-            let icu_workouts = Rc::clone(&icu_workouts);
-            move |state: &crate::ui::brief_store::BriefState| {
-                let icu = Rc::clone(&icu_workouts.borrow());
-                suggestion.apply_brief(state, &icu);
-            }
-        });
-
-        inner.append(suggestion.widget());
         // The plan the rider is living with comes before the builder that makes
         // a new one: following one is the common case, starting one is not.
         inner.append(plan.widget());
@@ -137,8 +107,6 @@ impl CoachingPage {
             let goals = Rc::clone(&goals);
             let on_toast = Rc::clone(&on_toast);
             let plan = Rc::clone(&plan);
-            let icu_for_reload = Rc::clone(&icu_workouts);
-            let brief_for_reload = Rc::clone(&brief_store);
             Rc::new(move || {
                 api_banner.refresh();
                 // The program's state is read on every visit: a ride finished
@@ -146,33 +114,20 @@ impl CoachingPage {
                 plan.reload();
 
                 // Load off the main thread (CLAUDE.md §2.3), then fill the goals
-                // list and restore the last suggestion once it arrives.
+                // list once it arrives.
                 let pool_load = pool.clone();
                 let goals = Rc::clone(&goals);
-                let suggestion = Rc::clone(&suggestion);
                 let on_toast = Rc::clone(&on_toast);
-                let icu_for_reload = Rc::clone(&icu_for_reload);
-                let brief_for_reload = Rc::clone(&brief_for_reload);
                 crate::ui::spawn_to_main(
                     &rt_handle,
-                    async move { load_coaching_data(&pool_load).await },
+                    async move { db::load_goals(&pool_load).await },
                     move |result| match result {
-                        Ok(CoachingData {
-                            goals: entries,
-                            icu_workouts,
-                        }) => {
-                            goals.set_goals(&entries);
-                            // The brief may already have arrived; re-render it
-                            // now that the Intervals.icu names are on hand.
-                            *icu_for_reload.borrow_mut() = Rc::new(icu_workouts);
-                            let icu = Rc::clone(&icu_for_reload.borrow());
-                            suggestion.apply_brief(&brief_for_reload.state(), &icu);
-                        }
+                        Ok(entries) => goals.set_goals(&entries),
                         // A failed load must not redraw the page as empty: an
                         // empty goals list reads as "you have no goals", which
                         // is a statement about the rider, not the database.
                         Err(e) => {
-                            tracing::error!("Could not load coaching data: {e}");
+                            tracing::error!("Could not load the goals: {e}");
                             on_toast(
                                 adw::Toast::builder()
                                     .title("Could not load your goals")
@@ -194,5 +149,112 @@ impl CoachingPage {
 
     pub fn widget(&self) -> &gtk::Box {
         &self.root
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ai::brief::{DailyBrief, BRIEF_VERSION};
+    use crate::data::ai_cache;
+    use crate::data::workout::WorkoutCategory;
+    use crate::training::program::{CoachVerdict, Cycle};
+    use crate::ui::brief_store::BriefStore;
+    use chrono::{Datelike, Duration, Local};
+    use std::time::Duration as Wait;
+
+    /// Every row's title and subtitle under `widget`.
+    fn rows(widget: &gtk::Widget, into: &mut Vec<(String, String)>) {
+        if let Some(row) = widget.downcast_ref::<adw::ActionRow>() {
+            into.push((
+                row.title().to_string(),
+                row.subtitle().unwrap_or_default().to_string(),
+            ));
+        }
+        let mut child = widget.first_child();
+        while let Some(c) = child {
+            rows(&c, into);
+            child = c.next_sibling();
+        }
+    }
+
+    /// The page for a rider with a threshold session today, and a brief that
+    /// says `verdict`, started the way the window starts it.
+    fn rows_after(rt: &tokio::runtime::Runtime, verdict: CoachVerdict) -> Vec<(String, String)> {
+        let today = Local::now().date_naive();
+        let monday = today - Duration::days(today.weekday().num_days_from_monday().into());
+        let iso = today.format("%Y-%m-%d").to_string();
+        let (pool, library) = rt.block_on(async {
+            let pool = db::testing::test_pool().await;
+            let mut library = Vec::new();
+            for (name, category, tss) in [
+                ("Hard One", WorkoutCategory::Threshold, 80.0),
+                ("Lighter One", WorkoutCategory::SweetSpot, 50.0),
+            ] {
+                let mut w = Workout {
+                    name: name.into(),
+                    category,
+                    tss,
+                    ..db::testing::sample_workout()
+                };
+                w.id = db::save_workout(&pool, &w).await.expect("a workout");
+                library.push(w);
+            }
+            let plan = db::save_program(&pool, monday, 4, "monday", Cycle::default())
+                .await
+                .expect("a plan");
+            db::schedule_workout(&pool, library[0].id, &iso, Some(plan))
+                .await
+                .expect("today's session");
+            let brief = DailyBrief {
+                version: BRIEF_VERSION,
+                written_for: iso.clone(),
+                session: Some("Take it easy.".into()),
+                verdict,
+                ..DailyBrief::default()
+            };
+            ai_cache::save_daily_brief(&pool, &brief)
+                .await
+                .expect("a brief");
+            (pool, library)
+        });
+
+        let athlete = Rc::new(RefCell::new(AthleteProfile::default()));
+        let store = BriefStore::new(
+            pool.clone(),
+            rt.handle().clone(),
+            Rc::clone(&athlete),
+            Rc::new(|_| {}),
+        );
+        let (page, _reload) = CoachingPage::new(
+            pool,
+            rt.handle().clone(),
+            athlete,
+            library,
+            Rc::new(|_| {}),
+            Rc::clone(&store),
+        );
+        // After the page, as the window does, so the verdict arrives late.
+        store.start();
+        crate::ui::leak_tests::run_for(Wait::from_millis(800));
+        let mut found = Vec::new();
+        rows(page.widget().upcast_ref(), &mut found);
+        found
+    }
+
+    /// The page shows no brief, but the brief still has its say in the plan.
+    #[test]
+    #[ignore = "needs a display"]
+    fn should_bring_the_briefs_verdict_to_the_plan() {
+        crate::ui::pages::calendar::screenshots::start();
+        let rt = tokio::runtime::Runtime::new().expect("a runtime for the page's reads");
+        let eased = |verdict| {
+            rows_after(&rt, verdict)
+                .into_iter()
+                .find(|(title, _)| title.ends_with("Hard One → Lighter One"))
+        };
+        let (_, why) = eased(CoachVerdict::Ease).expect("the brief eases today's session");
+        assert!(why.contains("Your morning brief"), "{why}");
+        assert_eq!(eased(CoachVerdict::Proceed), None);
     }
 }

@@ -1,9 +1,9 @@
 //! The one daily brief, and everyone waiting to hear about it.
 //!
-//! Three cards on three pages show slices of one request. They are built at
-//! different moments during start-up, long before the request comes back, and
-//! any of them can be rebuilt when the rider navigates. So none of them owns
-//! the brief: this does, and they subscribe.
+//! Several cards show slices of one request, and the plan listens for its verdict.
+//! They are built at different moments during start-up, long before the request
+//! comes back, and any of them can be rebuilt when the rider navigates. So none
+//! of them owns the brief: this does, and they subscribe.
 //!
 //! Lives on the GTK main thread and is only ever touched from it, which is why
 //! it is `Rc<RefCell<…>>` and not `Arc<Mutex<…>>` (CLAUDE.md §2.4). The work it
@@ -108,9 +108,8 @@ impl BriefStore {
 
     /// The state as it stands.
     ///
-    /// For a card that needs to re-render for a reason of its own — the
-    /// Coaching page redraws when its workout list reloads — rather than
-    /// because the brief changed.
+    /// For a view that is drawn for a reason of its own, such as the dialog
+    /// with the whole brief, rather than because the brief changed.
     pub fn state(&self) -> BriefState {
         self.state.borrow().clone()
     }

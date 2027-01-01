@@ -19,22 +19,6 @@ const AI_WELLNESS_DAYS: u32 = 7;
 /// would lose, not for planning against.
 const TIME_OFF_LOOKAHEAD_DAYS: i64 = 120;
 
-/// The page's own state: the rider's goals and the last cached suggestion.
-pub struct CoachingData {
-    pub goals: Vec<db::AthleteGoal>,
-    /// The rider's Intervals.icu templates, so a brief naming one can still be
-    /// described here even though it cannot be started here.
-    pub icu_workouts: Vec<db::IntervalsWorkout>,
-}
-
-/// Load the page's state off the GTK main thread (CLAUDE.md §2.3).
-pub async fn load_coaching_data(pool: &SqlitePool) -> anyhow::Result<CoachingData> {
-    Ok(CoachingData {
-        goals: db::load_goals(pool).await?,
-        icu_workouts: db::load_intervals_workouts(pool).await?,
-    })
-}
-
 /// Everything the "Your Program" card needs to describe the plan and work out
 /// whether anything should change about it.
 pub struct PlanData {

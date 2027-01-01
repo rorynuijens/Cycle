@@ -19,7 +19,7 @@ use crate::data::db;
 use crate::data::workout::{Workout, WorkoutCategory};
 use crate::ui::pages;
 
-fn run_for(time: Duration) {
+pub(crate) fn run_for(time: Duration) {
     let start = Instant::now();
     while start.elapsed() < time {
         while glib::MainContext::default().iteration(false) {}

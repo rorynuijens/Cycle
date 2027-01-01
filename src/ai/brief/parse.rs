@@ -2,9 +2,8 @@
 //!
 //! This never fails. A brief is one request standing behind several cards, so an
 //! answer that arrives mangled must cost the rider whichever section was
-//! mangled and nothing else — blanking the Dashboard and the Coaching page
-//! together because one marker went missing would be a worse
-//! outcome than the problem it reports.
+//! mangled and nothing else — blanking the whole Dashboard because one marker
+//! went missing would be a worse outcome than the problem it reports.
 //!
 //! The ladder it climbs down, rung by rung:
 //!

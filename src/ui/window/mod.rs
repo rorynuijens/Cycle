@@ -462,7 +462,6 @@ impl CycleGtkWindow {
             rt_handle.clone(),
             Rc::clone(&athlete_rc),
             workouts.clone(),
-            Rc::clone(&on_library_start),
             toast_fn_coaching,
             Rc::clone(&brief_store),
         );
