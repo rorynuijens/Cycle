@@ -743,6 +743,21 @@ There is no stamp for this file. Between releases, a change that alters somethin
 describes (a new top-level module, outside service, build step, tool, path or key rule)
 carries its `CLAUDE.md` edit in the same commit.
 
+### 4.6 Manual, before every release
+
+The manual is `docs/manual/slides.md`, a Presence deck (pictures in `docs/manual/assets/`).
+A release needs a manual update only when it changes something the rider sees or does.
+
+- [ ] Read `git log <previous tag>..HEAD` for new or removed features, and changed buttons,
+      keys, settings, limits or screens
+- [ ] If there are any, update the slides and their speaker notes, replace the screenshots that
+      no longer match, and change the version named in the first slide's notes
+- [ ] Tell the rider which slides changed, or that the manual needed no change
+- [ ] Open a changed deck in Presence and check that nothing runs off a slide. Where Presence
+      can't run, say so
+
+The contents slide is typed by hand: update it when a section is added or renamed.
+
 ---
 
 ## 5. Security review checklist

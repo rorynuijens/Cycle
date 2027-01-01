@@ -71,6 +71,14 @@ touches the 3D route or ride physics.
 New features land before the re-sweep. That way the re-sweep and the repair run's string
 sweep cover their code and strings.
 
+## The manual, with every release
+
+The manual is a Presence deck, [manual/slides.md](manual/slides.md). Each release asks one
+question: does it change anything a rider sees or does? That means a new or removed feature, a
+changed button, key, setting or limit, or a screen that looks different. If so, the manual and
+its screenshots are updated in the same release. If not, it stays as it is (rider, 2027-01-01).
+The checklist is in `CLAUDE.md` §4.6.
+
 ## Release by release
 
 ### 0.26.0 and 0.26.1: FTMS control, model move, GNOME 51, sounds (shipped 16 Dec 2026)
