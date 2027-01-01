@@ -828,17 +828,26 @@ pub(crate) mod tests {
         let _ = tracing_subscriber::fmt()
             .with_env_filter("cycle=info")
             .try_init();
-        keystore::get_secret(keystore::KEY_ANTHROPIC)
-            .expect("keyring")
-            .expect("an Anthropic key")
+        keystore::live_secret(keystore::KEY_ANTHROPIC).expect("the rider's Anthropic key")
     }
 
     fn live_library() -> Vec<WorkoutOption> {
-        ["Endurance 60", "Endurance 90", "Recovery Spin", "Tempo 20"]
-            .into_iter()
-            .chain(["Sweet Spot 2x20", "Threshold 4x8", "VO2 5x4", "Over-Unders"])
-            .map(workout)
-            .collect()
+        [
+            ("Endurance 60", "Endurance", 45.0),
+            ("Endurance 90", "Endurance", 65.0),
+            ("Recovery Spin", "Recovery", 25.0),
+            ("Tempo 20", "Tempo", 60.0),
+            ("Sweet Spot 2x20", "Sweet Spot", 70.0),
+            ("Threshold 4x8", "Threshold", 75.0),
+            ("VO2 5x4", "VO₂max", 75.0),
+            ("Over-Unders", "Threshold", 80.0),
+        ]
+        .map(|(name, category, tss)| WorkoutOption {
+            category: category.to_string(),
+            tss,
+            ..workout(name)
+        })
+        .into()
     }
 
     #[tokio::test]
@@ -862,7 +871,16 @@ pub(crate) mod tests {
             .await
             .unwrap();
         println!("{reply}");
-        assert!(parse_program_response(&reply).len() >= 8);
+        let plan = parse_program_response(&reply);
+        assert!(plan.len() >= 8);
+        for week in 1..=ctx.weeks_remaining {
+            let easy = plan.iter().filter(|e| e.week == week).all(|e| {
+                ["Endurance", "Recovery"]
+                    .iter()
+                    .any(|name| e.workout_name.starts_with(name))
+            });
+            assert_eq!(easy, ctx.recovery_weeks.contains(&week), "week {week}");
+        }
     }
 
     fn goal(desc: &str) -> AthleteGoal {

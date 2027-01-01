@@ -68,7 +68,8 @@ are `#[ignore]`d, such as the screenshot harness
 The README's screenshots come from `readme_screenshots` (`src/ui/window/screenshots.rs`): the
 whole window on a *copy* of a database, set with `CYCLE_DATA_HOME`. It writes
 `/tmp/cycle-shots/readme/`. Under `cfg(test)`, `data::keystore` returns no keys, so the harness
-never bills a brief or syncs anything. The 3D view can't go through GSK, so render it with
+never bills a brief or syncs anything. The live AI tests (`live_…`, one billed call each) read the
+key only with `CYCLE_LIVE_AI=1` set inside the toolbox; ask the rider first. The 3D view can't go through GSK, so render it with
 `render_course_offscreen` (`CYCLE_3D_W`/`CYCLE_3D_H` set the size) and paste it over the bounds
 the harness prints.
 

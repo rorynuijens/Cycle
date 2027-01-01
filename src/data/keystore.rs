@@ -27,6 +27,20 @@ pub fn get_secret(key: &str) -> Result<Option<String>> {
     }
 }
 
+/// The rider's real key, for the live tests that make one billed call each.
+///
+/// The only way past the guard in [`get_secret`], and it needs `CYCLE_LIVE_AI=1`
+/// on the command: `--ignored` also selects the screenshot harness, and running
+/// everything it selects must not spend the rider's money.
+#[cfg(test)]
+pub(crate) fn live_secret(key: &str) -> Result<String> {
+    anyhow::ensure!(
+        std::env::var("CYCLE_LIVE_AI").is_ok_and(|v| v == "1"),
+        "live tests bill the rider's key: set CYCLE_LIVE_AI=1 once they have agreed"
+    );
+    Ok(keyring::Entry::new(SERVICE, key)?.get_password()?)
+}
+
 /// Store a secret. An empty string is treated as "delete the entry".
 pub fn set_secret(key: &str, value: &str) -> Result<()> {
     if value.is_empty() {
