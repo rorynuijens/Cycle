@@ -106,7 +106,10 @@ For every release after that:
 3. Read `README.md` against what the release changes (`CLAUDE.md` §4.5), fix what is out of date,
    and set its last line to `<!-- readme-reviewed-for: 0.2.0 -->`. `scripts/preflight.sh` refuses
    the release without it.
-4. Commit, then tag and push:
+4. Check the manual, `docs/manual/slides.md` (`CLAUDE.md` §4.6), update it if the release
+   changes what the rider sees or does, and set its last line to
+   `<!-- manual-reviewed-for: 0.2.0 -->`. `scripts/preflight.sh` refuses the release without it.
+5. Commit, then tag and push:
    ```bash
    git tag v0.2.0
    git push origin main v0.2.0

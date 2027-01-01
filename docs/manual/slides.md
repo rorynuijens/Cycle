@@ -585,3 +585,5 @@ You find these in Preferences, Data, which also shows where the database is.
 ^^^
 
 Close other apps that may be holding the trainer, such as the maker's app on your phone.
+
+<!-- manual-reviewed-for: 0.29.2 -->

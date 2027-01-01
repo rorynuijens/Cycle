@@ -77,7 +77,8 @@ The manual is a Presence deck, [manual/slides.md](manual/slides.md). Each releas
 question: does it change anything a rider sees or does? That means a new or removed feature, a
 changed button, key, setting or limit, or a screen that looks different. If so, the manual and
 its screenshots are updated in the same release. If not, it stays as it is (rider, 2027-01-01).
-The checklist is in `CLAUDE.md` §4.6.
+The checklist is in `CLAUDE.md` §4.6, and
+`scripts/preflight.sh` refuses a release until the deck is stamped for its version.
 
 ## Release by release
 

@@ -746,7 +746,9 @@ carries its `CLAUDE.md` edit in the same commit.
 ### 4.6 Manual, before every release
 
 The manual is `docs/manual/slides.md`, a Presence deck (pictures in `docs/manual/assets/`).
-A release needs a manual update only when it changes something the rider sees or does.
+A release needs a manual update only when it changes something the rider sees or does, but
+every release is checked. `scripts/preflight.sh` blocks the tag until the stamp matches the
+version. The stamp only records that the check happened, so do the check first.
 
 - [ ] Read `git log <previous tag>..HEAD` for new or removed features, and changed buttons,
       keys, settings, limits or screens
@@ -755,6 +757,7 @@ A release needs a manual update only when it changes something the rider sees or
 - [ ] Tell the rider which slides changed, or that the manual needed no change
 - [ ] Open a changed deck in Presence and check that nothing runs off a slide. Where Presence
       can't run, say so
+- [ ] Set the deck's last line to `<!-- manual-reviewed-for: X.Y.Z -->`, changed or not
 
 The contents slide is typed by hand: update it when a section is added or renamed.
 

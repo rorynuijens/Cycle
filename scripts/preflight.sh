@@ -128,6 +128,19 @@ else
     echo "README.md uses the right app ID throughout"
 fi
 
+# The manual goes stale the same way. Most releases change nothing in it, but each one has
+# to be checked (CLAUDE.md §4.6), so this asks for the same kind of stamp as the README's.
+manual=docs/manual/slides.md
+manual_stamp=$(sed -n 's/^<!-- manual-reviewed-for: \([^ ]*\) -->$/\1/p' "$manual" | tail -n 1 || true)
+if [ "$manual_stamp" != "$version" ]; then
+    fail "$manual is stamped as reviewed for '${manual_stamp:-nothing}', not $version.
+      Check it against 'git log <previous tag>..HEAD' (CLAUDE.md §4.6), update it if the
+      rider sees or does anything differently, then set its last line to:
+      <!-- manual-reviewed-for: $version -->"
+else
+    echo "$manual is stamped as reviewed for $version"
+fi
+
 # The flatpak build runs with CARGO_NET_OFFLINE=true and fails on a stale vendor
 # list — 15 to 30 minutes in. Compare the sets, never the mtimes: Cargo.lock is
 # routinely newer than the JSON purely from the local package's own version bump,
