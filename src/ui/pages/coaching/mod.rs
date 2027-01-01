@@ -167,10 +167,15 @@ impl CoachingPage {
             .vexpand(true)
             .child(&clamp)
             .build();
+        let view = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .build();
+        view.append(plan.banner());
+        view.append(&scroll);
         let plan_page = adw::NavigationPage::builder()
             .title("Plan")
             .tag("plan")
-            .child(&scroll)
+            .child(&view)
             .build();
         nav.add(&plan_page);
         nav.add(builder.page());
@@ -274,7 +279,7 @@ impl CoachingPage {
         let new_plan = gtk::Button::builder()
             .label("New Plan")
             .tooltip_text("Build a new plan with the coach")
-            .css_classes(["flat"])
+            .css_classes(["text-button", "flat"])
             .visible(false)
             .build();
         header.append(&back);
@@ -630,6 +635,60 @@ mod tests {
         );
     }
 
+    /// The field takes a goal of a sentence or two, and the list shows it.
+    #[test]
+    #[ignore = "needs a display"]
+    fn should_add_a_goal_in_the_riders_own_words() {
+        use crate::ui::leak_tests::{collect, run_for};
+        use crate::ui::pages::calendar::screenshots::{find_dialog, shoot, start, theme};
+        start();
+        let rt = tokio::runtime::Runtime::new().expect("a runtime for the page's reads");
+        for (dark, mode) in [(false, "light"), (true, "dark")] {
+            theme(dark);
+            let (pool, page, reload) = page_after(&rt, CoachVerdict::Proceed);
+            rt.block_on(sqlx::query("UPDATE programs SET active = 0").execute(&pool))
+                .expect("no plan");
+            reload();
+            let window = adw::Window::builder().content(page.widget()).build();
+            window.set_default_size(736, 900);
+            window.present();
+            run_for(Wait::from_millis(400));
+            let open = || {
+                button_saying(page.widget().upcast_ref(), "Add Goal")
+                    .expect("the button")
+                    .emit_clicked();
+                run_for(Wait::from_millis(400));
+                find_dialog(window.upcast_ref()).expect("the dialog opened")
+            };
+            let dialog = open();
+            let add = button_saying(dialog.upcast_ref(), "Add").expect("Add");
+            assert!(!add.is_sensitive(), "nothing to add yet");
+            let mut all = Vec::new();
+            collect(dialog.upcast_ref(), &mut all);
+            let field = all
+                .iter()
+                .filter_map(glib::WeakRef::upgrade)
+                .find_map(|w| w.downcast::<gtk::TextView>().ok())
+                .expect("the field");
+            assert!(field.width() >= 360, "only {} px wide", field.width());
+            field
+                .buffer()
+                .set_text("  Hold more power for longer\non climbs & reach 3.5 W/kg. ");
+            add.emit_clicked();
+            run_for(Wait::from_millis(500));
+            let goals = rt.block_on(db::load_goals(&pool)).expect("goals");
+            assert_eq!(
+                goals[0].description,
+                "Hold more power for longer on climbs & reach 3.5 W/kg."
+            );
+            let mut said = Vec::new();
+            labels(page.widget().upcast_ref(), &mut said);
+            assert!(said.contains(&goals[0].description), "{said:?}");
+            open();
+            shoot(&window, 736, 900, &format!("coaching-goal-{mode}"));
+        }
+    }
+
     /// Renders of the plan's own view, to look at. Not a check.
     #[test]
     #[ignore = "needs a display"]
@@ -641,6 +700,7 @@ mod tests {
             theme(dark);
             for (name, sql) in [
                 ("running", "SELECT 1"),
+                ("suggested", "SELECT 1"),
                 (
                     "finished",
                     "UPDATE programs SET start_monday = '2026-08-03', num_weeks = 4;
@@ -648,7 +708,11 @@ mod tests {
                 ),
                 ("none", "UPDATE programs SET active = 0"),
             ] {
-                let (pool, page, reload) = page_after(&rt, CoachVerdict::Proceed);
+                let verdict = match name {
+                    "suggested" => CoachVerdict::Ease,
+                    _ => CoachVerdict::Proceed,
+                };
+                let (pool, page, reload) = page_after(&rt, verdict);
                 let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
                 let bar = adw::HeaderBar::new();
                 bar.pack_start(page.header());

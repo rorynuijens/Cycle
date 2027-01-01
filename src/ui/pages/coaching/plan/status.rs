@@ -59,7 +59,7 @@ impl SuggestionCard {
         root.append(&pictures);
         let swap_btn = gtk::Button::builder()
             .label("Swap Session")
-            .css_classes(["suggested-action"])
+            .css_classes(["text-button", "suggested-action"])
             .valign(gtk::Align::Center)
             .build();
         root.append(&swap_btn);

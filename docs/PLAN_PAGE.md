@@ -139,9 +139,9 @@ Each step is its own commit, and the app works after each.
    tooltips, and the strings above. The page's internal name stays `coaching`.
 10. **Leak checks. Done.** 20 reloads of the page, and the builder and the draft opened and closed.
     The test is in `coaching/mod.rs`, next to the helpers it uses.
-11. **Screenshots.** `ui-reviewer` in light and dark at 936 and 1400 px. The harness finds sidebar
+11. **Screenshots. Done.** `ui-reviewer` in light and dark at 936 and 1400 px. The harness finds sidebar
     pages by position, so the new order must go into `window/screenshots.rs` too.
-12. **The rider's review** in the running app, a release build on a copy of the database.
+12. **The rider's review. Done,** in the running app, a release build on a copy of the database.
 13. **Release 0.29.1:** version, metainfo and its captions, README and its Coaching screenshot,
     `CLAUDE.md`, ROADMAP, and `docs/decisions/ai-and-coaching.md` (it says Coaching shows a slice
     of the brief).

@@ -415,6 +415,21 @@ mod tests {
         assert_eq!(card.action, Some(Action::SeePlan));
         assert_eq!(card.detail, "Hard is planned for today.");
 
+        // Left over from a plan that has ended, with the next one starting on Monday: the
+        // Plan page shows that one, and today's session is not in it.
+        sqlx::query("UPDATE programs SET start_monday = '2026-08-17'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(matches!(
+            shown(&pool).await.action,
+            Some(Action::Remove { .. })
+        ));
+        sqlx::query("UPDATE programs SET start_monday = '2026-08-10'")
+            .execute(&pool)
+            .await
+            .unwrap();
+
         // Told to ease, but with nothing lighter to offer.
         say(&pool, CoachVerdict::Ease, None).await;
         let card = shown(&pool).await;

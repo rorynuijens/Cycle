@@ -261,7 +261,7 @@ impl DraftPage {
         let use_btn = gtk::Button::builder()
             .label("Use This Plan")
             .tooltip_text("Put this plan on your calendar")
-            .css_classes(["suggested-action"])
+            .css_classes(["text-button", "suggested-action"])
             .valign(gtk::Align::Center)
             .build();
         card.append(&use_btn);

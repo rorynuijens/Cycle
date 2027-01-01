@@ -83,12 +83,20 @@ impl DayData {
         self.brief.as_ref().map(|b| b.verdict).unwrap_or_default()
     }
 
-    /// Whether a program that has not run its course owns the days.
+    /// Whether a program that has started and not run its course owns the days.
     pub fn in_program(&self) -> bool {
-        self.program.as_ref().is_some_and(|(program, sessions)| {
-            self.date <= last_day(program)
-                || sessions.iter().any(|s| s.date >= self.date && !s.completed)
-        })
+        self.started()
+            && self.program.as_ref().is_some_and(|(program, sessions)| {
+                self.date <= last_day(program)
+                    || sessions.iter().any(|s| s.date >= self.date && !s.completed)
+            })
+    }
+
+    /// Whether the program has begun. The days before it are the rider's own.
+    fn started(&self) -> bool {
+        self.program
+            .as_ref()
+            .is_some_and(|(program, _)| program.start_monday <= self.date)
     }
 
     /// What to offer today, and what to compare it with. `None` once it has been ridden.
@@ -125,6 +133,7 @@ impl DayData {
             time_off: self.time_off,
             program: plan
                 .as_ref()
+                .filter(|_| self.started())
                 .map(|(status, adjustments)| (status, adjustments.as_slice())),
             coach,
             library: &self.library,

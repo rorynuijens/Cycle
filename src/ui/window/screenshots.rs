@@ -234,7 +234,12 @@ fn readme_screenshots() {
     if let Some(display) = gtk::gdk::Display::default() {
         gtk::IconTheme::for_display(&display).add_search_path("data/icons");
     }
-    crate::ui::pages::calendar::screenshots::theme(false);
+    // To check the pages rather than to publish them: dark, and the smallest window.
+    crate::ui::pages::calendar::screenshots::theme(std::env::var("CYCLE_SHOTS_DARK").is_ok());
+    let width = std::env::var("CYCLE_SHOTS_WIDTH")
+        .ok()
+        .and_then(|w| w.parse().ok())
+        .unwrap_or(WIDTH);
     std::fs::create_dir_all(OUT).expect("output directory");
 
     let rt = tokio::runtime::Runtime::new().expect("a tokio runtime");
@@ -276,7 +281,7 @@ fn readme_screenshots() {
         workout,
         workouts,
     );
-    window.window.set_default_size(WIDTH, HEIGHT);
+    window.window.set_default_size(width, HEIGHT);
     window.present();
     drain(3000);
     rig.connect(&saved);

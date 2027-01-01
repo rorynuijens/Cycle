@@ -462,7 +462,7 @@ fn note_row(note: Note) -> gtk::Box {
     row.append(&text);
     let button = gtk::Button::builder()
         .label(note.button)
-        .css_classes(["flat"])
+        .css_classes(["text-button", "flat"])
         .valign(gtk::Align::Center)
         .tooltip_text(&note.tooltip)
         .build();

@@ -126,9 +126,13 @@ impl BriefInput {
         });
 
         // Only a program that still has sessions to run owns the day. One the
-        // rider has ridden past should not silence the coach for ever.
-        let program_running =
-            self.program.is_some() && self.program_sessions.iter().any(|s| s.date >= today);
+        // rider has ridden past should not silence the coach for ever, and one
+        // that starts in three weeks has nothing to say about the days before.
+        let program_running = self
+            .program
+            .as_ref()
+            .is_some_and(|p| p.start_monday <= today)
+            && self.program_sessions.iter().any(|s| s.date >= today);
 
         match (planned, program_running) {
             (Some(w), true) => TodayPlan::Programmed(w),
@@ -403,6 +407,20 @@ mod tests {
     #[test]
     fn should_read_an_empty_day_with_no_program_as_open() {
         assert_eq!(input().today_plan(today()), TodayPlan::Open);
+    }
+
+    #[test]
+    fn should_read_the_days_before_a_program_starts_as_open() {
+        let mut i = input();
+        let monday = today() + chrono::Duration::days(1);
+        i.program = Some(Program {
+            start_monday: monday,
+            ..program()
+        });
+        i.program_sessions = vec![session(monday, false)];
+        assert_eq!(i.today_plan(today()), TodayPlan::Open);
+        // Its first day is its own.
+        assert_ne!(i.today_plan(monday), TodayPlan::Open);
     }
 
     #[test]

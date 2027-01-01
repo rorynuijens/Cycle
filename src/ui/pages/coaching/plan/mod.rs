@@ -119,7 +119,6 @@ impl PlanCard {
             .button_label("_Remove…")
             .revealed(false)
             .build();
-        root.append(&leftover_banner);
 
         let line = |classes: &[&str]| {
             gtk::Label::builder()
@@ -274,6 +273,11 @@ impl PlanCard {
 
     pub fn widget(&self) -> &gtk::Box {
         &self.root
+    }
+
+    /// The banner over the page, from edge to edge, when an ended plan left workouts behind.
+    pub fn banner(&self) -> &adw::Banner {
+        &self.leftover_banner
     }
 
     /// Call `f` with whether a plan is on show, now and after every reload.

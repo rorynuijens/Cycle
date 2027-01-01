@@ -24,6 +24,13 @@ pub struct GoalsSection {
     rt_handle: tokio::runtime::Handle,
 }
 
+/// What is in the field, on one line: the list shows a goal as a row's title.
+fn written(buffer: &gtk::TextBuffer) -> String {
+    let (start, end) = buffer.bounds();
+    let text = buffer.text(&start, &end, false);
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 impl GoalsSection {
     /// `on_edit` opens the plan builder.
     pub fn new(
@@ -49,7 +56,7 @@ impl GoalsSection {
         );
         let add_btn = gtk::Button::builder()
             .label("Add Goal")
-            .css_classes(["flat"])
+            .css_classes(["text-button", "flat"])
             .tooltip_text("Tell the coach what you are working towards")
             .build();
         header.append(&add_btn);
@@ -169,29 +176,52 @@ impl GoalsSection {
         let reload = Rc::clone(reload);
 
         button.connect_clicked(move |btn| {
-            let dialog = adw::AlertDialog::new(Some("Add Training Goal"), None::<&str>);
+            let dialog = adw::AlertDialog::new(
+                Some("Add Goal"),
+                Some("What are you training for? For example: finish a 100 km ride by September."),
+            );
             dialog.add_response("cancel", "Cancel");
             dialog.add_response("add", "Add");
             dialog.set_response_appearance("add", adw::ResponseAppearance::Suggested);
             dialog.set_default_response(Some("add"));
             dialog.set_close_response("cancel");
 
-            let entry = gtk::Entry::builder()
-                .placeholder_text("e.g. Complete a 100 km sportive by September")
-                .hexpand(true)
-                .activates_default(true)
+            // Several lines: a goal in the rider's own words is often a sentence
+            // or two, and a one-line field shrinks to the width of the buttons.
+            let text = gtk::TextView::builder()
+                .wrap_mode(gtk::WrapMode::WordChar)
+                .accepts_tab(false)
+                .top_margin(12)
+                .bottom_margin(12)
+                .left_margin(12)
+                .right_margin(12)
                 .build();
-            dialog.set_extra_child(Some(&entry));
+            text.update_property(&[gtk::accessible::Property::Label("Your goal")]);
+            let field = gtk::ScrolledWindow::builder()
+                .hscrollbar_policy(gtk::PolicyType::Never)
+                .width_request(396)
+                .height_request(120)
+                .overflow(gtk::Overflow::Hidden)
+                .css_classes(["card"])
+                .child(&text)
+                .build();
+            dialog.set_extra_child(Some(&field));
+            dialog.set_response_enabled("add", false);
+            let buffer = text.buffer();
+            buffer.connect_changed(glib::clone!(
+                #[weak]
+                dialog,
+                move |buffer| dialog.set_response_enabled("add", !written(buffer).is_empty())
+            ));
 
             let pool = pool.clone();
             let rt_handle = rt_handle.clone();
             let reload = Rc::clone(&reload);
-            let entry_for_response = entry.clone();
             dialog.connect_response(None, move |_, response| {
                 if response != "add" {
                     return;
                 }
-                let description = entry_for_response.text().trim().to_string();
+                let description = written(&buffer);
                 if description.is_empty() {
                     return;
                 }
@@ -211,7 +241,7 @@ impl GoalsSection {
             });
 
             dialog.present(Some(btn));
-            entry.grab_focus();
+            text.grab_focus();
         });
     }
 }
