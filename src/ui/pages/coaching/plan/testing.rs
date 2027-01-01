@@ -5,11 +5,11 @@ use chrono::NaiveDate;
 use crate::data::workout::WorkoutCategory;
 use crate::training::program::{PlannedSession, Program};
 
-pub(super) fn date(y: i32, m: u32, d: u32) -> NaiveDate {
+pub(in crate::ui::pages::coaching) fn date(y: i32, m: u32, d: u32) -> NaiveDate {
     NaiveDate::from_ymd_opt(y, m, d).expect("hardcoded valid date")
 }
 
-pub(super) fn program() -> Program {
+pub(in crate::ui::pages::coaching) fn program() -> Program {
     Program {
         id: 1,
         start_monday: date(2026, 8, 3),
@@ -19,7 +19,11 @@ pub(super) fn program() -> Program {
     }
 }
 
-pub(super) fn session(id: i64, d: NaiveDate, completed: bool) -> PlannedSession {
+pub(in crate::ui::pages::coaching) fn session(
+    id: i64,
+    d: NaiveDate,
+    completed: bool,
+) -> PlannedSession {
     PlannedSession {
         trained: false,
         entry_id: id,

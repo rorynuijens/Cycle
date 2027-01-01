@@ -95,30 +95,19 @@ impl PlanCard {
 
     /// Say what a rebuild does and costs, then do it.
     pub(super) fn ask_to_rebuild(self: &Rc<Self>) {
-        let Some(over) = self.last_state.borrow().as_ref().map(|s| s.over) else {
+        if self.last_state.borrow().as_ref().is_none_or(|s| s.over) {
             return;
-        };
+        }
         let from = next_monday(Local::now().date_naive()).format("%A %-d %B");
-        let (title, text) = if over {
-            (
-                "Plan the next weeks?",
-                format!("The coach plans at least four more weeks, from {from}."),
-            )
-        } else {
-            (
-                "Rebuild the remaining weeks?",
-                format!(
-                    "The coach plans your weeks again from {from}, around what you have \
-                     ridden. This week stays as it is."
-                ),
-            )
-        };
         let dialog = adw::AlertDialog::new(
-            Some(title),
-            Some(&format!("{text} This uses your AI key once.")),
+            Some("Rebuild the remaining weeks?"),
+            Some(&format!(
+                "The coach plans your weeks again from {from}, around what you have ridden. \
+                 This week stays as it is. This uses your AI key once."
+            )),
         );
         dialog.add_response("cancel", "Cancel");
-        dialog.add_response("rebuild", if over { "Plan" } else { "Rebuild" });
+        dialog.add_response("rebuild", "Rebuild");
         dialog.set_response_appearance("rebuild", adw::ResponseAppearance::Suggested);
         dialog.set_close_response("cancel");
         let card = Rc::downgrade(self);

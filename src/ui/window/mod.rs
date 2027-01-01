@@ -716,6 +716,22 @@ impl CycleGtkWindow {
         // Also show/hide the Resume Workout button: it only appears while a
         // workout is running and the user is away from the player page.
         let content_nav_for_title = content_nav_page.clone();
+        // The Coaching page has views of its own, each with a title.
+        let coaching_header = coaching_page.header().clone();
+        coaching_header.set_visible(false);
+        coaching_page.connect_title_changed({
+            let (stack, content_nav) = (stack.downgrade(), content_nav_page.downgrade());
+            move |title| {
+                let (Some(stack), Some(content_nav)) = (stack.upgrade(), content_nav.upgrade())
+                else {
+                    return;
+                };
+                if stack.visible_child_name().as_deref() == Some("coaching") {
+                    content_nav.set_title(title);
+                }
+            }
+        });
+        let coaching_page_for_title = coaching_page.clone();
         let brief_store_for_nav = Rc::clone(&brief_store);
         let start_btn_for_vis = start_btn.clone();
         let workout_active_for_vis = Rc::clone(&workout_active);
@@ -730,7 +746,7 @@ impl CycleGtkWindow {
                 Some("dashboard") | None => "Dashboard",
                 Some("calendar") => "Calendar",
                 Some("library") => "Library",
-                Some("coaching") => "Coaching",
+                Some("coaching") => &coaching_page_for_title.title(),
                 Some("devices") => "Devices",
                 Some("player") => "Workout",
                 Some("route_player") => "Route Ride",
@@ -753,6 +769,7 @@ impl CycleGtkWindow {
                 start_btn_for_vis.set_tooltip_text(Some("Return to the workout in progress"));
             }
             start_btn_for_vis.set_visible(workout_away || route_away);
+            coaching_header.set_visible(matches!(page.as_deref(), Some("coaching")));
             // A ride page left with no ride on it has nothing more to show, and
             // its 3D world is the biggest thing the app holds.
             if chrome::ride_is_left(page.as_deref(), "player", workout_active_for_vis.get()) {
@@ -795,6 +812,11 @@ impl CycleGtkWindow {
             &content_nav_page,
             &sidebar_nav_page,
             &stack,
+            &[
+                back_btn.upcast_ref(),
+                coaching_page.header().upcast_ref(),
+                start_btn.upcast_ref(),
+            ],
             &back_btn,
             &start_btn,
             Rc::clone(&route_timer_alive),

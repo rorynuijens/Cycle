@@ -15,6 +15,7 @@ use sqlx::SqlitePool;
 
 use super::db;
 use crate::ai::brief::{DailyBrief, BRIEF_VERSION};
+use crate::ai::plan_draft::PlanDraft;
 // A plain domain enum with no UI dependency — see `retrospective`.
 use crate::ai::retrospective::RetroPeriod;
 
@@ -29,6 +30,10 @@ pub mod keys {
     /// the confusion this consolidation exists to remove.
     pub const DAILY_BRIEF: &str = "ai.daily_brief";
 
+    /// A built plan waiting for the rider's yes. Unlike the rest it is not safe
+    /// to throw away: building another costs the rider money.
+    pub const PLAN_DRAFT: &str = "ai.plan_draft";
+
     pub const WEEKLY_RETROSPECTIVE: &str = "ai.weekly_retrospective";
     pub const MONTHLY_RETROSPECTIVE: &str = "ai.monthly_retrospective";
 }
@@ -37,6 +42,20 @@ pub mod keys {
 /// every consumer already treats the two the same way.
 fn present(raw: Option<String>) -> Option<String> {
     raw.filter(|v| !v.is_empty())
+}
+
+// ── Plan draft ───────────────────────────────────────────────────────────────
+
+/// The plan waiting to be used or discarded, if there is one that can be read.
+pub async fn plan_draft(pool: &SqlitePool) -> Result<Option<PlanDraft>> {
+    let raw = present(db::get_setting(pool, keys::PLAN_DRAFT).await?);
+    Ok(raw.as_deref().and_then(PlanDraft::from_json))
+}
+
+/// Keep `draft`, or forget the one on hand when it is `None`.
+pub async fn save_plan_draft(pool: &SqlitePool, draft: Option<&PlanDraft>) -> Result<()> {
+    let value = draft.map(PlanDraft::to_json).transpose()?;
+    db::set_setting(pool, keys::PLAN_DRAFT, &value.unwrap_or_default()).await
 }
 
 // ── Daily brief ──────────────────────────────────────────────────────────────
@@ -144,6 +163,18 @@ mod tests {
             planned_workout: Some("Threshold 3x12".into()),
             ..DailyBrief::default()
         }
+    }
+
+    #[tokio::test]
+    async fn should_keep_a_plan_draft_until_it_is_forgotten() {
+        let pool = crate::data::db::testing::test_pool().await;
+        assert_eq!(plan_draft(&pool).await.unwrap(), None);
+        let monday = chrono::NaiveDate::from_ymd_opt(2027, 1, 4).unwrap();
+        let draft = crate::ai::plan_draft::testing::draft("Steady", 2, monday);
+        save_plan_draft(&pool, Some(&draft)).await.unwrap();
+        assert_eq!(plan_draft(&pool).await.unwrap(), Some(draft));
+        save_plan_draft(&pool, None).await.unwrap();
+        assert_eq!(plan_draft(&pool).await.unwrap(), None);
     }
 
     #[tokio::test]

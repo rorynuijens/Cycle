@@ -1,12 +1,14 @@
-//! The rider's training goals — what the coach is aiming them at.
+//! What the coach works from: the rider's goals, in their own words, and the
+//! answers they gave the plan builder.
 
 use adw::prelude::*;
 use sqlx::SqlitePool;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use super::builder::words;
 use crate::data::db;
-
+use crate::data::training_profile::TrainingProfile;
 /// Set after construction, because the page's reload closure is built from the
 /// sections and so cannot exist while they are being made.
 use crate::ui::ReloadHolder;
@@ -14,14 +16,21 @@ use crate::ui::ReloadHolder;
 pub struct GoalsSection {
     root: gtk::Box,
     list: gtk::ListBox,
-    empty_label: gtk::Label,
+    /// The rows above the profile's, one per goal.
+    goals: RefCell<Vec<adw::ActionRow>>,
+    profile_row: adw::ActionRow,
     reload: ReloadHolder,
     pool: SqlitePool,
     rt_handle: tokio::runtime::Handle,
 }
 
 impl GoalsSection {
-    pub fn new(pool: SqlitePool, rt_handle: tokio::runtime::Handle) -> Self {
+    /// `on_edit` opens the plan builder.
+    pub fn new(
+        pool: SqlitePool,
+        rt_handle: tokio::runtime::Handle,
+        on_edit: impl Fn() + 'static,
+    ) -> Self {
         let root = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(12)
@@ -32,21 +41,16 @@ impl GoalsSection {
             .build();
         header.append(
             &gtk::Label::builder()
-                .label("Goals")
+                .label("Goals and Training Profile")
                 .halign(gtk::Align::Start)
                 .hexpand(true)
                 .css_classes(["heading"])
-                .tooltip_text(
-                    "Goals help the AI Coach give more targeted workout suggestions \
-                     and training programs",
-                )
                 .build(),
         );
         let add_btn = gtk::Button::builder()
             .label("Add Goal")
-            .css_classes(["pill"])
-            .tooltip_text("Add a training goal")
-            .halign(gtk::Align::End)
+            .css_classes(["flat"])
+            .tooltip_text("Tell the coach what you are working towards")
             .build();
         header.append(&add_btn);
         root.append(&header);
@@ -55,19 +59,21 @@ impl GoalsSection {
             .css_classes(["boxed-list"])
             .selection_mode(gtk::SelectionMode::None)
             .build();
-        root.append(&list);
-
-        let empty_label = gtk::Label::builder()
-            .label(
-                "No training goals added yet. Goals help the AI Coach give more targeted \
-                 workout suggestions and training programs.",
-            )
-            .css_classes(["dim-label"])
-            .halign(gtk::Align::Center)
-            .wrap(true)
-            .visible(false)
+        let edit_btn = gtk::Button::builder()
+            .icon_name("document-edit-symbolic")
+            .css_classes(["flat", "circular"])
+            .tooltip_text("Change Your Training Profile")
+            .valign(gtk::Align::Center)
             .build();
-        root.append(&empty_label);
+        edit_btn.connect_clicked(move |_| on_edit());
+        let profile_row = adw::ActionRow::builder()
+            .title("Training profile")
+            .subtitle("Not filled in yet. New Plan asks the questions.")
+            .activatable_widget(&edit_btn)
+            .build();
+        profile_row.add_suffix(&edit_btn);
+        list.append(&profile_row);
+        root.append(&list);
 
         let reload: ReloadHolder = Rc::new(RefCell::new(None));
         Self::connect_add(&add_btn, &pool, &rt_handle, &reload);
@@ -75,7 +81,8 @@ impl GoalsSection {
         Self {
             root,
             list,
-            empty_label,
+            goals: RefCell::new(Vec::new()),
+            profile_row,
             reload,
             pool,
             rt_handle,
@@ -92,21 +99,33 @@ impl GoalsSection {
         *self.reload.borrow_mut() = Some(reload);
     }
 
-    /// Rebuild the list. With no goals the list gives way to an explanation —
-    /// an empty boxed list would read as a rendering failure.
+    pub fn set_profile(&self, profile: &TrainingProfile) {
+        let (title, subtitle) = words::summary(profile);
+        self.profile_row.set_title(&title);
+        self.profile_row.set_subtitle(&subtitle);
+    }
+
     pub fn set_goals(&self, goals: &[db::AthleteGoal]) {
-        while let Some(row) = self.list.row_at_index(0) {
+        for row in self.goals.take() {
             self.list.remove(&row);
         }
-
-        self.list.set_visible(!goals.is_empty());
-        self.empty_label.set_visible(goals.is_empty());
-
-        for goal in goals {
-            let row = adw::ActionRow::builder().title(&goal.description).build();
-            row.add_suffix(&self.delete_button(goal.id));
-            self.list.append(&row);
+        let rows: Vec<adw::ActionRow> = goals
+            .iter()
+            .map(|goal| {
+                let row = adw::ActionRow::new();
+                // The rider's own words: an & in them is not markup. Said
+                // first, because the title is read the moment it is set.
+                row.set_use_markup(false);
+                row.set_title(&goal.description);
+                row.set_subtitle("Your goal, in your own words");
+                row.add_suffix(&self.delete_button(goal.id));
+                row
+            })
+            .collect();
+        for (at, row) in rows.iter().enumerate() {
+            self.list.insert(row, at as i32);
         }
+        *self.goals.borrow_mut() = rows;
     }
 
     /// The trash button on one goal's row.

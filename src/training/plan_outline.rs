@@ -9,10 +9,6 @@
 //! [`Cycle`], whether a day is settled from [`PlannedSession::settled`], and the
 //! length of a plan from [`TrainingProfile::weeks`]; this only lays them out.
 
-// Nothing calls `outline` until the builder is built (step 8 of
-// docs/PLAN_PAGE.md). Remove this line then.
-#![cfg_attr(not(test), allow(dead_code))]
-
 use std::collections::HashSet;
 
 use chrono::{Datelike, Duration, NaiveDate};

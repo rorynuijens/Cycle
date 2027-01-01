@@ -622,7 +622,7 @@ pub(super) fn picture(
 
 #[cfg(test)]
 mod tests {
-    use super::super::testing::{date, session};
+    use super::super::plan::testing::{date, session};
     use super::*;
 
     fn ends(spans: &[(f64, f64)]) -> f64 {

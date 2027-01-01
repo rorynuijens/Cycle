@@ -4,7 +4,7 @@ use adw::prelude::*;
 use chrono::NaiveDate;
 use std::rc::Rc;
 
-use super::sheet::picture;
+use super::super::sheet::picture;
 use super::PlanCard;
 use crate::data::{db, workout::Workout};
 use crate::training::program::{Adjustment, Phase, PlannedSession, Program, ProgramStatus};

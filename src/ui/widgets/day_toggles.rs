@@ -89,6 +89,13 @@ impl DayToggles {
         &self.root
     }
 
+    /// Tick `days`, and only those.
+    pub fn select(&self, days: &[Weekday]) {
+        for (toggle, (_, day)) in self.toggles.iter().zip(DAYS.iter()) {
+            toggle.set_active(days.contains(day));
+        }
+    }
+
     /// The ticked days, Monday first.
     pub fn selected(&self) -> Vec<Weekday> {
         self.toggles

@@ -133,7 +133,7 @@ Each step is its own commit, and the app works after each.
    reload.
 7. **Opening a session. Done.** Both pages go through
    `calendar/opener.rs`, which loads the day for the plan page and opens the same dialog.
-8. **The builder and the draft.** The outline first, then the build, then the draft on the sheet
+8. **The builder and the draft. Done.** The outline first, then the build, then the draft on the sheet
    from step 6. Then delete the wizard.
 9. **Name, place and words.** Sidebar order and icon, page title, the Calendar banner's button, the
    tooltips, and the strings above. The page's internal name stays `coaching`.

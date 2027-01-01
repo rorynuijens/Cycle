@@ -39,6 +39,62 @@ pub async fn save_program(
     Ok(result.last_insert_rowid())
 }
 
+/// Follow a new plan in place of any the rider has, and return its id.
+///
+/// Unridden sessions of the old plan go from `start_monday` on. Ridden ones, and
+/// everything before that day, stay. It is one transaction: a failure leaves the
+/// rider with exactly the plan they had.
+pub async fn replace_program(
+    pool: &SqlitePool,
+    start_monday: NaiveDate,
+    num_weeks: u32,
+    training_days: &str,
+    cycle: Cycle,
+    sessions: &[(i64, NaiveDate)],
+) -> Result<i64> {
+    anyhow::ensure!(!sessions.is_empty(), "a plan needs at least one session");
+    let start = start_monday.format("%Y-%m-%d").to_string();
+    let mut tx = pool.begin().await?;
+    sqlx::query(
+        "DELETE FROM calendar_entries
+          WHERE completed = 0 AND scheduled_date >= ?
+            AND program_id IN (SELECT id FROM programs WHERE active = 1)",
+    )
+    .bind(&start)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("UPDATE programs SET active = 0 WHERE active = 1")
+        .execute(&mut *tx)
+        .await?;
+    let id = sqlx::query(
+        "INSERT INTO programs
+             (created_at, start_monday, num_weeks, training_days, block_weeks, easy_first, active)
+         VALUES (?, ?, ?, ?, ?, ?, 1)",
+    )
+    .bind(Utc::now().to_rfc3339())
+    .bind(&start)
+    .bind(num_weeks as i64)
+    .bind(training_days)
+    .bind(cycle.weeks() as i64)
+    .bind(cycle.is_easy_first())
+    .execute(&mut *tx)
+    .await?
+    .last_insert_rowid();
+    for (workout_id, date) in sessions {
+        sqlx::query(
+            "INSERT INTO calendar_entries (workout_id, scheduled_date, completed, program_id)
+             VALUES (?, ?, 0, ?)",
+        )
+        .bind(workout_id)
+        .bind(date.format("%Y-%m-%d").to_string())
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(id)
+}
+
 /// The program the rider is currently following, if any.
 ///
 /// Newest wins. Only one should ever be active, and [`save_program`] callers
@@ -498,6 +554,16 @@ mod tests {
             .unwrap();
         let sessions = load_program_sessions(&pool, program).await.unwrap();
         assert_eq!(sessions[0].duration_secs, 0);
+    }
+
+    #[tokio::test]
+    async fn should_refuse_to_follow_a_plan_without_sessions() {
+        let pool = test_pool().await;
+        let (old, _, _) = program_with_one_session(&pool).await;
+        let empty = replace_program(&pool, date(2026, 8, 3), 4, "", Cycle::default(), &[]).await;
+        assert!(empty.is_err());
+        assert_eq!(active_program(&pool).await.unwrap().unwrap().id, old);
+        assert_eq!(load_program_sessions(&pool, old).await.unwrap().len(), 1);
     }
 
     fn date(y: i32, m: u32, d: u32) -> NaiveDate {

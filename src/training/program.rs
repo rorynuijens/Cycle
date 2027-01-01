@@ -543,7 +543,11 @@ pub fn block_summary(
         weeks: program.num_weeks.max(1),
         completed: sessions.iter().filter(|s| s.completed).count(),
         planned: sessions.len(),
-        tss: sessions.iter().filter(|s| s.completed).map(|s| s.tss).sum(),
+        // From 0.0, because an empty float sum is -0.0 and prints with its sign.
+        tss: sessions
+            .iter()
+            .filter(|s| s.completed)
+            .fold(0.0, |sum, s| sum + s.tss),
         ctl_start: ctl_on(program.start_monday),
         ctl_end: ctl_on(last_day(program)),
     }
@@ -1220,6 +1224,13 @@ mod tests {
             atl: 0.0,
             tsb: ctl,
         }
+    }
+
+    #[test]
+    fn should_not_sum_nothing_ridden_to_minus_zero() {
+        // An empty float sum is -0.0, which prints as "-0 TSS".
+        let tss = block_summary(&program(4), &[], &[]).tss;
+        assert_eq!(format!("{tss:.0}"), "0");
     }
 
     #[test]

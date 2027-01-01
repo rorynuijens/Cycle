@@ -132,6 +132,7 @@ pub fn build_content(
     content_nav_page: &adw::NavigationPage,
     sidebar_nav_page: &adw::NavigationPage,
     stack: &adw::ViewStack,
+    header_start: &[&gtk::Widget],
     back_btn: &gtk::Button,
     start_btn: &gtk::Button,
     route_timer_alive: Rc<Cell<bool>>,
@@ -167,8 +168,9 @@ pub fn build_content(
         .build();
     content_header.pack_end(&fs_exit_btn);
 
-    content_header.pack_start(back_btn);
-    content_header.pack_start(start_btn);
+    for widget in header_start {
+        content_header.pack_start(*widget);
+    }
 
     // Back button: navigate to dashboard from summary page
     let stack_for_back = stack.clone();

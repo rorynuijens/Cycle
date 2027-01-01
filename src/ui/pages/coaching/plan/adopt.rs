@@ -6,8 +6,8 @@ use std::rc::Rc;
 
 use super::PlanCard;
 use crate::data::db;
+use crate::training::analytics::week_start_of;
 use crate::training::program::Cycle;
-use crate::ui::pages::coaching::program::week_start;
 
 impl PlanCard {
     /// The offer made when the calendar holds a plan the app is not tracking.
@@ -39,7 +39,7 @@ impl PlanCard {
                     // The program starts on the Monday of the first scheduled
                     // week so its weeks line up with the calendar's, and runs
                     // long enough to cover the last session.
-                    let start = week_start(first);
+                    let start = week_start_of(first);
                     let weeks = ((last - start).num_days() / 7 + 1).max(1) as u32;
                     let id =
                         db::save_program(&pool_read, start, weeks, "", Cycle::default()).await?;

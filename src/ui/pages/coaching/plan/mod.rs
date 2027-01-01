@@ -9,7 +9,7 @@
 //! * no program, but the calendar holds scheduled workouts that belong to none
 //!   → an offer to adopt them, so a rider who plainly has a plan is not told
 //!   they have none;
-//! * neither → nothing at all. The Build Program section below is the answer.
+//! * neither → that there is no plan yet, and New Plan.
 //!
 //! The adjustments come from [`crate::training::program`], which is pure and
 //! costs nothing to run. Only rebuilding with the coach spends the rider's key.
@@ -19,12 +19,11 @@ mod ending;
 mod next_block;
 mod rebuild;
 mod sessions;
-mod sheet;
 #[cfg(test)]
 mod shots;
 mod status;
 #[cfg(test)]
-mod testing;
+pub(super) mod testing;
 
 use adw::prelude::*;
 use chrono::{Local, NaiveDate};
@@ -41,6 +40,7 @@ use crate::training::program::{
 use crate::ui::pages::calendar::{marks::ProgramOverlay, opener::SessionOpener};
 
 use super::data::{load_plan_data, PlanData};
+use super::sheet::Sheet;
 
 pub struct PlanCard {
     opener: SessionOpener,
@@ -55,13 +55,20 @@ pub struct PlanCard {
     remark: gtk::Label,
     menu_btn: gtk::MenuButton,
     suggestion: status::SuggestionCard,
-    /// The next block, once the plan is over.
+    /// What comes next, once the plan is over: the next block from the rider's
+    /// own library, or a new plan from the coach.
+    next: gtk::Box,
     next_block: Offer,
+    /// Shown in place of everything else when there is no plan to show.
+    empty: adw::StatusPage,
+    empty_btn: gtk::Button,
+    /// Told whether a plan is on show, which decides where New Plan is offered.
+    on_following: RefCell<Rc<dyn Fn(bool)>>,
     /// Loose workouts that could be followed as a plan.
     adopt: Offer,
     sheet_section: gtk::Box,
     sheet_title: gtk::Label,
-    sheet: sheet::Sheet,
+    sheet: Sheet,
     /// What "Swap Session" will write, as of the last reload.
     pending: Rc<RefCell<Vec<Adjustment>>>,
     /// The program on screen, so the action buttons know what they act on.
@@ -145,8 +152,46 @@ impl PlanCard {
 
         let suggestion = status::SuggestionCard::new();
         root.append(suggestion.widget());
+
+        let next = column(12);
+        next.append(
+            &gtk::Label::builder()
+                .label("What Comes Next")
+                .xalign(0.0)
+                .css_classes(["heading"])
+                .build(),
+        );
         let next_block = Offer::new("Start Next Block…");
-        root.append(&next_block.root);
+        next_block.button.add_css_class("suggested-action");
+        // One card for the two: they are answers to the same question.
+        let choices = column(0);
+        choices.add_css_class("card");
+        next.append(&choices);
+        next_block.root.remove_css_class("card");
+        choices.append(&next_block.root);
+        choices.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        let coach = Offer::new("New Plan");
+        coach.button.set_action_name(Some("coaching.new-plan"));
+        coach.show(
+            "Have the coach plan it",
+            "Opens the builder with your last answers. Building uses your AI key once.",
+        );
+        coach.root.remove_css_class("card");
+        choices.append(&coach.root);
+        root.append(&next);
+
+        let empty_btn = gtk::Button::builder()
+            .label("New Plan")
+            .halign(gtk::Align::Center)
+            .css_classes(["pill", "suggested-action"])
+            .action_name("coaching.new-plan")
+            .build();
+        let empty = adw::StatusPage::builder()
+            .icon_name("brain-augmented-symbolic")
+            .child(&empty_btn)
+            .visible(false)
+            .build();
+        root.append(&empty);
         let adopt = Offer::new("Follow as a Plan");
         root.append(&adopt.root);
 
@@ -168,7 +213,7 @@ impl PlanCard {
                 .build(),
         );
         sheet_section.append(&sheet_head);
-        let sheet = sheet::Sheet::new();
+        let sheet = Sheet::new();
         sheet_section.append(sheet.widget());
         root.append(&sheet_section);
 
@@ -194,7 +239,11 @@ impl PlanCard {
             remark,
             menu_btn,
             suggestion,
+            next,
             next_block,
+            empty,
+            empty_btn,
+            on_following: RefCell::new(Rc::new(|_| {})),
             adopt,
             sheet_section,
             sheet_title,
@@ -227,6 +276,26 @@ impl PlanCard {
         &self.root
     }
 
+    /// Call `f` with whether a plan is on show, now and after every reload.
+    pub fn connect_following(&self, f: impl Fn(bool) + 'static) {
+        *self.on_following.borrow_mut() = Rc::new(f);
+    }
+
+    /// The page when there is no plan on it, with why.
+    fn show_empty(&self, title: &str, text: &str, offer_plan: bool) {
+        for part in [&self.head, &self.sheet_section, &self.next] {
+            part.set_visible(false);
+        }
+        self.suggestion.widget().set_visible(false);
+        self.empty.set_title(title);
+        self.empty.set_description(Some(text));
+        self.empty_btn.set_visible(offer_plan);
+        self.empty.set_visible(true);
+        self.root.set_visible(true);
+        let told = self.on_following.borrow().clone();
+        told(false);
+    }
+
     /// Pressing a session opens the Calendar's own dialog for it, and a change
     /// made there redraws this page.
     fn connect_sessions(self: &Rc<Self>) {
@@ -248,8 +317,7 @@ impl PlanCard {
         });
     }
 
-    /// The menu's two actions. What its entries say depends on the plan, so
-    /// [`Self::render`] sets those.
+    /// The menu's two actions.
     fn connect_menu(self: &Rc<Self>) {
         let actions = gio::SimpleActionGroup::new();
         for (name, act) in [
@@ -269,19 +337,16 @@ impl PlanCard {
         self.root.insert_action_group("plan", Some(&actions));
     }
 
+    /// A finished plan has no weeks left to rebuild.
     fn set_menu(&self, over: bool) {
         let menu = gio::Menu::new();
-        let (rebuild, end) = (gio::Menu::new(), gio::Menu::new());
-        rebuild.append(
-            Some(if over {
-                "Plan the Next Weeks with the Coach…"
-            } else {
-                "Rebuild Remaining Weeks…"
-            }),
-            Some("plan.rebuild"),
-        );
+        if !over {
+            let rebuild = gio::Menu::new();
+            rebuild.append(Some("Rebuild Remaining Weeks…"), Some("plan.rebuild"));
+            menu.append_section(None, &rebuild);
+        }
+        let end = gio::Menu::new();
         end.append(Some("End Plan…"), Some("plan.end"));
-        menu.append_section(None, &rebuild);
         menu.append_section(None, &end);
         self.menu_btn.set_menu_model(Some(&menu));
     }
@@ -309,12 +374,17 @@ impl PlanCard {
             async move { load_plan_data(&pool, today, ftp).await },
             move |result| match result {
                 Ok(data) => card.render(data, today),
-                // The card describes itself or it is not shown. An empty one
-                // would read as "you have no program", which is a claim about
-                // the rider rather than about the database.
+                // Said out loud: an empty page would read as "you have no
+                // plan", which is a claim about the rider rather than about
+                // the database.
                 Err(e) => {
                     tracing::error!("Could not load your program: {e}");
-                    card.root.set_visible(false);
+                    card.adopt.root.set_visible(false);
+                    card.show_empty(
+                        "Could Not Read Your Plan",
+                        "Nothing was changed. Opening this page again may help.",
+                        false,
+                    );
                 }
             },
         );
@@ -330,19 +400,19 @@ impl PlanCard {
         *self.program_id.borrow_mut() = data.program.as_ref().map(|p| p.id);
 
         self.render_leftovers(data.leftovers);
-        let following = data.program.is_some();
-        self.head.set_visible(following);
-        self.sheet_section.set_visible(following);
         let Some(program) = data.program else {
-            self.suggestion.widget().set_visible(false);
-            self.next_block.root.set_visible(false);
             self.render_orphans(data.orphans);
-            // Leftovers are worth showing with no plan at all: the card then
-            // holds the banner and nothing else.
-            self.root
-                .set_visible(data.orphans.is_some() || data.leftovers.is_some());
+            self.show_empty(
+                "No Plan Yet",
+                "Answer a few questions and the coach builds a plan around your goal and the \
+                 days you can train.",
+                true,
+            );
             return;
         };
+        self.empty.set_visible(false);
+        self.head.set_visible(true);
+        self.sheet_section.set_visible(true);
         self.adopt.root.set_visible(false);
 
         // The brief says how hard today should be; these rules decide what
@@ -370,7 +440,7 @@ impl PlanCard {
         } else {
             self.render_status(&program, &sessions, &state, &adjustments, today);
         }
-        self.next_block.root.set_visible(state.over);
+        self.next.set_visible(state.over);
         self.suggestion
             .widget()
             .set_visible(!state.over && !adjustments.is_empty());
@@ -388,6 +458,8 @@ impl PlanCard {
         *self.pending.borrow_mut() = adjustments;
         *self.last_state.borrow_mut() = Some(state);
         self.root.set_visible(true);
+        let told = self.on_following.borrow().clone();
+        told(true);
     }
 }
 
@@ -425,7 +497,6 @@ impl Offer {
         root.append(&words);
         let button = gtk::Button::builder()
             .label(action)
-            .css_classes(["suggested-action"])
             .valign(gtk::Align::Center)
             .build();
         root.append(&button);

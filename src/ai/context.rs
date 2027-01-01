@@ -113,61 +113,6 @@ pub fn workouts_as_options(
     opts
 }
 
-/// Render a parsed multi-week program as markdown, annotating each day with the
-/// duration of the workout it names.
-pub fn format_program(
-    entries: &[ProgramEntry],
-    workouts: &[Workout],
-    icu_workouts: &[IntervalsWorkout],
-) -> String {
-    if entries.is_empty() {
-        return String::new();
-    }
-    let mut lines: Vec<String> = Vec::new();
-    let mut current_week = 0u32;
-    for entry in entries {
-        if entry.week != current_week {
-            current_week = entry.week;
-            if !lines.is_empty() {
-                lines.push(String::new());
-            }
-            lines.push(format!("## Week {}", current_week));
-        }
-        let duration_note = workouts
-            .iter()
-            .find(|w| crate::ai::naming::names_match(&w.name, &entry.workout_name))
-            .map(|w| format!(" ({} min)", w.duration_secs / 60))
-            .or_else(|| {
-                let lookup = entry
-                    .workout_name
-                    .strip_prefix(ICU_PREFIX)
-                    .unwrap_or(&entry.workout_name);
-                icu_workouts
-                    .iter()
-                    .find(|w| crate::ai::naming::names_match(&w.name, lookup))
-                    .and_then(|w| w.duration_secs)
-                    .map(|s| format!(" ({} min) [Intervals.icu]", s / 60))
-            })
-            .unwrap_or_default();
-        lines.push(format!(
-            "- {} — {}{}",
-            capitalize_first(&entry.day),
-            entry.workout_name,
-            duration_note
-        ));
-    }
-    lines.join("\n")
-}
-
-/// Upper-case the first character, leaving the rest alone.
-pub fn capitalize_first(s: &str) -> String {
-    let mut chars = s.chars();
-    match chars.next() {
-        None => String::new(),
-        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
-    }
-}
-
 /// Days after Monday for a weekday name. An unrecognised day falls back to
 /// Monday rather than dropping the entry — a scheduled workout the rider can
 /// move beats one that never appears.
@@ -665,66 +610,6 @@ mod tests {
         // A misplaced workout the rider can drag is better than a missing one.
         assert_eq!(day_name_to_offset("Someday"), 0);
         assert_eq!(day_name_to_offset(""), 0);
-    }
-
-    // ── capitalize_first ─────────────────────────────────────────────────────
-
-    #[test]
-    fn should_capitalise_only_the_first_character() {
-        assert_eq!(capitalize_first("monday"), "Monday");
-        assert_eq!(capitalize_first("mONDAY"), "MONDAY");
-        assert_eq!(capitalize_first(""), "");
-    }
-
-    // ── format_program ───────────────────────────────────────────────────────
-
-    fn entry(week: u32, day: &str, name: &str) -> ProgramEntry {
-        ProgramEntry {
-            week,
-            day: day.into(),
-            workout_name: name.into(),
-        }
-    }
-
-    #[test]
-    fn should_return_nothing_for_an_empty_program() {
-        assert_eq!(format_program(&[], &[], &[]), "");
-    }
-
-    #[test]
-    fn should_head_each_week_and_list_its_days() {
-        let entries = vec![
-            entry(1, "monday", "Endurance"),
-            entry(1, "wednesday", "Threshold"),
-            entry(2, "monday", "Endurance"),
-        ];
-        let out = format_program(&entries, &[], &[]);
-        let lines: Vec<&str> = out.lines().collect();
-        assert_eq!(lines[0], "## Week 1");
-        assert_eq!(lines[1], "- Monday — Endurance");
-        assert_eq!(lines[2], "- Wednesday — Threshold");
-        assert_eq!(lines[3], "", "weeks are separated by a blank line");
-        assert_eq!(lines[4], "## Week 2");
-    }
-
-    #[test]
-    fn should_annotate_an_intervals_template_with_its_duration() {
-        // The coach names the workout with the prefix; the lookup has to strip
-        // it to find the template again.
-        let entries = vec![entry(1, "monday", "[Intervals.icu] Sweet Spot")];
-        let icu = vec![icu_workout("Sweet Spot", Some(2700), None)];
-        let out = format_program(&entries, &[], &icu);
-        assert!(
-            out.contains("(45 min) [Intervals.icu]"),
-            "expected a duration note, got: {out}"
-        );
-    }
-
-    #[test]
-    fn should_leave_an_unknown_workout_unannotated() {
-        let entries = vec![entry(1, "monday", "Something Invented")];
-        let out = format_program(&entries, &[], &[]);
-        assert_eq!(out.lines().nth(1), Some("- Monday — Something Invented"));
     }
 
     // ── parse_ai_sections ────────────────────────────────────────────────────

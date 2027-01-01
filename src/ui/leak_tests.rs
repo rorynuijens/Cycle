@@ -343,12 +343,6 @@ fn should_free_every_dialog_when_it_closes() {
         }),
     ));
     leaks.push((
-        "program builder",
-        left_by_dialog(&host, "program builder", || {
-            pages::coaching::profile_wizard::show(&anchor, Default::default(), |_| {});
-        }),
-    ));
-    leaks.push((
         "first-run wizard",
         left_by_dialog(&host, "first-run wizard", || {
             pages::onboarding::show(

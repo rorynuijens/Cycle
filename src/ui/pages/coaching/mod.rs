@@ -1,28 +1,43 @@
-//! The Coaching page: the plan, what to aim at, and the builder for a new plan.
+//! The Coaching page: the plan, what it is aimed at, and the builder for a new
+//! one.
 //!
+//! Three views, one pushed over the other: the plan, New Plan and the draft.
 //! What to ride today is the Dashboard's to say. The morning brief still counts
 //! here: its verdict goes to the plan, whose rules may ease a session over it.
 
+pub(crate) mod builder;
 pub(crate) mod data;
+mod draft;
 mod goals;
 mod plan;
-pub(crate) mod profile_wizard;
-mod program;
+mod sheet;
 
 use adw::prelude::*;
+use gtk::gio;
 use sqlx::SqlitePool;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::data::{athlete::AthleteProfile, db, workout::Workout};
-use crate::ui::widgets::api_key_banner::ApiKeyBanner;
 
+use builder::{Builder, DraftSlot};
+use draft::DraftPage;
 use goals::GoalsSection;
 use plan::PlanCard;
-use program::ProgramSection;
 
+#[derive(Clone)]
 pub struct CoachingPage {
     root: gtk::Box,
+    nav: adw::NavigationView,
+    /// For the start of the window's header bar: back, and New Plan.
+    header: gtk::Box,
+}
+
+/// Whether the view called `tag` is the one on show.
+fn shows(nav: &adw::NavigationView, tag: &str) -> bool {
+    nav.visible_page()
+        .and_then(|page| page.tag())
+        .is_some_and(|t| t == tag)
 }
 
 impl CoachingPage {
@@ -42,28 +57,12 @@ impl CoachingPage {
         let root = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .build();
-
-        let api_banner = ApiKeyBanner::new(
-            "Add your AI provider API key in Preferences → Integrations to use AI features",
-        );
-        root.append(api_banner.widget());
-
-        let clamp = adw::Clamp::builder()
-            .maximum_size(900)
-            .margin_top(24)
-            .margin_bottom(24)
-            .margin_start(24)
-            .margin_end(24)
-            .build();
-
-        let inner = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(24)
-            .build();
+        let nav = adw::NavigationView::builder().vexpand(true).build();
+        root.append(&nav);
 
         let workouts = Rc::new(workouts);
+        let draft: DraftSlot = Rc::new(RefCell::new(None));
 
-        let goals = Rc::new(GoalsSection::new(pool.clone(), rt_handle.clone()));
         let plan = PlanCard::new(
             pool.clone(),
             rt_handle.clone(),
@@ -73,6 +72,118 @@ impl CoachingPage {
             on_start_workout,
             on_start_route,
         );
+        // Weak throughout: the navigation view holds the pages that hold these
+        // (CLAUDE.md §2.4).
+        let open_builder = {
+            let nav = nav.downgrade();
+            move || {
+                if let Some(nav) = nav.upgrade() {
+                    // Every New Plan button leads here, and one may be pressed
+                    // twice.
+                    if shows(&nav, "plan") {
+                        nav.push_by_tag("builder");
+                    }
+                }
+            }
+        };
+        let goals = Rc::new(GoalsSection::new(
+            pool.clone(),
+            rt_handle.clone(),
+            open_builder.clone(),
+        ));
+        let builder = Builder::new(
+            pool.clone(),
+            rt_handle.clone(),
+            Rc::clone(&athlete),
+            Rc::clone(&workouts),
+            Rc::clone(&on_toast),
+            Rc::clone(&draft),
+            builder::Links {
+                show_draft: Box::new({
+                    let nav = nav.downgrade();
+                    move || {
+                        if let Some(nav) = nav.upgrade() {
+                            if shows(&nav, "builder") {
+                                nav.push_by_tag("draft");
+                            }
+                        }
+                    }
+                }),
+                on_profile: Box::new({
+                    let goals = Rc::clone(&goals);
+                    move |profile| goals.set_profile(profile)
+                }),
+            },
+        );
+        let draft_page = DraftPage::new(
+            pool.clone(),
+            rt_handle.clone(),
+            athlete,
+            workouts,
+            Rc::clone(&on_toast),
+            draft,
+            draft::Links {
+                on_used: Box::new({
+                    let nav = nav.downgrade();
+                    let plan = Rc::downgrade(&plan);
+                    move || {
+                        if let (Some(nav), Some(plan)) = (nav.upgrade(), plan.upgrade()) {
+                            nav.pop_to_tag("plan");
+                            plan.reload();
+                        }
+                    }
+                }),
+                on_discarded: Box::new({
+                    let nav = nav.downgrade();
+                    move || {
+                        if let Some(nav) = nav.upgrade() {
+                            nav.pop_to_tag("builder");
+                        }
+                    }
+                }),
+            },
+        );
+
+        // ── The plan's own view ──────────────────────────────────────────────
+        let inner = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(24)
+            .build();
+        inner.append(plan.widget());
+        inner.append(goals.widget());
+        let clamp = adw::Clamp::builder()
+            .maximum_size(900)
+            .margin_top(24)
+            .margin_bottom(24)
+            .margin_start(24)
+            .margin_end(24)
+            .child(&inner)
+            .build();
+        let scroll = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .vexpand(true)
+            .child(&clamp)
+            .build();
+        let plan_page = adw::NavigationPage::builder()
+            .title("Coaching")
+            .tag("plan")
+            .child(&scroll)
+            .build();
+        nav.add(&plan_page);
+        nav.add(builder.page());
+        nav.add(draft_page.page());
+
+        // The plan page's own buttons reach the builder through this.
+        let actions = gio::SimpleActionGroup::new();
+        let new_plan = gio::SimpleAction::new("new-plan", None);
+        new_plan.connect_activate({
+            let open_builder = open_builder.clone();
+            move |_, _| open_builder()
+        });
+        actions.add_action(&new_plan);
+        root.insert_action_group("coaching", Some(&actions));
+
+        let header = Self::build_header(&nav, &plan, open_builder);
 
         // The reconciliation: the brief's verdict reaches the plan, which is
         // the only thing that produces an adjustment. Re-run the rules whenever
@@ -85,38 +196,15 @@ impl CoachingPage {
                 plan.set_verdict(verdict);
             }
         });
-        let program = ProgramSection::new(
-            pool.clone(),
-            rt_handle.clone(),
-            athlete,
-            workouts,
-            on_toast.clone(),
-        );
-
-        // The plan the rider is living with comes before the builder that makes
-        // a new one: following one is the common case, starting one is not.
-        inner.append(plan.widget());
-        inner.append(goals.widget());
-        inner.append(program.widget());
-
-        clamp.set_child(Some(&inner));
-        let scroll = gtk::ScrolledWindow::builder()
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .vexpand(true)
-            .child(&clamp)
-            .build();
-        root.append(&scroll);
 
         let reload: Rc<dyn Fn()> = {
-            let pool = pool.clone();
             let goals = Rc::clone(&goals);
-            let on_toast = Rc::clone(&on_toast);
-            let plan = Rc::clone(&plan);
             Rc::new(move || {
-                api_banner.refresh();
                 // The program's state is read on every visit: a ride finished
                 // since the page was last open changes what it has to say.
                 plan.reload();
+                builder.reload();
+                draft_page.reload();
 
                 // Load off the main thread (CLAUDE.md §2.3), then fill the goals
                 // list once it arrives.
@@ -149,11 +237,87 @@ impl CoachingPage {
         goals.set_reload(Rc::clone(&reload));
         reload();
 
-        (Self { root }, reload)
+        (Self { root, nav, header }, reload)
+    }
+
+    /// Back on the pushed views; New Plan on the plan, while there is one. With
+    /// none, the page itself offers it.
+    fn build_header(
+        nav: &adw::NavigationView,
+        plan: &PlanCard,
+        open_builder: impl Fn() + 'static,
+    ) -> gtk::Box {
+        let header = gtk::Box::builder().spacing(6).build();
+        let back = gtk::Button::builder()
+            .icon_name("go-previous-symbolic")
+            .tooltip_text("Back")
+            .visible(false)
+            .build();
+        let new_plan = gtk::Button::builder()
+            .label("New Plan")
+            .tooltip_text("Build a new plan with the coach")
+            .css_classes(["flat"])
+            .visible(false)
+            .build();
+        header.append(&back);
+        header.append(&new_plan);
+        new_plan.connect_clicked(move |_| open_builder());
+        let weak = nav.downgrade();
+        back.connect_clicked(move |_| {
+            if let Some(nav) = weak.upgrade() {
+                nav.pop();
+            }
+        });
+
+        let following = Rc::new(Cell::new(false));
+        let refresh = {
+            let following = Rc::clone(&following);
+            let (nav, back, new_plan) = (nav.downgrade(), back.downgrade(), new_plan.downgrade());
+            move || {
+                let (Some(nav), Some(back), Some(new_plan)) =
+                    (nav.upgrade(), back.upgrade(), new_plan.upgrade())
+                else {
+                    return;
+                };
+                let on_plan = shows(&nav, "plan");
+                back.set_visible(!on_plan);
+                new_plan.set_visible(on_plan && following.get());
+            }
+        };
+        nav.connect_visible_page_notify({
+            let refresh = refresh.clone();
+            move |_| refresh()
+        });
+        plan.connect_following(move |on| {
+            following.set(on);
+            refresh();
+        });
+        header
     }
 
     pub fn widget(&self) -> &gtk::Box {
         &self.root
+    }
+
+    /// The buttons for the start of the window's header bar.
+    pub fn header(&self) -> &gtk::Box {
+        &self.header
+    }
+
+    /// The title of the view on show.
+    pub fn title(&self) -> glib::GString {
+        self.nav
+            .visible_page()
+            .map_or_else(|| "Coaching".into(), |page| page.title())
+    }
+
+    /// Call `f` when another view is shown.
+    pub fn connect_title_changed(&self, f: impl Fn(&str) + 'static) {
+        self.nav.connect_visible_page_notify(move |nav| {
+            if let Some(page) = nav.visible_page() {
+                f(&page.title());
+            }
+        });
     }
 }
 
@@ -161,7 +325,9 @@ impl CoachingPage {
 mod tests {
     use super::*;
     use crate::ai::brief::{DailyBrief, BRIEF_VERSION};
+    use crate::ai::plan_draft::{testing::reply, PlanDraft};
     use crate::data::ai_cache;
+    use crate::data::training_profile::TrainingProfile;
     use crate::data::workout::WorkoutCategory;
     use crate::training::program::{CoachVerdict, Cycle};
     use crate::ui::brief_store::BriefStore;
@@ -188,12 +354,21 @@ mod tests {
     fn page_after(
         rt: &tokio::runtime::Runtime,
         verdict: CoachVerdict,
-    ) -> (SqlitePool, CoachingPage) {
+    ) -> (SqlitePool, CoachingPage, Rc<dyn Fn()>) {
         let today = Local::now().date_naive();
         let monday = today - Duration::days(today.weekday().num_days_from_monday().into());
         let iso = today.format("%Y-%m-%d").to_string();
         let (pool, library) = rt.block_on(async {
             let pool = db::testing::test_pool().await;
+            let next = PlanDraft::from_reply(
+                &reply("Lighter One", 2),
+                &TrainingProfile::default(),
+                monday + Duration::days(7),
+                &[],
+            );
+            ai_cache::save_plan_draft(&pool, next.as_ref())
+                .await
+                .expect("a draft");
             let mut library = Vec::new();
             for (name, category, tss) in [
                 ("Hard One", WorkoutCategory::Threshold, 80.0),
@@ -234,7 +409,7 @@ mod tests {
             Rc::clone(&athlete),
             Rc::new(|_| {}),
         );
-        let (page, _reload) = CoachingPage::new(
+        let (page, reload) = CoachingPage::new(
             pool.clone(),
             rt.handle().clone(),
             athlete,
@@ -247,11 +422,11 @@ mod tests {
         // After the page, as the window does, so the verdict arrives late.
         store.start();
         crate::ui::leak_tests::run_for(Wait::from_millis(800));
-        (pool, page)
+        (pool, page, reload)
     }
 
     fn labels_after(rt: &tokio::runtime::Runtime, verdict: CoachVerdict) -> Vec<String> {
-        let (_, page) = page_after(rt, verdict);
+        let (_, page, _) = page_after(rt, verdict);
         let mut found = Vec::new();
         labels(page.widget().upcast_ref(), &mut found);
         found
@@ -284,7 +459,7 @@ mod tests {
         use crate::ui::pages::calendar::screenshots::{find_dialog, start};
         start();
         let rt = tokio::runtime::Runtime::new().expect("a runtime for the page's reads");
-        let (pool, page) = page_after(&rt, CoachVerdict::Ease);
+        let (pool, page, _) = page_after(&rt, CoachVerdict::Ease);
         let window = adw::Window::builder().content(page.widget()).build();
         window.present();
 
@@ -321,6 +496,84 @@ mod tests {
         crate::ui::leak_tests::run_for(Wait::from_millis(500));
         assert!(find_dialog(window.upcast_ref()).is_none());
         assert!(button_saying(page.widget().upcast_ref(), "Lighter One").is_none());
+    }
+
+    /// From the plan to the builder, to a draft built earlier, and back to the
+    /// plan with the draft in place of the old one.
+    #[test]
+    #[ignore = "needs a display"]
+    fn should_follow_a_waiting_draft_once_it_is_agreed_to() {
+        crate::ui::pages::calendar::screenshots::start();
+        let rt = tokio::runtime::Runtime::new().expect("a runtime for the page's reads");
+        let (pool, page, _) = page_after(&rt, CoachVerdict::Proceed);
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        content.append(page.header());
+        content.append(page.widget());
+        let window = adw::Window::builder().content(&content).build();
+        window.present();
+        let wait = || crate::ui::leak_tests::run_for(Wait::from_millis(600));
+        let press = |text: &str| {
+            let button = button_saying(window.upcast_ref(), text);
+            button.unwrap_or_else(|| panic!("no {text}")).emit_clicked();
+            wait();
+        };
+        wait();
+        let old = rt.block_on(db::active_program(&pool)).unwrap().unwrap();
+
+        press("New Plan");
+        assert_eq!(page.title(), "New Plan");
+        press("Show Draft");
+        assert_eq!(page.title(), "Draft");
+        // Looking changes nothing.
+        let still = rt.block_on(db::active_program(&pool)).unwrap().unwrap();
+        assert_eq!(still.id, old.id);
+
+        press("Use This Plan");
+        assert_eq!(page.title(), "Coaching");
+        let new = rt.block_on(db::active_program(&pool)).unwrap().unwrap();
+        assert_eq!(
+            (new.num_weeks, new.start_monday),
+            (2, old.start_monday + Duration::days(7))
+        );
+        assert!(button_saying(page.widget().upcast_ref(), "Lighter One").is_some());
+        press("New Plan");
+        assert!(button_saying(window.upcast_ref(), "Show Draft").is_none());
+    }
+
+    /// Renders of the plan's own view, to look at. Not a check.
+    #[test]
+    #[ignore = "needs a display"]
+    fn coaching_screenshots() {
+        use crate::ui::pages::calendar::screenshots::{shoot, start, theme};
+        start();
+        let rt = tokio::runtime::Runtime::new().expect("a runtime for the page's reads");
+        for (dark, mode) in [(false, "light"), (true, "dark")] {
+            theme(dark);
+            for (name, sql) in [
+                ("running", "SELECT 1"),
+                (
+                    "finished",
+                    "UPDATE programs SET start_monday = '2026-08-03', num_weeks = 4;
+                     UPDATE calendar_entries SET scheduled_date = '2026-08-03'",
+                ),
+                ("none", "UPDATE programs SET active = 0"),
+            ] {
+                let (pool, page, reload) = page_after(&rt, CoachVerdict::Proceed);
+                let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+                let bar = adw::HeaderBar::new();
+                bar.pack_start(page.header());
+                content.append(&bar);
+                content.append(page.widget());
+                let window = adw::Window::builder().content(&content).build();
+                window.present();
+                rt.block_on(db::save_goal(&pool, "Ride up the long climb & back"))
+                    .expect("a goal");
+                rt.block_on(sqlx::raw_sql(sql).execute(&pool)).expect(name);
+                reload();
+                crate::ui::leak_tests::run_for(Wait::from_millis(500));
+                shoot(&window, 736, 900, &format!("coaching-{name}-{mode}"));
+            }
+        }
     }
 
     /// The page shows no brief, but the brief still has its say in the plan.

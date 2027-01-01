@@ -3,7 +3,7 @@
 use chrono::NaiveDate;
 use std::rc::Rc;
 
-use super::sheet::Note;
+use super::super::sheet::Note;
 use super::PlanCard;
 use crate::data::db;
 use crate::training::program::{week_of, PlannedSession, Program, ProgramStatus};
