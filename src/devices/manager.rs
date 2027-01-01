@@ -18,16 +18,17 @@ use crate::devices::dfly::{DflyButtons, Shift, DFLY_BUTTONS_UUID, SHIMANO_SERVIC
 use crate::devices::ftms::{
     parse_csc_measurement, parse_cycling_power_measurement, parse_hr_measurement,
     parse_indoor_bike_data, set_simulation_command, set_target_power_command, CrankCadence,
-    EffortFilter, SimParameters, TrainerCadence, CONTROL_POINT_UUID, CSC_MEASUREMENT_UUID,
-    CSC_SERVICE_UUID, CYCLING_POWER_MEASUREMENT_UUID, CYCLING_POWER_SERVICE_UUID,
-    FTMS_SERVICE_UUID, HR_MEASUREMENT_UUID, HR_SERVICE_UUID, INDOOR_BIKE_DATA_UUID,
-    MAX_ERG_TARGET_W, MAX_PLAUSIBLE_POWER_W,
+    SimParameters, CONTROL_POINT_UUID, CSC_MEASUREMENT_UUID, CSC_SERVICE_UUID,
+    CYCLING_POWER_MEASUREMENT_UUID, CYCLING_POWER_SERVICE_UUID, FTMS_SERVICE_UUID,
+    HR_MEASUREMENT_UUID, HR_SERVICE_UUID, INDOOR_BIKE_DATA_UUID, MAX_ERG_TARGET_W,
+    MAX_PLAUSIBLE_POWER_W,
 };
 use crate::devices::ftms_control::{
     parse_control_response, parse_machine_status, take_control, ControlAction, ControlMessage,
     ControlMonitor, Handshake, MachineStatus, MACHINE_STATUS_UUID, REPLY_TIMEOUT,
 };
 use crate::devices::peripheral::{stable_address, Transport};
+use crate::devices::trainers::{d500::TrainerCadence, EffortFilter, TrainerModel};
 
 /// Commands sent from the UI thread to the Device Manager.
 #[derive(Debug)]
@@ -254,10 +255,18 @@ async fn spawn_trainer_reader(
     control_tx: tokio::sync::mpsc::Sender<ControlMessage>,
     cadence: Arc<Mutex<TrainerCadence>>,
 ) -> JoinHandle<()> {
+    let name = p
+        .properties()
+        .await
+        .ok()
+        .flatten()
+        .and_then(|p| p.local_name);
+    let model = TrainerModel::from_name(name.as_deref());
+    tracing::info!("Reading the trainer as {model:?}");
     let stream = p.notifications().await;
     tokio::spawn(async move {
         let mut crank = CrankCadence::default();
-        let mut filter = EffortFilter::default();
+        let mut filter = EffortFilter::new(model);
         let mut logged_at: Option<std::time::Instant> = None;
         match stream {
             Ok(mut stream) => {

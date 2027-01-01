@@ -148,11 +148,22 @@ Tour du Salon communicates with BLE devices using standard GATT profiles:
 - **Cadence sensors** — Cycling Speed and Cadence Service (CSC), crank revolution data.
 - **Shimano Di2 shifters** — the hood buttons, read from the rear derailleur's own Bluetooth (D-Fly), shift the virtual gears. Pair the derailleur in GNOME Settings → Bluetooth first, and assign the hood buttons to D-Fly channels 1 (left) and 2 (right) in Shimano's E-TUBE app.
 
-The trainer is the source of record unless you choose otherwise: Preferences → Training → Sensors can take power, cadence or both from your own sensors, with the trainer standing in if they go quiet. By default, while the trainer reports power or cadence, those readings are used, and a power meter or cadence sensor only fills in what the trainer doesn't send, such as heart rate from a strap, or stands in if the trainer goes quiet. A Bluetooth trainer's cadence is worked out from its speed, because some trainers (the Van Rysel D500) misread it for seconds at a time. When its flywheel is only spinning down, power and cadence read 0 after a few seconds, even if the trainer still reports some, and both come back as soon as you pedal again. Over ANT+, a cadence sensor's cadence is still used instead of the trainer's.
+The trainer is the source of record unless you choose otherwise: Preferences → Training → Sensors can take power, cadence or both from your own sensors, with the trainer standing in if they go quiet. By default, while the trainer reports power or cadence, those readings are used, and a power meter or cadence sensor only fills in what the trainer doesn't send, such as heart rate from a strap, or stands in if the trainer goes quiet. Over ANT+, a cadence sensor's cadence is still used instead of the trainer's.
+
+A Bluetooth trainer that announces itself as a Van Rysel D500 gets corrections of its own, because it guesses power and cadence from its flywheel. Its cadence is worked out from its speed, and when the flywheel is only spinning down, power and cadence read 0 after a few seconds, even if the trainer still reports some. Both come back as soon as you pedal again. The readings of every other Bluetooth trainer are passed on as the trainer reports them.
 
 Trainers that expose no usable BLE interface are supported over **ANT+**: with a USB ANT+ stick, Tour du Salon drives FE-C trainers with full ERG and SIM control plus power and speed readings.
 
 Devices paired in a previous session are remembered and reconnected automatically on the next launch. A Bluetooth device that drops out during a ride is searched for and reconnected. A lost trainer comes first: other sensors wait until it is back, and it gets its target again. The same happens if the computer's Bluetooth adapter itself fails and returns.
+
+### Tested trainers
+
+| Trainer | Connection |
+|---|---|
+| Elite Drivo | ANT+ FE-C |
+| Van Rysel D500 | Bluetooth FTMS |
+
+Other trainers that follow the FTMS (Bluetooth) or FE-C (ANT+) standard should work, but have not been tested. If yours gives you trouble, [open an issue](https://github.com/rorynuijens/Cycle/issues) with its make and model, or send a pull request. Code for one model goes in its own module under `src/devices/trainers/`.
 
 ### Workout player
 
@@ -261,7 +272,7 @@ The application assumes familiarity with power-based training concepts: FTP, TSS
 
 - **One radio at a time.** The app connects over either Bluetooth or ANT+, chosen on the Devices page, never both at once.
 - ANT+ covers FE-C trainers, heart rate straps, speed and cadence sensors, and cadence sensors. ANT+ power meters are not supported; use their BLE mode instead. Running the ANT+ stick outside Flatpak may require a udev rule granting USB access.
-- After you change chainring on the bike, the cadence worked out for a Bluetooth trainer can be well off until the app has learnt the new gear: usually some 10 to 15 seconds, sometimes longer.
+- After you change chainring on the bike, the cadence worked out for a Van Rysel D500 can be well off until the app has learnt the new gear: usually some 10 to 15 seconds, sometimes longer.
 - Trainers cannot be calibrated (spin-down) from the app; use the manufacturer's app.
 
 ### Simulation

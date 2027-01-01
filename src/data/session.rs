@@ -458,7 +458,7 @@ pub struct LiveReadings {
     pub source: ReadingSource,
     /// The trainer reported this, rather than a sensor of its own. The trainer is
     /// the source of record (the rider's choice, 2026-12-17): pedals beside it made the
-    /// power jump, and its own cadence is steadied in `devices::ftms::TrainerCadence`.
+    /// power jump, and its own cadence is steadied in `devices::trainers::d500::TrainerCadence`.
     pub from_trainer: bool,
     /// The power meter's last few seconds averaged, for the screen only. Set by
     /// [`ReadingsTracker::current`] while the rider's own power meter is the source;

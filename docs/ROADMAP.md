@@ -154,7 +154,7 @@ Gear presets moved out to 0.27.2 (rider, 2026-12-17), so 0.27.1 holds this one i
 
 1. **The trainer is the source of all data** (rider, 2026-12-17): it outranks the pedals
    and cadence sensors, reversing the 0.26.0 fix. The D500's cadence, which runs to double
-   for seconds at a time, is worked out from its speed (`devices::ftms::TrainerCadence`).
+   for seconds at a time, is worked out from its speed (`devices::trainers::d500::TrainerCadence`).
    Built on `fix/trainer-source-of-data`, PR #14, with the review's fixes: the FTP
    check-in ignores intervals whose power echoes the ERG target and holds rather than
    raising FTP while any are in its window; a relayed 0 bpm is no heart rate; the cadence
@@ -173,7 +173,7 @@ Gear presets moved out to 0.27.2 (rider, 2026-12-17), so 0.27.1 holds this one i
 2. **No power while coasting: built**, on `fix/coasting-power` (from the 18 Dec ride).
    The D500 works its power out from the flywheel, so at 0 rpm it went on reporting
    30–55 W while the flywheel spun down: 168 coasting seconds, 2 % of the ride's work
-   (session 29). `devices::ftms::CoastingPower` zeroes the trainer's power once its cadence
+   (session 29). `devices::trainers::d500::CoastingPower` zeroes the trainer's power once its cadence
    has read 0 for 0.8 s, which on the D500 is the second zero in a row. One zero is not
    enough: its cadence also drops to 0 for a single second mid-effort, with real power in
    it, and that power is kept. Replayed on session 29: 125 seconds zeroed, average power
@@ -240,7 +240,7 @@ ride goes into 0.27.4.
 2. **The trainer's cadence after a reconnect: built** (rider, 2026-12-26). Still to check on
    a ride, together with 0.27.4. Once the trainer was back mid-ride, its cadence could
    be recorded far too low: on 2026-12-26 it read 0–4 rpm for about 15 seconds while the pedals read about 90. Power and ERG were not
-   affected. The cause: `devices::ftms::TrainerCadence` counted packets as seconds, and the
+   affected. The cause: `devices::trainers::d500::TrainerCadence` counted packets as seconds, and the
    D500 sends four a second, so six seconds of a held 4 rpm passed for a change of gear. It
    now counts one reading a second, keeps what it learnt when the trainer reconnects, and
    takes the ratio most readings agree on instead of their median. Replayed on the four
@@ -270,7 +270,7 @@ was connected 1 second after it was on the air again, against 10 seconds the old
 **2. Coasting the trainer does not notice.** On the same day's ride (session 34) the rider
 stopped pedalling after the second interval, and the D500 went on reporting a cadence for 15
 seconds: 0–49 W was recorded, with 80 falling to 40 rpm worked out from the slowing
-flywheel. `devices::ftms::SpinDown` now takes a flywheel that slows steadily for 3 seconds
+flywheel. `devices::trainers::d500::SpinDown` now takes a flywheel that slows steadily for 3 seconds
 under no more than 55 W as a coast. On that ride it would have cut in after about 4 seconds.
 Checked against the recorded D500 workouts. The trainer's raw readings are now logged once a
 second, so the rule can be checked against them.
@@ -315,7 +315,7 @@ while the rider pushes (86 seconds of session 34 have power at 0 rpm). The power
    saying 0 rpm for up to seven seconds once the rider pedals again. More than 55 W at 0 rpm,
    or any power once the flywheel has sped up, is now taken as pedalling, and the cadence is
    worked out from the flywheel's speed like the rest of the ride. A one-second 0 in the
-   middle of an effort is bridged the same way. `devices::ftms::EffortFilter` holds the
+   middle of an effort is bridged the same way. `devices::trainers::d500::EffortFilter` holds the
    trainer's power and cadence rules together, so they are tested as one.
 5. **A finished route ride is always saved: built** (rider, 2026-12-27). With the 3D view
    showing, a route ride was only saved when "See Ride Summary" was pressed. Going to another
@@ -358,7 +358,7 @@ rider can't cut it while riding; and a drop while the cadence sensor is connecti
 
 **Shipped 2026-12-30**, not yet ridden. Found on the ride of that day, in code older than 0.27.5. The rider shifted to
 the big ring, and the recorded cadence was about 40 % too high (some 145 rpm for a real 105)
-for some three minutes in all. `devices::ftms::TrainerCadence` works cadence out from the
+for some three minutes in all. `devices::trainers::d500::TrainerCadence` works cadence out from the
 trainer's speed and the gear it has learnt. It took a new gear only after 20 readings in a
 row that agree within 6 %, and the D500's own cadence is seldom that steady. The ratio went
 from about 3.27 to 2.3 rpm per km/h, the size of a chainring change.

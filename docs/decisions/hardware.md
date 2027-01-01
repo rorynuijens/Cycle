@@ -1,5 +1,10 @@
 # Hardware
 
+- **Trainers are read by the standard unless a model has its own module** (rider,
+  2027-01-01). Any FTMS trainer's power and cadence are passed on as reported.
+  Corrections live in `devices::trainers`, one module per model, picked by the Bluetooth
+  name the trainer announces (`D500…`). Tested hardware is the Drivo over ANT+ and the D500
+  over Bluetooth. Others should work; their owners can open an issue or a PR.
 - **The Van Rysel D500 replaces the Elite Drivo.** It arrived on 2026-12-16. It reports an
   ERG range of 0–1500 W, gradients of 0–15 % and spin-down support. It has a single Zwift
   Cog, so routes need virtual shifting.
@@ -16,7 +21,7 @@
 - **The D500's cadence is steadied, not trusted raw.** Its own cadence runs to about
   double (90 ridden, 186 reported), for minutes on end on session 32. With a single cog
   the flywheel turns at a fixed ratio to the cranks (3.2–3.3 rpm per km/h on every ride so
-  far), so `devices::ftms::TrainerCadence` learns that ratio from the trainer's own readings
+  far), so `devices::trainers::d500::TrainerCadence` learns that ratio from the trainer's own readings
   and passes on ratio × speed. It takes the ratio most readings of the last five minutes
   agree on, one reading a second, and trusts it once 12 agree. The median used before
   0.27.3 failed when most readings were wrong. Twenty in a row that agree on a new ratio
@@ -27,7 +32,7 @@
   learnt is kept when the trainer reconnects.
 - **No power while the D500's cranks are stopped** (rider, 2026-12-18). It reports
   30–55 W at 0 rpm while the flywheel spins down, which is not the rider's effort.
-  `devices::ftms::CoastingPower` zeroes it once the trainer's cadence has read 0 for
+  `devices::trainers::d500::CoastingPower` zeroes it once the trainer's cadence has read 0 for
   0.8 s. A single-second cadence 0, which the D500 also sends mid-effort, keeps its power.
   So does a trainer that has reported nothing but 0 rpm since it connected, and so does
   the D500 once its speed rises again: it is slow to notice the rider pushing off, and a
@@ -35,7 +40,7 @@
   On 18 Dec, with smoothing off, power equalled the ERG target in 23 % of seconds (87 %
   on 16 Dec).
 - **The D500 can miss a coast altogether** (session 34, 2026-12-27): it reported a cadence
-  for 15 seconds after the rider stopped. `devices::ftms::SpinDown` reads 0 for both cadence
+  for 15 seconds after the rider stopped. `devices::trainers::d500::SpinDown` reads 0 for both cadence
   and power once the flywheel has slowed by 0.4 km/h a second for 3 seconds under no more
   than 55 W. The limit is absolute on purpose: a rider easing off to a lower target also
   slows for many seconds, at real power.
