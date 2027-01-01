@@ -20,7 +20,7 @@
 - Every key is the rider's own. **The only automatic billed call is the daily brief:** one
   per day, at launch, if none is cached for that day. `ai::brief::startup_action` decides
   this and is unit-tested.
-- Everything else (retrospective, build program, rebuild with AI) runs only when the rider
+- Everything else (retrospective, Build Plan, Rebuild Remaining Weeks) runs only when the rider
   presses a button.
 
 ## The daily brief
@@ -43,7 +43,7 @@ Four decisions:
 
 ## The adaptive program
 
-- Rules run locally and for free. **Only "Rebuild with AI" bills.**
+- Rules run locally and for free. **Only "Rebuild Remaining Weeks" bills.**
 - **A missed session is gone.** Nothing is moved, stacked or made up.
 - Adjustments go one step at a time and apply to the next session only, so at most one day
   carries a suggestion. Hardening (pushing harder) shipped in 0.7.1.

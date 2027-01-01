@@ -67,7 +67,8 @@ are `#[ignore]`d, such as the screenshot harness
 (`cargo test -- --ignored --test-threads=1 screenshots`, writes `/tmp/cycle-shots/*.png`).
 The README's screenshots come from `readme_screenshots` (`src/ui/window/screenshots.rs`): the
 whole window on a *copy* of a database, set with `CYCLE_DATA_HOME`. It writes
-`/tmp/cycle-shots/readme/`. Under `cfg(test)`, `data::keystore` returns no keys, so the harness
+`/tmp/cycle-shots/readme/`. `CYCLE_SHOTS_ONLY=dashboard,coaching` limits the pages, and
+`CYCLE_SHOTS_DARK` and `CYCLE_SHOTS_WIDTH` check them in dark or at another width. Under `cfg(test)`, `data::keystore` returns no keys, so the harness
 never bills a brief or syncs anything. The live AI tests (`live_…`, one billed call each) read the
 key only with `CYCLE_LIVE_AI=1` set inside the toolbox; ask the rider first. The 3D view can't go through GSK, so render it with
 `render_course_offscreen` (`CYCLE_3D_W`/`CYCLE_3D_H` set the size) and paste it over the bounds
@@ -441,7 +442,7 @@ src/
 │   └── db/          # SQLite: one file per area (sessions, calendar, wellness, …)
 ├── devices/         # Hardware: ftms.rs + ftms_control.rs (BLE FTMS), dfly.rs (Di2 buttons), ant.rs (ANT+), manager.rs — no GTK
 ├── training/        # Business logic: engine.rs, program.rs, load.rs, … — no GTK
-├── ai/              # Network clients: coach.rs (Anthropic), garmin/, intervals.rs, plan_publish.rs (planned workouts → Intervals.icu), brief/ — no GTK
+├── ai/              # Network clients: coach.rs (Anthropic), garmin/, intervals.rs, plan_draft.rs (a built plan before it is used), plan_publish.rs (planned workouts → Intervals.icu), brief/ — no GTK
 ├── audio/           # Ambient sound beds and their mixer — no GTK
 └── ui/              # GTK4/Adwaita — the only layer that imports gtk/adw
     ├── window/

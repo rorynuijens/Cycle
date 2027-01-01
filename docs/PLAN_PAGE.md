@@ -135,14 +135,14 @@ Each step is its own commit, and the app works after each.
    `calendar/opener.rs`, which loads the day for the plan page and opens the same dialog.
 8. **The builder and the draft. Done.** The outline first, then the build, then the draft on the sheet
    from step 6. Then delete the wizard.
-9. **Name, place and words. Done,** except the README, which is step 13. Sidebar order and icon, page title, the Calendar banner's button, the
+9. **Name, place and words. Done.** Sidebar order and icon, page title, the Calendar banner's button, the
    tooltips, and the strings above. The page's internal name stays `coaching`.
 10. **Leak checks. Done.** 20 reloads of the page, and the builder and the draft opened and closed.
     The test is in `coaching/mod.rs`, next to the helpers it uses.
 11. **Screenshots. Done.** `ui-reviewer` in light and dark at 936 and 1400 px. The harness finds sidebar
     pages by position, so the new order must go into `window/screenshots.rs` too.
 12. **The rider's review. Done,** in the running app, a release build on a copy of the database.
-13. **Release 0.29.1:** version, metainfo and its captions, README and its Coaching screenshot,
+13. **Release 0.29.1. Done:** version, metainfo and its captions, README and its Coaching screenshot,
     `CLAUDE.md`, ROADMAP, and `docs/decisions/ai-and-coaching.md` (it says Coaching shows a slice
     of the brief).
 

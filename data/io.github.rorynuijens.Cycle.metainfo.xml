@@ -21,6 +21,7 @@
       <li>Structured workout player with power zone visualisation</li>
       <li>Session recording: power, heart rate, cadence</li>
       <li>Training load tracking (CTL / ATL / TSB)</li>
+      <li>Training plans, shown week by week and adjusted to how you are doing</li>
       <li>AI coaching suggestions powered by the Anthropic Claude API</li>
       <li>Intervals.icu integration for activity sync</li>
       <li>FIT file export</li>
@@ -59,7 +60,7 @@
     </screenshot>
     <screenshot>
       <image>https://raw.githubusercontent.com/rorynuijens/Cycle/main/docs/screenshots/coaching.png</image>
-      <caption>Coaching notes written for the ride ahead</caption>
+      <caption>Your whole training plan, one row per week</caption>
     </screenshot>
     <screenshot>
       <image>https://raw.githubusercontent.com/rorynuijens/Cycle/main/docs/screenshots/route-ride-map.png</image>
@@ -91,6 +92,25 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.29.1" date="2027-01-01">
+      <description>
+        <p>A Plan page, in place of Coaching:</p>
+        <ul>
+          <li>See your whole training plan at once, one row per week, with the
+              shape of every session, what you rode and what is coming up.</li>
+          <li>New Plan sketches the weeks while you answer its questions. The
+              finished plan is a draft first, and goes on your calendar only
+              when you choose to use it.</li>
+          <li>Open any session from the plan to see its details, ride it or
+              change it.</li>
+          <li>Plans with a recovery week every third week now name the right
+              weeks as recovery.</li>
+          <li>A plan that starts next week no longer counts as today's on the
+              Dashboard or in the morning brief.</li>
+          <li>Adding a goal gives you room to write.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.29.0" date="2026-12-31">
       <description>
         <p>One Dashboard, with your form in the centre:</p>

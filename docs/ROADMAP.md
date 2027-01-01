@@ -11,7 +11,7 @@ there will be a 1.0 has not been decided.
 The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled on
 2026-12-01.
 
-## Status (2026-12-31)
+## Status (2027-01-01)
 
 - **Shipped:** 0.26.0 and 0.26.1, both on 2026-12-16. 0.26.1 holds the rider's own sounds,
   which just missed 0.26.0. 0.27.0, virtual shifting with the Di2 hood buttons, and 0.27.1,
@@ -26,8 +26,9 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
   review in the app. 0.28.0, passing animals, speed wind and the FTP check-in, on
   2026-12-31, before a ride with it (rider, 2026-12-31). 0.29.0, one Dashboard in place of
   Dashboard and Fitness, the same day, after the rider's review in the app.
-- **Next:** 0.29.1, the Plan page in place of Coaching. Then 0.30.0, spin-down and FIT/TCX
-  course import.
+  0.29.1, the Plan page in place of Coaching, on 2027-01-01, after the rider's review in
+  the app.
+- **Next:** 0.30.0, spin-down and FIT/TCX course import.
 - **Hardware:** the Van Rysel D500 arrived on 2026-12-16 and is the live trainer, over
   Bluetooth. See [decisions/hardware.md](decisions/hardware.md).
 
@@ -50,7 +51,7 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
 | 0.27.8 | after 0.27.7 | The 3D view's battery use (rider, 2026-12-30; moved from 0.27.7 the same day) (**shipped** 30 Dec) |
 | 0.28.0 | 15 Jan 2027 | Sounds of passing animals, with distance, pan and Doppler; wind that follows riding speed; the FTP check-in says what it is waiting for (rider, 2026-12-26) (**shipped** 31 Dec) |
 | 0.29.0 | 15 Jan 2027 | One Dashboard: form in the centre, what each session does to it, the coach's pick, and the Fitness page folded in (rider, 2026-12-31) (**shipped** 31 Dec). The number was free: its first contents went into 0.27.0 |
-| 0.29.1 | 15 Jan 2027 | The Plan page in place of Coaching: the whole plan as a sheet, a builder with a live outline, and "plan" for "program" everywhere (rider, 2026-12-31) |
+| 0.29.1 | 15 Jan 2027 | The Plan page in place of Coaching: the whole plan as a sheet, a builder with a live outline, and "plan" for "program" everywhere (rider, 2026-12-31) (**shipped** 1 Jan) |
 | 0.30.0 | 22 Jan 2027 | Spin-down (1c), FIT/TCX course import (3d); power match (1d) dropped (rider, 2026-12-17) |
 | 0.31.0 | 29 Jan 2027 | W′ balance |
 | 0.32.0 | 5 Feb 2027 | Route generator |
@@ -449,7 +450,9 @@ by the rider on 2026-12-31, to ship before 0.30.0. The design, the rules and the
 in [PLAN_PAGE.md](PLAN_PAGE.md).
 
 It brings two things forward: the split of `coaching/plan.rs` from 0.42.0, and a fix for plans
-with recovery every third week, whose recovery weeks are labelled wrong.
+with recovery every third week, whose recovery weeks were labelled wrong.
+
+**Shipped 2027-01-01**, after the rider's review in the app.
 
 ### Re-sweep (8–12 Feb 2027)
 

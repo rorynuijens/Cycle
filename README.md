@@ -59,8 +59,8 @@ The application targets GNOME desktop environments and is distributed as a Flatp
       <img src="docs/screenshots/fitness.png" alt="Dashboard, the fitness part" width="100%">
     </td>
     <td width="50%" valign="top">
-      <b>Coaching</b> — the day's brief and recommended session, the program and its adjustments, and the athlete's goals.<br><br>
-      <img src="docs/screenshots/coaching.png" alt="Coaching" width="100%">
+      <b>Plan</b> — the whole training plan, one row per week: what was ridden, what is coming up, and the session the coach would swap.<br><br>
+      <img src="docs/screenshots/coaching.png" alt="Plan" width="100%">
     </td>
   </tr>
   <tr>
@@ -114,7 +114,7 @@ Run this whenever you like. It updates Tour du Salon along with everything else 
 Every [release](https://github.com/rorynuijens/Cycle/releases) also has a `.flatpak` file attached. Download it and run:
 
 ```bash
-flatpak install ./cycle-0.29.0.flatpak
+flatpak install ./cycle-0.29.1.flatpak
 ```
 
 This is handy for a machine that cannot reach the repository, but it is a one-off: `flatpak update` will not find new versions, so you have to repeat the download for each release. The repository in step 1 is the better option if it works for you.
@@ -186,6 +186,14 @@ The library holds structured workouts across eight training categories: Recovery
 
 A weekly or monthly calendar shows scheduled workouts, completed sessions, and marked time-off periods. FIT files recorded on external devices can be imported directly from the calendar. Time off can be marked for individual dates or date ranges.
 
+### Training plan
+
+The Plan page shows a whole training plan at once, one row per week. Every session is drawn as its shape: wider is longer, taller is harder. Rows show which sessions were ridden or missed, which weeks are for recovery, and each week's load. Opening a session shows its details and lets you ride it or change it.
+
+When your form or recovery readings call for it, the page suggests swapping the next session for a lighter or harder one, and you can undo the swap. These suggestions come from rules in the app and cost nothing. A missed session is never added to a later week.
+
+New Plan asks about your goal, your training days and the time you have, and sketches the weeks while you answer. The coach then builds the plan, which needs an Anthropic API key. You see the result as a draft first: nothing goes on your calendar until you choose to use it.
+
 ### Session history
 
 All sessions are stored locally in SQLite. The history view shows duration, average power, normalised power, average cadence, average heart rate, power zone distribution, kilojoules, and Training Stress Score. A route map rendered from OpenStreetMap tiles is shown when GPS data is present in the source FIT file. Sessions can be deleted individually. If you turn it on, each ride is uploaded to Intervals.icu as a FIT file when it ends; a ride that could not be uploaded then is not retried.
@@ -219,12 +227,11 @@ Connecting a Garmin account brings activities, activity files and wellness data 
 
 Tour du Salon integrates with the Anthropic Claude API to provide:
 
-- **Morning brief** — a daily readiness assessment based on current CTL, ATL, TSB, wellness data, scheduled workouts, and upcoming time off. The briefing concludes with a recommendation to proceed, modify the planned workout, or rest.
-- **Workout recommendation** — suggests a workout from the local library given the athlete's current training load and defined goals.
+- **Morning brief** — a daily readiness assessment based on current CTL, ATL, TSB, wellness data, scheduled workouts, and upcoming time off. The briefing concludes with a recommendation to proceed, modify the planned workout, or rest, and suggests a workout from your library on days without a plan.
 - **Retrospective analysis** — a written review of the past week or month of training, incorporating session data and wellness trends.
-- **Training program generation** — produces a multi-week training plan toward a stated goal, expressed as workout recommendations.
+- **Training plans** — builds a plan of several weeks toward your goal from the workouts in your library, and can rebuild the remaining weeks of a plan that is under way.
 
-The briefing, the review and changes to a running program use Claude Sonnet 5.5; new programs are designed by Claude Opus 5.5. The calls are billed to your own Anthropic API key, which is stored in the GNOME Secret Service keyring. They send the training and wellness data needed for the answer to Anthropic. Without a key, nothing is sent.
+The briefing, the review and changes to a running plan use Claude Sonnet 5.5; new plans are designed by Claude Opus 5.5. The calls are billed to your own Anthropic API key, which is stored in the GNOME Secret Service keyring. They send the training and wellness data needed for the answer to Anthropic. Without a key, nothing is sent.
 
 ---
 
@@ -268,7 +275,7 @@ The application assumes familiarity with power-based training concepts: FTP, TSS
 ### AI integration
 
 - The Anthropic Claude API is the only supported AI provider. The API endpoint is hardcoded to `api.anthropic.com`.
-- Coaching suggestions, the morning brief and AI-built programs require a paid Anthropic API account. Interval cues and the local plan adjustments work without one.
+- Coaching suggestions, the morning brief and AI-built plans require a paid Anthropic API account. Interval cues and the local plan adjustments work without one.
 
 ### External platform integrations
 
@@ -297,4 +304,4 @@ Bundled assets keep their own terms, all of which allow this: the ambient sounds
 public domain (`data/sounds/CREDITS.md`), the Fredoka font is under the SIL Open Font License 1.1
 (`data/fonts/`), and the GNOME icon kit icons are CC0 (`data/icons/symbolic/README.md`).
 
-<!-- readme-reviewed-for: 0.29.0 -->
+<!-- readme-reviewed-for: 0.29.1 -->
