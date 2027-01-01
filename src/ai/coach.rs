@@ -312,9 +312,38 @@ pub struct ProgramRevisionContext {
     pub start_monday: NaiveDate,
     /// Dates the rider has already said they will not be training.
     pub time_off: Vec<NaiveDate>,
+    /// Which weeks of the reply recover, from
+    /// [`crate::training::program::recovery_weeks_from`].
+    pub recovery_weeks: Vec<u32>,
     /// The rider's guided-builder answers. A replan that forgot them would undo
     /// the approach the program was built on.
     pub profile: Option<TrainingProfile>,
+}
+
+/// Names a replan's recovery weeks in the reply's own numbering.
+///
+/// Named rather than "every fourth week": the coach counts from week 1 of its
+/// reply, the plan from its first Monday, and the two agree only by luck.
+fn recovery_sentence(weeks: &[u32]) -> String {
+    let named = match weeks {
+        [] => {
+            return "None of these weeks is a recovery week.".to_string();
+        }
+        [only] => {
+            return format!(
+                "Week {only} of your reply is the only recovery week: recovery and endurance \
+                 only, lighter workouts."
+            )
+        }
+        [first @ .., last] => {
+            let first: Vec<String> = first.iter().map(u32::to_string).collect();
+            format!("{} and {last}", first.join(", "))
+        }
+    };
+    format!(
+        "Weeks {named} of your reply are the recovery weeks, and no others: recovery and \
+         endurance only, lighter workouts."
+    )
 }
 
 /// Ask the coach to replan the remainder of a program.
@@ -373,7 +402,7 @@ pub fn build_program_revision_prompt(ctx: &ProgramRevisionContext) -> String {
 
     let time_off_text =
         time_off_section(ctx.start_monday, &ctx.time_off, ctx.weeks_remaining.max(1));
-    let (profile_section, pattern) = profile_parts(ctx.profile.as_ref(), ctx.start_monday);
+    let (profile_section, _) = profile_parts(ctx.profile.as_ref(), ctx.start_monday);
 
     format!(
         r#"You are an expert cycling coach revising a training program already under way.
@@ -412,7 +441,7 @@ Take the rider's actual training into account rather than the plan they were giv
 - Missed sessions are gone. Do NOT try to make up lost work by adding volume or intensity.
 - If form (TSB) is very negative, or wellness is trending badly, start easier and rebuild.
 - If the rider has been consistent and form is good, progress normally.
-- Keep applying progressive overload with a lighter recovery week {cadence}.
+- Keep applying progressive overload. {recovery}
 
 Return ONLY a JSON array — no text before or after it — in exactly this format:
 [
@@ -443,7 +472,7 @@ Rules:
         workouts = workout_list,
         weeks = ctx.weeks_remaining.max(1),
         profile_section = profile_section,
-        cadence = pattern.revision_cadence(),
+        recovery = recovery_sentence(&ctx.recovery_weeks),
         variety = VARIETY_RULE,
     )
 }
@@ -931,6 +960,8 @@ pub(crate) mod tests {
             completed: 6,
             missed: 1,
             recent_missed: vec!["Wed 2 Sep — Sweet Spot 2x20".into()],
+            // Week 3 of a three-and-one plan: its weeks 4 and 8.
+            recovery_weeks: vec![1, 5],
             wellness: Vec::new(),
             start_monday: start(),
             time_off: Vec::new(),
@@ -1039,11 +1070,29 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn should_keep_the_rider_s_cycle_when_replanning() {
+    fn should_name_the_recovery_weeks_when_replanning() {
+        for (weeks, sentence) in [
+            (vec![], "None of these weeks is a recovery week."),
+            (vec![2], "Week 2 of your reply is the only recovery week: "),
+            (
+                vec![1, 5],
+                "Weeks 1 and 5 of your reply are the recovery weeks, and no others: ",
+            ),
+            (
+                vec![2, 5, 8],
+                "Weeks 2, 5 and 8 of your reply are the recovery weeks, and no others: ",
+            ),
+        ] {
+            let named = recovery_sentence(&weeks);
+            assert!(named.starts_with(sentence), "{named}");
+            assert_eq!(named.contains("lighter workouts"), !weeks.is_empty());
+        }
+        // The plan's own cycle is what is named, whatever the answers say now.
         let mut ctx = revision_ctx();
         ctx.profile = Some(polarised_new_rider());
         let prompt = build_program_revision_prompt(&ctx);
-        assert!(prompt.contains("a lighter recovery week every third week."));
+        assert!(prompt.contains("Weeks 1 and 5 of your reply are the recovery weeks"));
+        assert!(!prompt.contains("every third week"), "{prompt}");
         assert!(prompt.contains("- Approach: polarised."));
     }
 

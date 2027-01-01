@@ -84,10 +84,10 @@ v11), and `training::program::Cycle` is the one rule that `status`, `suggest` an
 Existing plans keep 4 and not easy first, because what they were built with was not stored. A next
 block is one cycle long, so a 2:1 plan is followed by three weeks.
 
-**Still open: Rebuild Remaining Weeks.** The revision prompt asks for recovery "every fourth week"
-of the coach's answer, while the page counts from the start of the plan. A rebuild in week 3 can so
-put recovery in a week the page calls build. Naming the recovery weeks in that prompt would fix it,
-but its fixture is frozen: the rider decides.
+**Rebuild Remaining Weeks, fixed too** (the rider agreed on 2027-01-01). Its prompt asked for
+recovery "every fourth week" of the coach's answer, while the page counts from the start of the
+plan. It now names the recovery weeks, from the plan's own cycle
+(`training::program::recovery_weeks_from`). The prompt's fixture changed with it.
 
 ## Words
 
@@ -95,7 +95,8 @@ but its fixture is frozen: the rider decides.
   setup and the README. "Your program suggests" becomes "Your plan suggests".
 - **The brief too.** Its prompt says "training program", so its text says "your program" back to
   the rider. The brief prompt changes to "training plan". The two builder prompts stay as they
-  are: the rider never reads their answers as text, and their fixtures are frozen.
+  are: the rider never reads their answers as text, and their fixtures are frozen. (The rebuild
+  prompt changed once, for its recovery weeks.)
 - **Stays:** "coach", for the one who writes the brief and builds plans; the Coaching group in
   Preferences → Athlete, which is about that coach; old release notes; and every name in code, the
   database and settings keys (`program`, `coaching.*`).

@@ -447,6 +447,25 @@ pub fn week_of(program: &Program, today: NaiveDate) -> u32 {
     week.min(program.num_weeks.max(1))
 }
 
+/// Which of the `weeks` starting on `from_monday` recover, counting
+/// `from_monday`'s own week as 1.
+///
+/// For a replan: the coach numbers its weeks from the day it plans from, while
+/// the page labels them from the program's first Monday. Both have to mean the
+/// same weeks, or the easy one lands where the page says build.
+pub fn recovery_weeks_from(program: &Program, from_monday: NaiveDate, weeks: u32) -> Vec<u32> {
+    let before = (from_monday - program.start_monday)
+        .num_days()
+        .div_euclid(7);
+    (1..=weeks)
+        .filter(|week| {
+            // Weeks before the program starts are in no cycle yet.
+            u32::try_from(before + i64::from(*week))
+                .is_ok_and(|own| own > 0 && program.cycle.phase(own) == Phase::Recovery)
+        })
+        .collect()
+}
+
 /// Sort the program's sessions into what has happened and what has not.
 pub fn status(program: &Program, sessions: &[PlannedSession], today: NaiveDate) -> ProgramStatus {
     let mut ordered = sessions.to_vec();
@@ -1293,6 +1312,33 @@ mod tests {
             let s = status(&program, &[], week_three);
             assert_eq!((s.week, s.phase), (3, phase), "{cycle:?}");
         }
+    }
+
+    #[test]
+    fn should_number_recovery_weeks_from_the_day_a_replan_starts() {
+        let monday = |week: i64| start() + chrono::Duration::days((week - 1) * 7);
+        let with = |cycle| Program {
+            cycle,
+            ..program(12)
+        };
+        let four = with(Cycle::default());
+        // Own weeks 4, 8 and 12, seen from week 4, week 5 and the start.
+        assert_eq!(recovery_weeks_from(&four, monday(4), 9), [1, 5, 9]);
+        assert_eq!(recovery_weeks_from(&four, monday(5), 8), [4, 8]);
+        assert_eq!(recovery_weeks_from(&four, monday(1), 12), [4, 8, 12]);
+        assert_eq!(recovery_weeks_from(&four, monday(5), 3), [0u32; 0]);
+        // Past the end of the plan the count goes on.
+        assert_eq!(recovery_weeks_from(&four, monday(14), 4), [3]);
+        assert_eq!(
+            recovery_weeks_from(&with(Cycle::new(3)), monday(5), 5),
+            [2, 5]
+        );
+        assert_eq!(
+            recovery_weeks_from(&with(Cycle::default().opening_easy(true)), monday(4), 6),
+            [2, 6]
+        );
+        // Planned from two weeks before the program begins.
+        assert_eq!(recovery_weeks_from(&four, monday(-1), 6), [6]);
     }
 
     fn recovery_weeks(cycle: Cycle, through: u32) -> Vec<u32> {

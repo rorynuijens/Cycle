@@ -34,7 +34,7 @@ Take the rider's actual training into account rather than the plan they were giv
 - Missed sessions are gone. Do NOT try to make up lost work by adding volume or intensity.
 - If form (TSB) is very negative, or wellness is trending badly, start easier and rebuild.
 - If the rider has been consistent and form is good, progress normally.
-- Keep applying progressive overload with a lighter recovery week every fourth week.
+- Keep applying progressive overload. Weeks 1 and 5 of your reply are the recovery weeks, and no others: recovery and endurance only, lighter workouts.
 
 Return ONLY a JSON array — no text before or after it — in exactly this format:
 [

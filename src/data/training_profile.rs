@@ -268,14 +268,6 @@ impl BlockPattern {
             }
         }
     }
-
-    /// How often the replan prompt asks for a recovery week.
-    pub fn revision_cadence(self) -> &'static str {
-        match self {
-            BlockPattern::ThreeOne => "every fourth week",
-            BlockPattern::TwoOne => "every third week",
-        }
-    }
 }
 
 /// Everything the program builder asks the rider.

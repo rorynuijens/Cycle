@@ -1579,6 +1579,7 @@ async fn rebuild_program(
         // clips time off to the weeks it is planning, so a second expression
         // here could silently load a date the prompt then throws away.
         weeks_remaining: weeks_left,
+        recovery_weeks: crate::training::program::recovery_weeks_from(&program, start, weeks_left),
         completed: state.completed,
         missed: state.missed_recent.len(),
         recent_missed,
