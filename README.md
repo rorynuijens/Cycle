@@ -114,7 +114,7 @@ Run this whenever you like. It updates Tour du Salon along with everything else 
 Every [release](https://github.com/rorynuijens/Cycle/releases) also has a `.flatpak` file attached. Download it and run:
 
 ```bash
-flatpak install ./cycle-0.29.1.flatpak
+flatpak install ./cycle-0.29.2.flatpak
 ```
 
 This is handy for a machine that cannot reach the repository, but it is a one-off: `flatpak update` will not find new versions, so you have to repeat the download for each release. The repository in step 1 is the better option if it works for you.
@@ -190,7 +190,7 @@ A weekly or monthly calendar shows scheduled workouts, completed sessions, and m
 
 The Plan page shows a whole training plan at once, one row per week. Every session is drawn as its shape: wider is longer, taller is harder. Rows show which sessions were ridden or missed, which weeks are for recovery, and each week's load. Opening a session shows its details and lets you ride it or change it.
 
-When your form or recovery readings call for it, the page suggests swapping the next session for a lighter or harder one, and you can undo the swap. These suggestions come from rules in the app and cost nothing. A missed session is never added to a later week.
+When your form or recovery readings call for it, the page suggests swapping the next session for a lighter or harder one, and you can undo the swap. A lighter one always carries at least 20% less load. These suggestions come from rules in the app and cost nothing. A missed session is never added to a later week.
 
 New Plan asks about your goal, your training days and the time you have, and sketches the weeks while you answer. The coach then builds the plan, which needs an Anthropic API key. You see the result as a draft first: nothing goes on your calendar until you choose to use it.
 
@@ -200,7 +200,7 @@ All sessions are stored locally in SQLite. The history view shows duration, aver
 
 ### Dashboard
 
-The Dashboard opens with your form on a gauge, from "Rest first" to "Very fresh". Beside it are the coach's verdict for today and the session it suggests: the planned one, a lighter or harder one, or rest. Pick another session to compare, and a second mark shows where it would leave your form, fatigue and fitness tonight. Without an Anthropic API key, the advice comes from your form and recovery readings instead.
+The Dashboard opens with your form on a gauge, from "Rest first" to "Very fresh". Beside it are the coach's verdict for today and the session it suggests: the planned one, a lighter or harder one, or rest. Pick another session to compare, and a second mark shows where it would leave your form, fatigue and fitness tonight. When something other than your planned workout is suggested, pick the planned one there and press Do As Planned to ride it anyway; your plan stays as it is. Without an Anthropic API key, the advice comes from your form and recovery readings instead.
 
 A recovery check shows last night's HRV, resting heart rate and sleep score against your own average. These never change the form number itself, which comes from training load alone.
 
@@ -304,4 +304,4 @@ Bundled assets keep their own terms, all of which allow this: the ambient sounds
 public domain (`data/sounds/CREDITS.md`), the Fredoka font is under the SIL Open Font License 1.1
 (`data/fonts/`), and the GNOME icon kit icons are CC0 (`data/icons/symbolic/README.md`).
 
-<!-- readme-reviewed-for: 0.29.1 -->
+<!-- readme-reviewed-for: 0.29.2 -->
