@@ -24,10 +24,11 @@ impl PlanCard {
         let pool = self.pool.clone();
         let rt_handle = self.rt_handle.clone();
         let on_toast = Rc::clone(&self.on_toast);
-        let card = Rc::clone(self);
+        // Weak: the card holds this button (CLAUDE.md §2.4).
+        let card = Rc::downgrade(self);
         self.adopt.button.connect_clicked(move |_| {
+            let Some(card) = card.upgrade() else { return };
             let pool_read = pool.clone();
-            let card = Rc::clone(&card);
             let on_toast = Rc::clone(&on_toast);
 
             crate::ui::spawn_to_main(

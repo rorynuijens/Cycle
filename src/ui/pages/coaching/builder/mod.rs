@@ -443,8 +443,9 @@ impl Builder {
             .build();
         let narrow = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
             adw::BreakpointConditionLengthType::MaxWidth,
-            840.0,
-            adw::LengthUnit::Px,
+            // What the two need beside each other. In sp, so that it grows with the text.
+            990.0,
+            adw::LengthUnit::Sp,
         ));
         narrow.add_setter(
             &sides,

@@ -221,8 +221,10 @@ impl PlanCard {
         let pool = self.pool.clone();
         let rt_handle = self.rt_handle.clone();
         let on_toast = Rc::clone(&self.on_toast);
-        let card = Rc::clone(self);
+        // Weak: the card holds this button (CLAUDE.md §2.4).
+        let card = Rc::downgrade(self);
         self.suggestion.swap_btn.connect_clicked(move |_| {
+            let Some(card) = card.upgrade() else { return };
             let adjustments = card.pending.borrow().clone();
             if adjustments.is_empty() {
                 return;

@@ -31,6 +31,9 @@ pub struct CoachingPage {
     nav: adw::NavigationView,
     /// For the start of the window's header bar: back, and New Plan.
     header: gtk::Box,
+    /// Holds the plan, the builder and the draft. Their widgets only know them weakly, so
+    /// without it every button on the page would do nothing.
+    _parts: Rc<dyn Fn()>,
 }
 
 /// Whether the view called `tag` is the one on show.
@@ -190,8 +193,9 @@ impl CoachingPage {
         // the verdict changes, so easing follows the brief without the brief
         // ever picking a session — see training::program::suggest.
         brief_store.observe({
-            let plan = Rc::clone(&plan);
+            let plan = Rc::downgrade(&plan);
             move |state: &crate::ui::brief_store::BriefState| {
+                let Some(plan) = plan.upgrade() else { return };
                 let verdict = state.brief.as_ref().map(|b| b.verdict).unwrap_or_default();
                 plan.set_verdict(verdict);
             }
@@ -234,10 +238,24 @@ impl CoachingPage {
         };
 
         // Adding or removing a goal reloads the page it came from.
-        goals.set_reload(Rc::clone(&reload));
+        // Weak: the reload holds the goals.
+        goals.set_reload(Rc::new({
+            let reload = Rc::downgrade(&reload);
+            move || {
+                if let Some(reload) = reload.upgrade() {
+                    reload();
+                }
+            }
+        }));
         reload();
 
-        (Self { root, nav, header }, reload)
+        let page = Self {
+            root,
+            nav,
+            header,
+            _parts: Rc::clone(&reload),
+        };
+        (page, reload)
     }
 
     /// Back on the pushed views; New Plan on the plan, while there is one. With
@@ -538,6 +556,78 @@ mod tests {
         assert!(button_saying(page.widget().upcast_ref(), "Lighter One").is_some());
         press("New Plan");
         assert!(button_saying(window.upcast_ref(), "Show Draft").is_none());
+    }
+
+    /// Reload the page over and over, its plan coming and going, then open and close the
+    /// builder and the draft. Nothing may pile up, and a closed page must be gone.
+    #[test]
+    #[ignore = "needs a display"]
+    fn should_free_the_page_and_make_no_widgets() {
+        use crate::ui::leak_tests::{collect, left_in_the_end, run_for};
+        crate::ui::pages::calendar::screenshots::start();
+        let rt = tokio::runtime::Runtime::new().expect("a runtime for the page's reads");
+        let (pool, page, reload) = page_after(&rt, CoachVerdict::Ease);
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        content.append(page.header());
+        content.append(page.widget());
+        let window = adw::Window::builder().content(&content).build();
+        window.set_default_size(936, 760);
+        window.present();
+        run_for(Wait::from_millis(400));
+        let count = || {
+            let mut widgets = Vec::new();
+            collect(content.upcast_ref(), &mut widgets);
+            widgets
+        };
+
+        let mut second = 0;
+        for n in 1..=20 {
+            let sql = format!("UPDATE programs SET active = {}", (n + 1) % 2);
+            rt.block_on(sqlx::query(sqlx::AssertSqlSafe(sql)).execute(&pool))
+                .expect("the plan comes or goes");
+            reload();
+            run_for(Wait::from_millis(150));
+            if n == 2 {
+                second = count().len();
+            }
+        }
+        assert!(second > 100, "only {second} widgets: did the page load?");
+        assert_eq!(count().len(), second, "widgets after 20 reloads, and 2");
+
+        let press = |text: &str| {
+            let button = button_saying(content.upcast_ref(), text);
+            button.unwrap_or_else(|| panic!("no {text}")).emit_clicked();
+            run_for(Wait::from_millis(200));
+        };
+        let back = page.header().first_child().and_downcast::<gtk::Button>();
+        let back = back.expect("the back button");
+        let mut first = 0;
+        for n in 1..=8 {
+            press("New Plan");
+            press("Show Draft");
+            // A session of the draft, which says what it is in a popover.
+            press("Lighter One");
+            back.emit_clicked();
+            run_for(Wait::from_millis(200));
+            back.emit_clicked();
+            run_for(Wait::from_millis(200));
+            assert_eq!(page.title(), "Plan");
+            if n == 1 {
+                first = count().len();
+            }
+        }
+        let widgets = count();
+        assert_eq!(widgets.len(), first, "widgets after 8 visits, and 1");
+
+        window.destroy();
+        drop((page, reload, content, window, back));
+        let left = left_in_the_end(&widgets);
+        assert!(
+            left.is_empty(),
+            "{} widgets left: {:?}",
+            left.len(),
+            &left[..left.len().min(9)]
+        );
     }
 
     /// Renders of the plan's own view, to look at. Not a check.

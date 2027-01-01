@@ -8,6 +8,9 @@
 //! ```sh
 //! cargo test -- --ignored --test-threads=1 leak_tests
 //! ```
+//!
+//! The Plan page's own, `should_free_the_page_and_make_no_widgets`, is beside its other
+//! tests in `pages::coaching`, and needs a process to itself.
 
 use adw::prelude::*;
 use std::cell::{Cell, RefCell};
@@ -27,7 +30,11 @@ pub(crate) fn run_for(time: Duration) {
     }
 }
 
-fn collect(widget: &gtk::Widget, into: &mut Vec<glib::WeakRef<gtk::Widget>>) {
+pub(crate) fn collect(widget: &gtk::Widget, into: &mut Vec<glib::WeakRef<gtk::Widget>>) {
+    // GTK makes one window for tooltips, moves it to where the pointer rests, and keeps it.
+    if widget.type_().name() == "GtkTooltipWindow" {
+        return;
+    }
     into.push(widget.downgrade());
     let mut child = widget.first_child();
     while let Some(c) = child {
@@ -43,6 +50,26 @@ fn left(widgets: &[glib::WeakRef<gtk::Widget>]) -> Vec<String> {
         .filter_map(glib::WeakRef::upgrade)
         .map(|w| w.type_().name().to_string())
         .collect()
+}
+
+/// What is still there once it has had its time to go.
+///
+/// It waits for the widgets, not for the clock: a fixed wait fails on a busy machine. What is
+/// really leaked is still there at the end of it.
+pub(crate) fn left_in_the_end(widgets: &[glib::WeakRef<gtk::Widget>]) -> Vec<String> {
+    let start = Instant::now();
+    while !left(widgets).is_empty() && start.elapsed() < Duration::from_secs(4) {
+        run_for(Duration::from_millis(50));
+    }
+    left(widgets)
+}
+
+/// Without this a dialog closes on an animation, which stands still while the window is hidden
+/// behind another. The dialog then looks leaked.
+pub(crate) fn no_animations() {
+    gtk::Settings::default()
+        .expect("a display")
+        .set_gtk_enable_animations(false);
 }
 
 /// The "Remove this segment" buttons under `widget`.
@@ -118,8 +145,7 @@ fn left_by_dialog(host: &adw::Window, name: &str, open: impl FnOnce()) -> Vec<St
         dialog.force_close();
     }
     assert!(widgets.len() > 20, "{name}: only {}", widgets.len());
-    run_for(Duration::from_millis(700));
-    left(&widgets)
+    left_in_the_end(&widgets)
 }
 
 /// Load a workout twice, as pressing Load Now on a second one does, and count the seconds
@@ -227,9 +253,8 @@ fn assert_the_dashboard_makes_no_widgets(pool: &sqlx::SqlitePool, rt: &tokio::ru
     let weak = Rc::downgrade(&page);
     window.destroy();
     drop((page, window));
-    run_for(Duration::from_millis(500));
+    let left = left_in_the_end(&widgets);
     assert!(weak.upgrade().is_none(), "something still holds the page");
-    let left = left(&widgets);
     assert!(left.is_empty(), "{} widgets left: {left:?}", left.len());
 }
 
@@ -238,6 +263,7 @@ fn assert_the_dashboard_makes_no_widgets(pool: &sqlx::SqlitePool, rt: &tokio::ru
 #[ignore = "needs a display"]
 fn should_free_every_dialog_when_it_closes() {
     adw::init().expect("a display");
+    no_animations();
     let rt = tokio::runtime::Runtime::new().expect("a runtime");
     // One connection: each one to `:memory:` is a database of its own.
     let pool = rt
@@ -387,8 +413,7 @@ fn should_free_every_dialog_when_it_closes() {
         }
         drop(before);
         assert!(widgets.len() > 20, "{name}: only {}", widgets.len());
-        run_for(Duration::from_millis(900));
-        leaks.push((name, left(&widgets)));
+        leaks.push((name, left_in_the_end(&widgets)));
     };
     left_by_window("workout editor", &|| {
         pages::library::editor::show_workout_editor(

@@ -108,8 +108,10 @@ impl PlanCard {
     /// plan runs out: a rider whose program has ended should not have to pay a
     /// provider to carry on training.
     pub(super) fn connect_rollover(self: &Rc<Self>) {
-        let card = Rc::clone(self);
+        // Weak: the card holds this button (CLAUDE.md §2.4).
+        let card = Rc::downgrade(self);
         self.next_block.button.connect_clicked(move |btn| {
+            let Some(card) = card.upgrade() else { return };
             let Some(program) = card.last_program.borrow().clone() else {
                 return;
             };
