@@ -31,8 +31,8 @@ mod leak_tests;
 /// Sizes are relative, never pixels, so every one of these still follows the
 /// user's system font size (CLAUDE.md §1.5).
 ///
-/// The only colour in the sheet is the ride overlay's background, and it is not
-/// a colour so much as an alpha: `alpha(@window_bg_color, …)` takes libadwaita's
+/// No colour here is a new one: the training sheet's tint is the system accent,
+/// and the ride overlay's background is not so much a colour as an alpha: `alpha(@window_bg_color, …)` takes libadwaita's
 /// own window background and lets the desktop through it, so the overlay still
 /// follows both themes rather than baking in a grey (CLAUDE.md §1.6). The
 /// translucency is on the panel only — never on the text, and never via
@@ -77,6 +77,24 @@ window.ride-overlay {
 }
 .ride-overlay-body.faint {
     background-color: alpha(@window_bg_color, 0.28);
+}
+.plan-week {
+    padding: 12px 18px;
+}
+.plan-week + .plan-week {
+    border-top: 1px solid alpha(currentColor, 0.12);
+}
+.plan-week.current {
+    background-color: alpha(@accent_bg_color, 0.12);
+}
+.plan-offer {
+    padding: 18px;
+}
+.plan-session {
+    padding: 0;
+    min-width: 0;
+    border-radius: 6px;
+    font-weight: normal;
 }
 ";
 

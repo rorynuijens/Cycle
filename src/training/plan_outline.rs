@@ -9,8 +9,8 @@
 //! [`Cycle`], whether a day is settled from [`PlannedSession::settled`], and the
 //! length of a plan from [`TrainingProfile::weeks`]; this only lays them out.
 
-// Nothing calls this until the sheet (step 6 of docs/PLAN_PAGE.md) and the
-// builder (step 8) are built. Remove this line with the last of them.
+// Nothing calls `outline` until the builder is built (step 8 of
+// docs/PLAN_PAGE.md). Remove this line then.
 #![cfg_attr(not(test), allow(dead_code))]
 
 use std::collections::HashSet;

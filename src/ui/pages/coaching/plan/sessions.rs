@@ -1,19 +1,18 @@
-//! Single sessions on the card: the missed ones, and the ones already changed.
+//! Single sessions on the sheet: the missed ones, and the ones already changed.
 
-use adw::prelude::*;
 use chrono::NaiveDate;
 use std::rc::Rc;
 
+use super::sheet::Note;
 use super::PlanCard;
 use crate::data::db;
-use crate::training::program::ProgramStatus;
+use crate::training::program::{week_of, PlannedSession, Program, ProgramStatus};
 
-/// How many missed sessions the card offers to close, at most.
+/// How many missed sessions the sheet offers to close, at most.
 ///
 /// The window in [`crate::training::program`] already keeps this to a fortnight;
-/// this is the second bound, for the fortnight that went badly. The summary row
-/// above them states the true count, so nothing is hidden — the rows are the
-/// quick way to close the recent ones, not an inventory.
+/// this is the second bound, for the fortnight that went badly. The heading
+/// states the true count, so nothing is hidden.
 const MISSED_ROWS_SHOWN: usize = 5;
 
 impl PlanCard {
@@ -23,76 +22,85 @@ impl PlanCard {
     /// Reads [`ProgramStatus::missed_recent`], not `missed`: a program adopted
     /// with a start date in the past carries sessions that were never rideable,
     /// and a count including those can never come down however well the rider
-    /// trains. Pure and separate from the row it fills so the wording — the most
-    /// rider-visible sentence the card says — can be tested without GTK.
-    pub(super) fn missed_summary(
-        state: &ProgramStatus,
-        today: NaiveDate,
-    ) -> Option<(String, String)> {
+    /// trains.
+    pub(super) fn missed_summary(state: &ProgramStatus, today: NaiveDate) -> Option<String> {
         let last = state.missed_recent.last()?.date;
         let count = state.missed_recent.len();
-        Some((
+        // Saying so plainly, because the plan will not try to claw them back
+        // and the rider should know that is deliberate.
+        Some(if count == 1 {
             format!(
-                "{count} session{} missed in the last fortnight",
-                if count == 1 { "" } else { "s" }
-            ),
-            // Saying so plainly, because the plan will not try to claw them
-            // back and the rider should know that is deliberate.
-            format!(
-                "Most recently {} ({}). Missed sessions are not rescheduled — \
-                 the plan carries on from here.",
-                last.format("%-d %B"),
+                "You missed a session {}. It is not made up: the plan carries on from here.",
                 days_ago(last, today)
-            ),
-        ))
+            )
+        } else {
+            format!(
+                "You missed {count} sessions in the last fortnight, the latest {}. They are not \
+                 made up: the plan carries on from here.",
+                days_ago(last, today)
+            )
+        })
     }
 
-    /// The missed sessions themselves, each with a way to close it.
+    /// The lines under a week about its own sessions: one to settle each
+    /// recently missed day, and one to take back each change.
     ///
     /// Most of this rider's training happens outdoors, so a session the program
-    /// calls missed was often ridden — just not here. Without these rows the
-    /// card states a problem and offers no way out of it, and the count above
-    /// stays wrong for a fortnight whatever the rider does.
+    /// calls missed was often ridden — just not here. Without a way to say so
+    /// the count stays wrong for a fortnight whatever the rider does.
     ///
-    /// Most recent first, and capped: the summary row above carries the true
-    /// count, so a bad fortnight does not push the adjustments off the card.
-    pub(super) fn render_missed_sessions(self: &Rc<Self>, state: &ProgramStatus, today: NaiveDate) {
-        for session in state.missed_recent.iter().rev().take(MISSED_ROWS_SHOWN) {
-            let row = adw::ActionRow::builder()
-                .title(format!(
-                    "{}  {}",
-                    session.date.format("%a %-d %b"),
-                    session.workout_name
-                ))
-                .subtitle(days_ago(session.date, today))
-                .build();
-            let icon = gtk::Image::builder()
-                .icon_name("media-playlist-consecutive-symbolic")
-                .css_classes(["dim-label"])
-                .build();
-            icon.update_property(&[gtk::accessible::Property::Label("Not done yet")]);
-            row.add_prefix(&icon);
-
-            let done = gtk::Button::builder()
-                .label("Mark Done")
-                .css_classes(["flat"])
-                .valign(gtk::Align::Center)
-                .tooltip_text("Mark this session done without riding it here")
-                .build();
-
-            // Weak, not strong: this row is rebuilt on every reload, and a
-            // strong capture would put the card inside a widget the card owns
-            // (CLAUDE.md §2.4).
+    /// An adjustment the rider cannot reverse is a change made to them rather
+    /// than for them, and they are the one who knows whether yesterday's
+    /// reading was a bad night or the start of something.
+    pub(super) fn session_notes(
+        self: &Rc<Self>,
+        program: &Program,
+        state: &ProgramStatus,
+        today: NaiveDate,
+    ) -> Vec<Note> {
+        // Weak, not strong: the buttons sit in a widget the card owns
+        // (CLAUDE.md §2.4).
+        let press = |act: fn(&Rc<Self>, i64), entry_id: i64| -> Box<dyn Fn()> {
             let card = Rc::downgrade(self);
-            let entry_id = session.entry_id;
-            done.connect_clicked(move |_| {
-                let Some(card) = card.upgrade() else { return };
-                card.set_done(entry_id, true);
-            });
-            row.add_suffix(&done);
+            Box::new(move || {
+                if let Some(card) = card.upgrade() {
+                    act(&card, entry_id);
+                }
+            })
+        };
+        let day = |s: &PlannedSession| s.date.format("%a %-d %b").to_string();
 
-            self.add_row(row);
+        let missed = state.missed_recent.iter().rev().take(MISSED_ROWS_SHOWN);
+        let mut notes: Vec<(NaiveDate, Note)> = missed
+            .map(|s| {
+                let note = Note {
+                    week: week_of(program, s.date),
+                    text: format!("{}: missed {}", day(s), days_ago(s.date, today)),
+                    button: "Mark Done",
+                    tooltip: format!("Mark {} done without riding it here", s.workout_name),
+                    on_press: press(|card, id| card.set_done(id, true), s.entry_id),
+                };
+                (s.date, note)
+            })
+            .collect();
+        for s in &state.upcoming {
+            let Some(original) = &s.adjusted_from else {
+                continue;
+            };
+            let previous = s.previous_step_name.as_deref();
+            // One press, one rung. The line says where the plan started; the
+            // tooltip says where the press lands.
+            let note = Note {
+                week: week_of(program, s.date),
+                text: format!("{}: {}", day(s), easing_subtitle(original, previous)),
+                button: "Undo",
+                tooltip: format!("Put {} back on this day", previous.unwrap_or(original)),
+                on_press: press(Self::undo, s.entry_id),
+            };
+            notes.push((s.date, note));
         }
+        notes.sort_by_key(|(date, _)| *date);
+        notes.into_iter().map(|(_, note)| note).collect()
     }
 
     /// Settle a missed session against the plan.
@@ -117,64 +125,6 @@ impl PlanCard {
             // The reload rebuilds the card's rows from the database.
             None,
         );
-    }
-
-    /// Upcoming sessions that have already been eased, each with a way back.
-    ///
-    /// An adjustment the rider cannot reverse is a change made to them rather
-    /// than for them, and they are the one who knows whether yesterday's
-    /// reading was a bad night or the start of something.
-    pub(super) fn render_already_eased(self: &Rc<Self>, state: &ProgramStatus) {
-        for session in state.upcoming.iter() {
-            let Some(original) = session.adjusted_from.clone() else {
-                continue;
-            };
-
-            let row = adw::ActionRow::builder()
-                .title(format!(
-                    "{}  {}",
-                    session.date.format("%a %-d %b"),
-                    session.workout_name
-                ))
-                .subtitle(easing_subtitle(
-                    &original,
-                    session.previous_step_name.as_deref(),
-                ))
-                .build();
-            row.add_prefix(
-                &gtk::Image::builder()
-                    .icon_name("object-select-symbolic")
-                    .css_classes(["success"])
-                    .build(),
-            );
-
-            // One press, one rung. Where it lands is said in the subtitle, not
-            // on the button: this row's title is already the session's own name
-            // and date, and a button carrying a second workout name truncates.
-            let back_to = session
-                .previous_step_name
-                .clone()
-                .unwrap_or_else(|| original.clone());
-            let undo = gtk::Button::builder()
-                .label("Undo")
-                .css_classes(["flat"])
-                .valign(gtk::Align::Center)
-                .tooltip_text(format!("Put {back_to} back on this day"))
-                .build();
-
-            // Weak, not strong: this row is rebuilt on every reload, and a
-            // strong capture would put the card inside a widget the card owns
-            // (CLAUDE.md §2.4).
-            let card = Rc::downgrade(self);
-            let entry_id = session.entry_id;
-            undo.connect_clicked(move |_| {
-                let Some(card) = card.upgrade() else { return };
-                card.undo(entry_id);
-            });
-            row.add_suffix(&undo);
-
-            self.add_row(row);
-        }
     }
 
     /// Put an eased session back to what the program originally asked for.
@@ -216,8 +166,8 @@ impl PlanCard {
     }
 }
 
-/// The badge line for an adjusted session: where the plan started, and where
-/// one Undo lands when that is somewhere else.
+/// What an adjusted session was: where the plan started, and where one Undo
+/// lands when that is somewhere else.
 ///
 /// After a single adjustment those are the same workout, and the line says it
 /// once.
@@ -225,12 +175,12 @@ impl PlanCard {
 /// Worded neutrally because the stored state does not record which way the
 /// session moved — only the name it moved from. Now that the program can step a
 /// session *up* as well as down, "Eased from" was wrong half the time it
-/// mattered. Saying "Adjusted from" costs the common case a little precision
+/// mattered. Saying "changed from" costs the common case a little precision
 /// and never states the opposite of what happened.
 fn easing_subtitle(original: &str, previous_step: Option<&str>) -> String {
     match previous_step {
-        Some(step) if step != original => format!("Adjusted from {original} · back to {step}"),
-        _ => format!("Adjusted from {original}"),
+        Some(step) if step != original => format!("changed from {original}, then from {step}"),
+        _ => format!("changed from {original}"),
     }
 }
 
@@ -240,6 +190,7 @@ fn days_ago(date: NaiveDate, today: NaiveDate) -> String {
         0 => "today".to_string(),
         1 => "yesterday".to_string(),
         n if n < 7 => format!("{n} days ago"),
+        n if n < 14 => "a week ago".to_string(),
         n => format!("{} weeks ago", n / 7),
     }
 }
@@ -264,10 +215,11 @@ mod tests {
         let state = status(&program(), &sessions, today);
 
         assert_eq!(state.missed.len(), 3, "the full history is still there");
-        let (title, subtitle) =
-            PlanCard::missed_summary(&state, today).expect("two were missed recently");
-        assert_eq!(title, "2 sessions missed in the last fortnight");
-        assert!(subtitle.contains("Most recently 10 August (2 days ago)"));
+        let said = PlanCard::missed_summary(&state, today).expect("two were missed recently");
+        assert!(
+            said.starts_with("You missed 2 sessions in the last fortnight, the latest 2 days ago."),
+            "{said}"
+        );
     }
 
     #[test]
@@ -276,26 +228,25 @@ mod tests {
         let sessions = vec![session(1, date(2026, 8, 10), false)];
         let state = status(&program(), &sessions, today);
 
-        let (title, _) = PlanCard::missed_summary(&state, today).expect("one was missed");
-        assert_eq!(title, "1 session missed in the last fortnight");
+        let said = PlanCard::missed_summary(&state, today).expect("one was missed");
+        assert!(
+            said.starts_with("You missed a session 2 days ago."),
+            "{said}"
+        );
+        // A rider who has missed sessions must be told the plan is not
+        // silently adding them back somewhere.
+        assert!(said.contains("not made up"), "{said}");
     }
 
     #[test]
     fn should_not_claim_missed_work_when_the_last_miss_was_a_month_ago() {
-        // The companion to `should_promise_not_to_claw_back_missed_work`, which
-        // survives the window only because its miss is seven days back. Nothing
-        // recent was missed here, so the card must say neither the missed row
-        // nor the "you have missed sessions" verdict.
         let today = date(2026, 8, 12);
         let sessions = vec![
             session(1, date(2026, 7, 12), false), // a month ago
             session(2, date(2026, 8, 14), false), // still to come
         ];
         let state = status(&program(), &sessions, today);
-
         assert!(PlanCard::missed_summary(&state, today).is_none());
-        let (_, subtitle) = PlanCard::nothing_to_change(&state);
-        assert!(subtitle.contains("ride it as written"), "got: {subtitle}");
     }
 
     #[test]
@@ -304,6 +255,9 @@ mod tests {
         assert_eq!(days_ago(today, today), "today");
         assert_eq!(days_ago(date(2026, 8, 11), today), "yesterday");
         assert_eq!(days_ago(date(2026, 8, 9), today), "3 days ago");
+        assert_eq!(days_ago(date(2026, 8, 6), today), "6 days ago");
+        assert_eq!(days_ago(date(2026, 8, 5), today), "a week ago");
+        assert_eq!(days_ago(date(2026, 7, 30), today), "a week ago");
         assert_eq!(days_ago(date(2026, 7, 29), today), "2 weeks ago");
     }
 
@@ -311,7 +265,7 @@ mod tests {
     fn should_name_the_step_below_in_the_badge_line() {
         assert_eq!(
             easing_subtitle("Endurance 60", Some("Recovery Ride")),
-            "Adjusted from Endurance 60 · back to Recovery Ride"
+            "changed from Endurance 60, then from Recovery Ride"
         );
     }
 
@@ -319,11 +273,11 @@ mod tests {
     fn should_say_the_workout_once_when_one_press_goes_home() {
         assert_eq!(
             easing_subtitle("Endurance 60", Some("Endurance 60")),
-            "Adjusted from Endurance 60"
+            "changed from Endurance 60"
         );
         assert_eq!(
             easing_subtitle("Endurance 60", None),
-            "Adjusted from Endurance 60"
+            "changed from Endurance 60"
         );
     }
 }

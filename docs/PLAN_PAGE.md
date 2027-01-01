@@ -128,7 +128,7 @@ Each step is its own commit, and the app works after each.
    and pass unchanged.
 5. **Take out the Today card. Done,** and `suggestion.rs` with it. First a test that the brief's verdict
    still reaches the plan's suggestions. Remove what only the card used.
-6. **The sheet.** One drawing area per week, not one per session: a plan can run to 96 weeks. The
+6. **The sheet. Done.** One drawing area per week, not one per session: a plan can run to 96 weeks. The
    sessions over it are real buttons, for the keyboard and screen readers. Rows are reused on a
    reload.
 7. **Opening a session.** `show_workout_detail_dialog` takes thirteen arguments that the Calendar

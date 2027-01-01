@@ -55,7 +55,7 @@ impl CoachingPage {
 
         let inner = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
-            .spacing(18)
+            .spacing(24)
             .build();
 
         let workouts = Rc::new(workouts);
@@ -163,24 +163,24 @@ mod tests {
     use chrono::{Datelike, Duration, Local};
     use std::time::Duration as Wait;
 
-    /// Every row's title and subtitle under `widget`.
-    fn rows(widget: &gtk::Widget, into: &mut Vec<(String, String)>) {
-        if let Some(row) = widget.downcast_ref::<adw::ActionRow>() {
-            into.push((
-                row.title().to_string(),
-                row.subtitle().unwrap_or_default().to_string(),
-            ));
+    /// The text of every label under `widget` that is on show.
+    fn labels(widget: &gtk::Widget, into: &mut Vec<String>) {
+        if !widget.is_visible() {
+            return;
+        }
+        if let Some(label) = widget.downcast_ref::<gtk::Label>() {
+            into.push(label.text().to_string());
         }
         let mut child = widget.first_child();
         while let Some(c) = child {
-            rows(&c, into);
+            labels(&c, into);
             child = c.next_sibling();
         }
     }
 
     /// The page for a rider with a threshold session today, and a brief that
     /// says `verdict`, started the way the window starts it.
-    fn rows_after(rt: &tokio::runtime::Runtime, verdict: CoachVerdict) -> Vec<(String, String)> {
+    fn labels_after(rt: &tokio::runtime::Runtime, verdict: CoachVerdict) -> Vec<String> {
         let today = Local::now().date_naive();
         let monday = today - Duration::days(today.weekday().num_days_from_monday().into());
         let iso = today.format("%Y-%m-%d").to_string();
@@ -238,7 +238,7 @@ mod tests {
         store.start();
         crate::ui::leak_tests::run_for(Wait::from_millis(800));
         let mut found = Vec::new();
-        rows(page.widget().upcast_ref(), &mut found);
+        labels(page.widget().upcast_ref(), &mut found);
         found
     }
 
@@ -248,13 +248,23 @@ mod tests {
     fn should_bring_the_briefs_verdict_to_the_plan() {
         crate::ui::pages::calendar::screenshots::start();
         let rt = tokio::runtime::Runtime::new().expect("a runtime for the page's reads");
-        let eased = |verdict| {
-            rows_after(&rt, verdict)
-                .into_iter()
-                .find(|(title, _)| title.ends_with("Hard One → Lighter One"))
-        };
-        let (_, why) = eased(CoachVerdict::Ease).expect("the brief eases today's session");
-        assert!(why.contains("Your morning brief"), "{why}");
-        assert_eq!(eased(CoachVerdict::Proceed), None);
+        let eased = labels_after(&rt, CoachVerdict::Ease);
+        assert!(
+            eased.iter().any(|l| l == "Ride Lighter One instead"),
+            "{eased:?}"
+        );
+        assert!(
+            eased.iter().any(|l| l.starts_with("Your morning brief")),
+            "{eased:?}"
+        );
+        let proceed = labels_after(&rt, CoachVerdict::Proceed);
+        assert!(
+            !proceed.iter().any(|l| l.ends_with("instead")),
+            "{proceed:?}"
+        );
+        assert!(
+            proceed.iter().any(|l| l == "Hard One"),
+            "on the sheet: {proceed:?}"
+        );
     }
 }

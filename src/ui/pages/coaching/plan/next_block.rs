@@ -9,65 +9,111 @@ use std::rc::Rc;
 
 use super::PlanCard;
 use crate::data::{db, workout::Workout};
-use crate::training::program::{BlockSummary, Cycle, ProgramStatus};
+use crate::training::program::{last_day, BlockSummary, Cycle, Program};
 use crate::training::rollover;
 
 impl PlanCard {
     /// What to say about a block that is done with.
     ///
-    /// Pure and separate from the row, like [`Self::missed_summary`]: this is
-    /// the sentence that closes off fifteen weeks of a rider's training and it
-    /// should be testable without a display.
-    fn finished_summary(s: &BlockSummary) -> (String, String) {
-        let title = format!(
-            "{} weeks done — {} of {} session{} completed",
-            s.weeks,
+    /// Pure and separate from the labels: this is the sentence that closes off
+    /// fifteen weeks of a rider's training and it should be testable without a
+    /// display.
+    fn finished_summary(s: &BlockSummary, ended: NaiveDate) -> (String, String) {
+        let plural = |n: u64| if n == 1 { "" } else { "s" };
+        let title = format!("{} week{} done", s.weeks, plural(s.weeks.into()));
+        let mut text = format!(
+            "Finished on {}. You rode {} of {} session{}, {:.0} TSS",
+            ended.format("%A %-d %B"),
             s.completed,
             s.planned,
-            if s.planned == 1 { "" } else { "s" }
+            plural(s.planned as u64),
+            s.tss
         );
-        let ridden = format!("{:.0} TSS from the sessions you rode as written.", s.tss);
         // Fitness needs a reading at both ends to be a change rather than a
         // number; a program older than the recorded history has neither.
-        let subtitle = if s.ctl_start > 0.0 || s.ctl_end > 0.0 {
-            format!(
-                "{ridden} Fitness {:.0} → {:.0}.",
+        if s.ctl_start > 0.0 || s.ctl_end > 0.0 {
+            text.push_str(&format!(
+                ", and your fitness went from {:.0} to {:.0}",
                 s.ctl_start.round(),
                 s.ctl_end.round()
-            )
-        } else {
-            ridden
-        };
-        (title, subtitle)
+            ));
+        }
+        text.push('.');
+        (title, text)
     }
 
     /// The face shown once the plan has run out.
-    pub(super) fn render_finished(self: &Rc<Self>, summary: &BlockSummary) {
-        let (title, subtitle) = Self::finished_summary(summary);
-        self.add_row(
-            adw::ActionRow::builder()
-                .title(title)
-                .subtitle(subtitle)
-                .subtitle_lines(3)
-                .build(),
-        );
+    pub(super) fn render_finished(
+        &self,
+        program: &Program,
+        summary: &BlockSummary,
+        today: NaiveDate,
+    ) {
+        let (title, text) = Self::finished_summary(summary, last_day(program));
+        self.title.set_label(&title);
+        self.subtitle.set_label(&text);
+        self.remark.set_visible(false);
+
+        let (title, text) = match self.opening(program, today) {
+            Ok((start, cycle, _)) => Self::next_block_offer(start, cycle),
+            // Why it cannot start yet, in the same words the press would give.
+            Err(e) => ("Carry on with another block".to_string(), e.to_string()),
+        };
+        self.next_block.show(&title, &text);
+    }
+
+    fn next_block_offer(start: NaiveDate, cycle: Cycle) -> (String, String) {
+        let weeks = if cycle.weeks() == 3 { "three" } else { "four" };
+        (
+            format!("Carry on with {weeks} more weeks"),
+            format!(
+                "From {}, picked from your own library: {}. It costs nothing.",
+                start.format("%A %-d %B"),
+                Self::block_shape(cycle)
+            ),
+        )
+    }
+
+    /// "three building weeks, then an easy one".
+    fn block_shape(cycle: Cycle) -> String {
+        let building = if cycle.weeks() == 3 { "two" } else { "three" };
+        if cycle.is_easy_first() {
+            format!("an easy week first, then {building} building ones")
+        } else {
+            format!("{building} building weeks, then an easy one")
+        }
+    }
+
+    /// When the next block starts, which of its weeks are easy, and the days
+    /// it is offered on.
+    fn opening(
+        &self,
+        program: &Program,
+        today: NaiveDate,
+    ) -> Result<(NaiveDate, Cycle, Vec<chrono::Weekday>), rollover::RolloverError> {
+        let time_off: std::collections::HashSet<NaiveDate> =
+            self.time_off.borrow().iter().copied().collect();
+        let days = self.likely_days(today);
+        let start = rollover::next_block_monday(program, today, &days, &time_off)?;
+        // The cycle carries on, turned round when the block opens on its easy week.
+        let cycle = program
+            .cycle
+            .opening_easy(rollover::opens_easy(program, start, &time_off));
+        Ok((start, cycle, days))
     }
 
     /// Start the next block from the rider's own library, billing nothing.
     ///
-    /// The counterpart to "Rebuild with AI", and the one offered first once a
+    /// The counterpart to planning with the coach, and the one offered first once a
     /// plan runs out: a rider whose program has ended should not have to pay a
     /// provider to carry on training.
     pub(super) fn connect_rollover(self: &Rc<Self>) {
         let card = Rc::clone(self);
-        self.rollover_btn.connect_clicked(move |btn| {
-            let (Some(program), Some(state)) = (
-                card.last_program.borrow().clone(),
-                card.last_state.borrow().clone(),
-            ) else {
+        self.next_block.button.connect_clicked(move |btn| {
+            let Some(program) = card.last_program.borrow().clone() else {
                 return;
             };
-            card.present_rollover_dialog(btn, program, state);
+            card.present_rollover_dialog(btn, program);
         });
     }
 
@@ -76,24 +122,10 @@ impl PlanCard {
     /// Everything `!Send` — the toggles, the library behind the `Rc` — is read
     /// on the main thread before the write is spawned, the same shape
     /// [`Self::connect_rebuild`] uses.
-    fn present_rollover_dialog(
-        self: &Rc<Self>,
-        anchor: &gtk::Button,
-        program: crate::training::program::Program,
-        state: ProgramStatus,
-    ) {
+    fn present_rollover_dialog(self: &Rc<Self>, anchor: &gtk::Button, program: Program) {
         let today = Local::now().date_naive();
-        let guess = self.likely_days(&state);
-
-        let time_off: std::collections::HashSet<NaiveDate> =
-            self.time_off.borrow().iter().copied().collect();
-        let days_for_start = if guess.is_empty() {
-            crate::ui::widgets::day_toggles::DEFAULT_DAYS.to_vec()
-        } else {
-            guess.clone()
-        };
-        let start = match rollover::next_block_monday(&program, today, &days_for_start, &time_off) {
-            Ok(d) => d,
+        let (start, cycle, days_for_start) = match self.opening(&program, today) {
+            Ok(opening) => opening,
             Err(e) => {
                 (self.on_toast)(
                     adw::Toast::builder()
@@ -104,11 +136,8 @@ impl PlanCard {
                 return;
             }
         };
-
-        // The cycle carries on, turned round when the block opens on its easy week.
-        let cycle = program
-            .cycle
-            .opening_easy(rollover::opens_easy(&program, start, &time_off));
+        let time_off: std::collections::HashSet<NaiveDate> =
+            self.time_off.borrow().iter().copied().collect();
         let dialog = adw::AlertDialog::new(
             Some("Start the next block"),
             Some(&Self::rollover_body(
@@ -174,15 +203,8 @@ impl PlanCard {
         time_off: &std::collections::HashSet<NaiveDate>,
         days: &[chrono::Weekday],
     ) -> String {
-        let (weeks, building) = match cycle.weeks() {
-            3 => ("Three", "two"),
-            _ => ("Four", "three"),
-        };
-        let shape = if cycle.is_easy_first() {
-            format!("an easy week first, then {building} building ones")
-        } else {
-            format!("{building} building weeks, then an easy one")
-        };
+        let weeks = if cycle.weeks() == 3 { "Three" } else { "Four" };
+        let shape = Self::block_shape(cycle);
         let mut body = format!(
             "{weeks} weeks from {}, built from your own workout library — {shape}. \
              Nothing is sent to your AI provider.",
@@ -209,8 +231,7 @@ impl PlanCard {
     /// sessions on: fifteen weeks of dragging sessions around leaves the plan's
     /// own weekdays saying nothing — the live block's entries touch all seven,
     /// and offering that back would propose training daily.
-    fn likely_days(&self, state: &ProgramStatus) -> Vec<chrono::Weekday> {
-        let today = Local::now().date_naive();
+    fn likely_days(&self, today: NaiveDate) -> Vec<chrono::Weekday> {
         let since = today - CDuration::days(28);
         let mut days: Vec<chrono::Weekday> = self
             .trained
@@ -226,14 +247,13 @@ impl PlanCard {
             // let the rider say otherwise.
             return crate::ui::widgets::day_toggles::DEFAULT_DAYS.to_vec();
         }
-        let _ = state;
         days
     }
 
     /// Write the block, or write nothing at all.
     fn write_next_block(
         self: &Rc<Self>,
-        program: crate::training::program::Program,
+        program: Program,
         days: Vec<chrono::Weekday>,
         training_days: String,
         start: NaiveDate,
@@ -336,7 +356,7 @@ impl Written {
 #[allow(clippy::too_many_arguments)]
 async fn roll_over(
     pool: &SqlitePool,
-    program: &crate::training::program::Program,
+    program: &Program,
     sessions: &[crate::training::program::PlannedSession],
     library: &[Workout],
     days: Vec<chrono::Weekday>,
@@ -433,6 +453,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn should_offer_the_next_block_at_its_own_length() {
+        let monday = date(2027, 2, 8);
+        let (title, text) = PlanCard::next_block_offer(monday, Cycle::default());
+        assert_eq!(title, "Carry on with four more weeks");
+        assert_eq!(
+            text,
+            "From Monday 8 February, picked from your own library: three building weeks, then an \
+             easy one. It costs nothing."
+        );
+        let (title, _) = PlanCard::next_block_offer(monday, Cycle::new(3));
+        assert_eq!(title, "Carry on with three more weeks");
+    }
+
     /// The block that is written and the plan that is saved must agree on which
     /// weeks are easy, or the page calls the easy week a building one.
     #[tokio::test]
@@ -487,11 +521,12 @@ mod tests {
             ctl_start: 42.0,
             ctl_end: 51.0,
         };
-        let (title, subtitle) = PlanCard::finished_summary(&summary);
-        assert_eq!(title, "15 weeks done — 5 of 26 sessions completed");
+        let (title, text) = PlanCard::finished_summary(&summary, date(2026, 9, 27));
+        assert_eq!(title, "15 weeks done");
         assert_eq!(
-            subtitle,
-            "1840 TSS from the sessions you rode as written. Fitness 42 → 51."
+            text,
+            "Finished on Sunday 27 September. You rode 5 of 26 sessions, 1840 TSS, and your \
+             fitness went from 42 to 51."
         );
     }
 
@@ -505,7 +540,10 @@ mod tests {
             ctl_start: 0.0,
             ctl_end: 0.0,
         };
-        let (_, subtitle) = PlanCard::finished_summary(&summary);
-        assert_eq!(subtitle, "0 TSS from the sessions you rode as written.");
+        let (_, text) = PlanCard::finished_summary(&summary, date(2026, 9, 27));
+        assert!(
+            text.ends_with("You rode 0 of 12 sessions, 0 TSS."),
+            "{text}"
+        );
     }
 }

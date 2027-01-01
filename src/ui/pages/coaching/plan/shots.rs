@@ -58,11 +58,12 @@ fn library() -> Vec<Workout> {
 /// `load_plan_data` the app uses, against a copy of real training history.
 /// The fixture below is the fallback; this is what proves the page.
 fn card_window_from_db(rt: &tokio::runtime::Runtime, path: &str, today: NaiveDate) -> adw::Window {
-    let (pool, data) = rt
+    let (pool, data, library) = rt
         .block_on(async {
             let pool = sqlx::SqlitePool::connect(&format!("sqlite://{path}")).await?;
             let data = super::super::data::load_plan_data(&pool, today, 200).await?;
-            Ok::<_, anyhow::Error>((pool, data))
+            let library = crate::data::db::load_workouts(&pool).await?;
+            Ok::<_, anyhow::Error>((pool, data, library))
         })
         .expect("the named database");
 
@@ -70,7 +71,7 @@ fn card_window_from_db(rt: &tokio::runtime::Runtime, path: &str, today: NaiveDat
         pool,
         rt.handle().clone(),
         Rc::new(RefCell::new(AthleteProfile::default())),
-        Rc::new(library()),
+        Rc::new(library),
         Rc::new(|_| {}),
     );
     card.render(data, today);
@@ -116,13 +117,17 @@ fn shot_plan_card_live() {
     let today = Local::now().date_naive();
     for (dark, suffix) in [(false, "light"), (true, "dark")] {
         theme(dark);
-        let w = card_window_from_db(&rt, &path, today);
-        shoot(&w, 900, 420, &format!("{name}-{suffix}"));
+        for width in [736, 1160] {
+            let w = card_window_from_db(&rt, &path, today);
+            shoot(&w, width, 1100, &format!("{name}-{width}-{suffix}"));
+        }
     }
 }
 
 /// The card, drawn from real-shaped data, in a window of its own.
-fn card_window(rt: &tokio::runtime::Runtime, today: NaiveDate) -> adw::Window {
+///
+/// `following` is whether there is a plan; without one it holds loose workouts.
+fn card_window(rt: &tokio::runtime::Runtime, today: NaiveDate, following: bool) -> adw::Window {
     let pool = rt
         .block_on(async {
             let pool = sqlx::SqlitePool::connect(":memory:").await?;
@@ -167,7 +172,18 @@ fn card_window(rt: &tokio::runtime::Runtime, today: NaiveDate) -> adw::Window {
             true,
         ),
     ];
-    for n in 0..21 {
+    // One still to come that has been eased twice, so its Undo line shows.
+    sessions.push(PlannedSession {
+        adjusted_from: Some("Threshold 3x10".into()),
+        previous_step_name: Some("Endurance 60".into()),
+        ..session(
+            date(2026, 9, 10),
+            "Recovery Ride",
+            WorkoutCategory::Recovery,
+            false,
+        )
+    });
+    for n in 0..20 {
         sessions.push(session(
             date(2026, 6, 17) + CDuration::days(n * 4),
             "Sweet Spot Base I",
@@ -193,14 +209,14 @@ fn card_window(rt: &tokio::runtime::Runtime, today: NaiveDate) -> adw::Window {
 
     card.render(
         PlanData {
-            program: Some(program()),
+            program: following.then(program),
             sessions,
             trained: std::collections::HashSet::new(),
             metrics: crate::training::fitness::LoadMetrics::default(),
             pmc,
             wellness: Vec::new(),
-            orphans: None,
-            leftovers: None,
+            orphans: (!following).then(|| (date(2026, 9, 29), date(2026, 11, 6), 12)),
+            leftovers: (!following).then(|| (date(2026, 9, 29), date(2026, 10, 9), 4)),
             time_off: (23..=28).map(|d| date(2026, 9, d)).collect(),
         },
         today,
@@ -209,7 +225,7 @@ fn card_window(rt: &tokio::runtime::Runtime, today: NaiveDate) -> adw::Window {
     frame(card)
 }
 
-/// Both faces, both themes, in one test.
+/// Every face, both themes, in one test.
 ///
 /// One test function, not two: GTK may only be initialised from a single
 /// thread, and the test harness gives each `#[test]` its own even at
@@ -222,10 +238,12 @@ fn shot_plan_card() {
     for (dark, suffix) in [(false, "light"), (true, "dark")] {
         theme(dark);
         // 28 September: the day after the rider's program runs out.
-        let finished = card_window(&rt, date(2026, 9, 28));
-        shoot(&finished, 900, 360, &format!("plan-finished-{suffix}"));
+        let finished = card_window(&rt, date(2026, 9, 28), true);
+        shoot(&finished, 900, 1400, &format!("plan-finished-{suffix}"));
         // The ordinary face, to compare the change against.
-        let running = card_window(&rt, date(2026, 9, 8));
-        shoot(&running, 900, 360, &format!("plan-running-{suffix}"));
+        let running = card_window(&rt, date(2026, 9, 8), true);
+        shoot(&running, 900, 1400, &format!("plan-running-{suffix}"));
+        let loose = card_window(&rt, date(2026, 9, 28), false);
+        shoot(&loose, 736, 300, &format!("plan-loose-{suffix}"));
     }
 }

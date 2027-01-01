@@ -252,17 +252,6 @@ impl TsbBand {
         }
     }
 
-    /// The phrase the Coaching page shows — addressed to the rider.
-    pub fn status_text(&self) -> &'static str {
-        match self {
-            Self::VeryFresh => "Very fresh — consider adding volume",
-            Self::Fresh => "Fresh — ready for quality work",
-            Self::Normal => "Normal training fatigue",
-            Self::Elevated => "Elevated fatigue — consider easier days",
-            Self::High => "High fatigue — prioritise rest",
-        }
-    }
-
     /// One word for a chip or badge, where the full phrase will not fit.
     ///
     /// Collapses the five bands to the three distinctions a workout
@@ -501,7 +490,6 @@ mod tests {
         // while the Fitness page of the day called it normal fatigue.
         let band = TsbBand::of(3.0);
         assert_eq!(band, TsbBand::Normal);
-        assert_eq!(band.status_text(), "Normal training fatigue");
         assert_eq!(band.prompt_description(), "normal training fatigue");
     }
 

@@ -127,41 +127,17 @@ impl WorkoutGraph {
         let (fg_r, fg_g, fg_b) = (fg.red() as f64, fg.green() as f64, fg.blue() as f64);
         let total_secs = workout.duration_secs as f64;
         let ftp = ftp_watts as f64;
-        // Scale: 125% FTP fills the graph vertically
-        let max_watts = ftp * 1.25;
+        let max_watts = ftp * FULL_HEIGHT;
 
         // ── Segment bars ─────────────────────────────────────────────────────
-        let mut elapsed = 0u32;
-        for segment in &workout.segments {
-            let x_start = (elapsed as f64 / total_secs) * w;
-            let x_width = (segment.duration_secs as f64 / total_secs) * w;
-
-            let y_low = h - (segment.power_low_pct as f64 / 100.0 * ftp / max_watts) * h;
-            let y_high = h - (segment.power_high_pct as f64 / 100.0 * ftp / max_watts) * h;
-
-            let mid_pct = (segment.power_low_pct + segment.power_high_pct) / 2.0;
-            let mid_watts = (mid_pct as f64 / 100.0 * ftp) as u32;
-            let (r, g, b) = ZONE_COLORS[power_zone_index(mid_watts, ftp_watts)];
-
-            let past = (elapsed + segment.duration_secs) as f64 / total_secs
-                < playhead_secs as f64 / total_secs;
-            let alpha = if past { 0.35 } else { 0.65 };
-
-            cr.set_source_rgba(r, g, b, alpha);
-            cr.move_to(x_start, h);
-            cr.line_to(x_start, y_low);
-            if segment.is_ramp() {
-                cr.line_to(x_start + x_width, y_high);
+        draw_segments(cr, workout, ftp_watts, (0.0, 0.0, w, h), |end| {
+            let past = end as f64 / total_secs < playhead_secs as f64 / total_secs;
+            if past {
+                0.35
             } else {
-                cr.line_to(x_start, y_high);
-                cr.line_to(x_start + x_width, y_high);
+                0.65
             }
-            cr.line_to(x_start + x_width, h);
-            cr.close_path();
-            cr.fill().ok();
-
-            elapsed += segment.duration_secs;
-        }
+        });
 
         // ── FTP reference line (dashed) ──────────────────────────────────────
         let ftp_y = h - (ftp / max_watts) * h;
@@ -227,6 +203,54 @@ impl WorkoutGraph {
             cr.line_to(ph_x, h);
             cr.stroke().ok();
         }
+    }
+}
+
+/// The share of FTP that fills a drawing from bottom to top.
+const FULL_HEIGHT: f64 = 1.25;
+
+/// Draw a workout's segments as zone-coloured bars in `(x, y, width, height)`.
+///
+/// `alpha` says how solid a segment is, from the second it ends on.
+pub fn draw_segments(
+    cr: &gtk::cairo::Context,
+    workout: &Workout,
+    ftp_watts: u32,
+    (x, y, w, h): (f64, f64, f64, f64),
+    alpha: impl Fn(u32) -> f64,
+) {
+    let ftp = ftp_watts.max(1) as f64;
+    let max_watts = ftp * FULL_HEIGHT;
+    // A workout of no length would put its bars at infinity.
+    let total_secs = workout.duration_secs.max(1) as f64;
+    let bottom = y + h;
+
+    let mut elapsed = 0u32;
+    for segment in &workout.segments {
+        let x_start = x + (elapsed as f64 / total_secs) * w;
+        let x_width = (segment.duration_secs as f64 / total_secs) * w;
+
+        let y_low = bottom - (segment.power_low_pct as f64 / 100.0 * ftp / max_watts) * h;
+        let y_high = bottom - (segment.power_high_pct as f64 / 100.0 * ftp / max_watts) * h;
+
+        let mid_pct = (segment.power_low_pct + segment.power_high_pct) / 2.0;
+        let mid_watts = (mid_pct as f64 / 100.0 * ftp) as u32;
+        let (r, g, b) = ZONE_COLORS[power_zone_index(mid_watts, ftp_watts)];
+
+        cr.set_source_rgba(r, g, b, alpha(elapsed + segment.duration_secs));
+        cr.move_to(x_start, bottom);
+        cr.line_to(x_start, y_low);
+        if segment.is_ramp() {
+            cr.line_to(x_start + x_width, y_high);
+        } else {
+            cr.line_to(x_start, y_high);
+            cr.line_to(x_start + x_width, y_high);
+        }
+        cr.line_to(x_start + x_width, bottom);
+        cr.close_path();
+        cr.fill().ok();
+
+        elapsed += segment.duration_secs;
     }
 }
 

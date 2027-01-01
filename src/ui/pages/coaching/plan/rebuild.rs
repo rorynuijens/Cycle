@@ -12,94 +12,128 @@ use crate::training::program::{last_day, ProgramStatus};
 impl PlanCard {
     /// Replan the remaining weeks with the AI coach.
     ///
-    /// The only control on this card that spends the rider's key, so it is the
-    /// only one behind an explicit press. The reply replaces the plan from next
+    /// The only thing here that spends the rider's key, so it asks first. The reply replaces the plan from next
     /// Monday: the current week is left alone, because a plan that changes
     /// under a rider mid-week is worse than one that waits until Monday.
-    pub(super) fn connect_rebuild(self: &Rc<Self>) {
+    fn rebuild(self: &Rc<Self>) {
         let pool = self.pool.clone();
         let rt_handle = self.rt_handle.clone();
         let on_toast = Rc::clone(&self.on_toast);
         let card = Rc::clone(self);
-        self.rebuild_btn.connect_clicked(move |_| {
-            let Some(program_id) = *card.program_id.borrow() else {
-                return;
-            };
-            let api_key =
-                match crate::data::keystore::get_secret(crate::data::keystore::KEY_ANTHROPIC) {
-                    Ok(Some(k)) if !k.trim().is_empty() => k,
-                    _ => {
-                        on_toast(
-                            adw::Toast::builder()
-                                .title(
-                                    "No AI provider key configured. Enter your API key in \
+        let Some(program_id) = *card.program_id.borrow() else {
+            return;
+        };
+        let api_key = match crate::data::keystore::get_secret(crate::data::keystore::KEY_ANTHROPIC)
+        {
+            Ok(Some(k)) if !k.trim().is_empty() => k,
+            _ => {
+                on_toast(
+                    adw::Toast::builder()
+                        .title(
+                            "No AI provider key configured. Enter your API key in \
                                  Preferences → Integrations.",
-                                )
-                                .timeout(6)
-                                .build(),
-                        );
-                        return;
+                        )
+                        .timeout(6)
+                        .build(),
+                );
+                return;
+            }
+        };
+
+        // Everything held behind a non-Send Rc is read here, on the main
+        // thread, before any of it crosses to the runtime.
+        let today = Local::now().date_naive();
+        let profile = card.athlete.borrow().clone();
+        let library: Vec<Workout> = (*card.workouts).clone();
+        let state = card.last_state.borrow().clone();
+        let Some(state) = state else { return };
+
+        card.set_busy(true);
+        on_toast(
+            adw::Toast::builder()
+                .title("Asking the coach to replan your remaining weeks…")
+                .timeout(4)
+                .build(),
+        );
+
+        let pool_task = pool.clone();
+        let card_after = Rc::clone(&card);
+        let on_toast = Rc::clone(&on_toast);
+
+        crate::ui::spawn_to_main(
+            &rt_handle,
+            async move {
+                rebuild_program(
+                    pool_task, api_key, program_id, state, profile, library, today,
+                )
+                .await
+            },
+            move |result| {
+                card_after.set_busy(false);
+                let msg = match result {
+                    // Said out loud: a rider who booked a holiday should see
+                    // the plan respecting it, not just a smaller number.
+                    Ok((count, off)) if off > 0 => format!(
+                        "Remaining weeks replanned — {count} sessions · \
+                             {off} skipped for time off"
+                    ),
+                    Ok((count, _)) => format!("Remaining weeks replanned — {count} sessions"),
+                    Err(e) => {
+                        tracing::error!("rebuilding the program: {e}");
+                        if e.is::<crate::ai::coach::Declined>() {
+                            "The AI Coach declined to replan — nothing was changed".to_string()
+                        } else {
+                            "Could not replan your weeks — nothing was changed".to_string()
+                        }
                     }
                 };
+                on_toast(adw::Toast::builder().title(msg).timeout(6).build());
+                card_after.reload();
+            },
+        );
+    }
 
-            // Everything held behind a non-Send Rc is read here, on the main
-            // thread, before any of it crosses to the runtime.
-            let today = Local::now().date_naive();
-            let profile = card.athlete.borrow().clone();
-            let library: Vec<Workout> = (*card.workouts).clone();
-            let state = card.last_state.borrow().clone();
-            let Some(state) = state else { return };
-
-            card.set_busy(true);
-            on_toast(
-                adw::Toast::builder()
-                    .title("Asking the coach to replan your remaining weeks…")
-                    .timeout(4)
-                    .build(),
-            );
-
-            let pool_task = pool.clone();
-            let card_after = Rc::clone(&card);
-            let on_toast = Rc::clone(&on_toast);
-
-            crate::ui::spawn_to_main(
-                &rt_handle,
-                async move {
-                    rebuild_program(
-                        pool_task, api_key, program_id, state, profile, library, today,
-                    )
-                    .await
-                },
-                move |result| {
-                    card_after.set_busy(false);
-                    let msg = match result {
-                        // Said out loud: a rider who booked a holiday should see
-                        // the plan respecting it, not just a smaller number.
-                        Ok((count, off)) if off > 0 => format!(
-                            "Remaining weeks replanned — {count} sessions · \
-                             {off} skipped for time off"
-                        ),
-                        Ok((count, _)) => format!("Remaining weeks replanned — {count} sessions"),
-                        Err(e) => {
-                            tracing::error!("rebuilding the program: {e}");
-                            if e.is::<crate::ai::coach::Declined>() {
-                                "The AI Coach declined to replan — nothing was changed".to_string()
-                            } else {
-                                "Could not replan your program — nothing was changed".to_string()
-                            }
-                        }
-                    };
-                    on_toast(adw::Toast::builder().title(msg).timeout(6).build());
-                    card_after.reload();
-                },
-            );
+    /// Say what a rebuild does and costs, then do it.
+    pub(super) fn ask_to_rebuild(self: &Rc<Self>) {
+        let Some(over) = self.last_state.borrow().as_ref().map(|s| s.over) else {
+            return;
+        };
+        let from = next_monday(Local::now().date_naive()).format("%A %-d %B");
+        let (title, text) = if over {
+            (
+                "Plan the next weeks?",
+                format!("The coach plans at least four more weeks, from {from}."),
+            )
+        } else {
+            (
+                "Rebuild the remaining weeks?",
+                format!(
+                    "The coach plans your weeks again from {from}, around what you have \
+                     ridden. This week stays as it is."
+                ),
+            )
+        };
+        let dialog = adw::AlertDialog::new(
+            Some(title),
+            Some(&format!("{text} This uses your AI key once.")),
+        );
+        dialog.add_response("cancel", "Cancel");
+        dialog.add_response("rebuild", if over { "Plan" } else { "Rebuild" });
+        dialog.set_response_appearance("rebuild", adw::ResponseAppearance::Suggested);
+        dialog.set_close_response("cancel");
+        let card = Rc::downgrade(self);
+        dialog.connect_response(Some("rebuild"), move |_, _| {
+            if let Some(card) = card.upgrade() {
+                card.rebuild();
+            }
         });
+        dialog.present(Some(&self.root));
     }
 
     /// Grey the actions out while a rebuild is in flight, so the plan cannot be
     /// adjusted from underneath a reply that is about to replace it.
     fn set_busy(&self, busy: bool) {
-        self.actions.set_sensitive(!busy);
+        self.root.set_sensitive(!busy);
     }
 }
 

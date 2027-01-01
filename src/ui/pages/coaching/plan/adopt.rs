@@ -10,52 +10,14 @@ use crate::training::program::Cycle;
 use crate::ui::pages::coaching::program::week_start;
 
 impl PlanCard {
-    /// The face shown when the calendar holds a plan the app is not tracking.
-    pub(super) fn render_orphans(
-        &self,
-        orphans: Option<(NaiveDate, NaiveDate, i64)>,
-        has_leftovers: bool,
-    ) {
+    /// The offer made when the calendar holds a plan the app is not tracking.
+    pub(super) fn render_orphans(&self, orphans: Option<(NaiveDate, NaiveDate, i64)>) {
         let Some((first, last, count)) = orphans else {
-            // Leftovers are the one thing worth showing with no program at
-            // all: the card then holds the banner and nothing else.
-            for btn in [
-                &self.adopt_btn,
-                &self.apply_btn,
-                &self.rollover_btn,
-                &self.rebuild_btn,
-                &self.end_btn,
-            ] {
-                btn.set_visible(false);
-            }
-            self.group
-                .set_description(Some("You are not following a program."));
-            self.root.set_visible(has_leftovers);
+            self.adopt.root.set_visible(false);
             return;
         };
-
-        self.group.set_description(None);
-        let row = adw::ActionRow::builder()
-            .title(format!(
-                "{count} scheduled workouts aren't part of a program"
-            ))
-            .subtitle(format!(
-                "They run from {} to {}. Track them and this page can tell you \
-                 what you have missed and what to change.",
-                first.format("%-d %B"),
-                last.format("%-d %B %Y")
-            ))
-            .subtitle_lines(3)
-            .build();
-        self.add_row(row);
-
-        self.adopt_btn.set_visible(true);
-        self.apply_btn.set_visible(true);
-        self.apply_btn.set_sensitive(false);
-        self.rollover_btn.set_visible(false);
-        self.rebuild_btn.set_visible(false);
-        self.end_btn.set_visible(false);
-        self.root.set_visible(true);
+        let (title, text) = orphans_offer(first, last, count);
+        self.adopt.show(&title, &text);
     }
 
     pub(super) fn connect_adopt(self: &Rc<Self>) {
@@ -63,7 +25,7 @@ impl PlanCard {
         let rt_handle = self.rt_handle.clone();
         let on_toast = Rc::clone(&self.on_toast);
         let card = Rc::clone(self);
-        self.adopt_btn.connect_clicked(move |_| {
+        self.adopt.button.connect_clicked(move |_| {
             let pool_read = pool.clone();
             let card = Rc::clone(&card);
             let on_toast = Rc::clone(&on_toast);
@@ -89,7 +51,10 @@ impl PlanCard {
                         Ok(adopted) => {
                             on_toast(
                                 adw::Toast::builder()
-                                    .title(format!("Now tracking {adopted} scheduled workouts"))
+                                    .title(match adopted {
+                                        1 => "Following 1 workout as a plan".to_string(),
+                                        n => format!("Following {n} workouts as a plan"),
+                                    })
                                     .timeout(5)
                                     .build(),
                             );
@@ -99,7 +64,7 @@ impl PlanCard {
                             tracing::error!("adopting scheduled workouts: {e}");
                             on_toast(
                                 adw::Toast::builder()
-                                    .title("Could not track your scheduled workouts")
+                                    .title("Could not follow your scheduled workouts")
                                     .timeout(5)
                                     .build(),
                             );
@@ -108,5 +73,43 @@ impl PlanCard {
                 },
             );
         });
+    }
+}
+
+fn orphans_offer(first: NaiveDate, last: NaiveDate, count: i64) -> (String, String) {
+    if count == 1 {
+        return (
+            "1 workout on your calendar is in no plan".to_string(),
+            format!(
+                "It is on {}. Follow it as a plan, and this page can suggest changes.",
+                first.format("%-d %B")
+            ),
+        );
+    }
+    (
+        format!("{count} workouts on your calendar are in no plan"),
+        format!(
+            "They run from {} to {}. Follow them as a plan, and this page shows your weeks and \
+             suggests changes.",
+            first.format("%-d %B"),
+            last.format("%-d %B")
+        ),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::testing::date;
+    use super::*;
+
+    #[test]
+    fn should_offer_to_follow_one_workout_or_many() {
+        let (first, last) = (date(2027, 1, 4), date(2027, 2, 12));
+        let (title, text) = orphans_offer(first, last, 12);
+        assert_eq!(title, "12 workouts on your calendar are in no plan");
+        assert!(text.starts_with("They run from 4 January to 12 February."));
+        let (title, text) = orphans_offer(first, first, 1);
+        assert_eq!(title, "1 workout on your calendar is in no plan");
+        assert!(text.starts_with("It is on 4 January."));
     }
 }

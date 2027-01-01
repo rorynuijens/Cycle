@@ -1,25 +1,25 @@
-//! "Your Program" — the plan the rider is living with, and what should change
-//! about it.
+//! The plan the rider is living with, and what should change about it.
 //!
-//! The card has four faces, and shows exactly one:
+//! It has four faces, and shows exactly one:
 //!
-//! * a program is being followed → where it has got to, what was missed, and
-//!   any adjustment the rules propose;
-//! * a program that has run out → what the block delivered, and the offer to
-//!   start the next one locally;
+//! * a program is being followed → where it has got to, any change the rules
+//!   suggest, and every week on the training sheet;
+//! * a program that has run out → what the block delivered, the offer to start
+//!   the next one locally, and the weeks as they were ridden;
 //! * no program, but the calendar holds scheduled workouts that belong to none
 //!   → an offer to adopt them, so a rider who plainly has a plan is not told
 //!   they have none;
 //! * neither → nothing at all. The Build Program section below is the answer.
 //!
 //! The adjustments come from [`crate::training::program`], which is pure and
-//! costs nothing to run. Only "Rebuild with AI" spends the rider's key.
+//! costs nothing to run. Only rebuilding with the coach spends the rider's key.
 
 mod adopt;
 mod ending;
 mod next_block;
 mod rebuild;
 mod sessions;
+mod sheet;
 #[cfg(test)]
 mod shots;
 mod status;
@@ -28,13 +28,15 @@ mod testing;
 
 use adw::prelude::*;
 use chrono::{Local, NaiveDate};
+use gtk::gio;
 use sqlx::SqlitePool;
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::data::{athlete::AthleteProfile, workout::Workout};
+use crate::training::plan_outline::plan_weeks;
 use crate::training::program::{
-    block_summary, last_day, plan_view, Adjustment, CoachVerdict, ProgramStatus,
+    block_summary, mark_trained, plan_view, Adjustment, CoachVerdict, ProgramStatus,
 };
 
 use super::data::{load_plan_data, PlanData};
@@ -43,17 +45,22 @@ pub struct PlanCard {
     root: gtk::Box,
     /// Offers to clear workouts that ended programs left on the calendar.
     leftover_banner: adw::Banner,
-    group: adw::PreferencesGroup,
-    /// Rows added per reload, tracked so they can be removed cleanly —
-    /// AdwPreferencesGroup's first_child() returns internal layout widgets.
-    rows: Rc<RefCell<Vec<adw::ActionRow>>>,
-    apply_btn: gtk::Button,
-    rebuild_btn: gtk::Button,
-    end_btn: gtk::Button,
-    adopt_btn: gtk::Button,
-    rollover_btn: gtk::Button,
-    actions: gtk::Box,
-    /// What "Apply Adjustments" will write, as of the last reload.
+    /// Where the plan stands, with its menu.
+    head: gtk::Box,
+    title: gtk::Label,
+    subtitle: gtk::Label,
+    /// Why nothing is suggested, when nothing is.
+    remark: gtk::Label,
+    menu_btn: gtk::MenuButton,
+    suggestion: status::SuggestionCard,
+    /// The next block, once the plan is over.
+    next_block: Offer,
+    /// Loose workouts that could be followed as a plan.
+    adopt: Offer,
+    sheet_section: gtk::Box,
+    sheet_title: gtk::Label,
+    sheet: sheet::Sheet,
+    /// What "Swap Session" will write, as of the last reload.
     pending: Rc<RefCell<Vec<Adjustment>>>,
     /// The program on screen, so the action buttons know what they act on.
     program_id: Rc<RefCell<Option<i64>>>,
@@ -88,11 +95,14 @@ impl PlanCard {
         workouts: Rc<Vec<Workout>>,
         on_toast: Rc<dyn Fn(adw::Toast)>,
     ) -> Rc<Self> {
-        let root = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(12)
-            .visible(false)
-            .build();
+        let column = |spacing: i32| {
+            gtk::Box::builder()
+                .orientation(gtk::Orientation::Vertical)
+                .spacing(spacing)
+                .build()
+        };
+        let root = column(24);
+        root.set_visible(false);
 
         let leftover_banner = adw::Banner::builder()
             .button_label("_Remove…")
@@ -100,75 +110,78 @@ impl PlanCard {
             .build();
         root.append(&leftover_banner);
 
-        let group = adw::PreferencesGroup::builder()
-            .title("Your Program")
-            .build();
-        root.append(&group);
-
-        let actions = gtk::Box::builder()
+        let line = |classes: &[&str]| {
+            gtk::Label::builder()
+                .xalign(0.0)
+                .wrap(true)
+                .css_classes(classes.to_vec())
+                .build()
+        };
+        let head = gtk::Box::builder()
             .orientation(gtk::Orientation::Horizontal)
             .spacing(12)
-            .halign(gtk::Align::Start)
             .build();
+        let words = column(6);
+        words.set_hexpand(true);
+        let title = line(&["title-1"]);
+        let subtitle = line(&["dim-label"]);
+        let remark = line(&["dim-label"]);
+        words.append(&title);
+        words.append(&subtitle);
+        words.append(&remark);
+        head.append(&words);
+        let menu_btn = gtk::MenuButton::builder()
+            .icon_name("view-more-symbolic")
+            .tooltip_text("Plan Menu")
+            .css_classes(["flat"])
+            .valign(gtk::Align::Start)
+            .build();
+        head.append(&menu_btn);
+        root.append(&head);
 
-        let apply_btn = gtk::Button::builder()
-            .label("Apply Adjustments")
-            .css_classes(["pill", "suggested-action"])
-            .tooltip_text("Change the upcoming session as suggested")
-            .sensitive(false)
+        let suggestion = status::SuggestionCard::new();
+        root.append(suggestion.widget());
+        let next_block = Offer::new("Start Next Block…");
+        root.append(&next_block.root);
+        let adopt = Offer::new("Follow as a Plan");
+        root.append(&adopt.root);
+
+        let sheet_section = column(12);
+        let sheet_head = gtk::Box::builder()
+            .orientation(gtk::Orientation::Horizontal)
+            .spacing(12)
             .build();
-        let rebuild_btn = gtk::Button::builder()
-            .label("Rebuild with AI")
-            .css_classes(["pill"])
-            .tooltip_text(
-                "Ask the AI Coach to replan the remaining weeks around what you have \
-                 actually ridden. This sends one request to your AI provider.",
-            )
-            .build();
-        let rollover_btn = gtk::Button::builder()
-            .label("Start the Next Block")
-            .css_classes(["pill", "suggested-action"])
-            .tooltip_text(
-                "Build the next block from your own workout library. \
-                 Local rules only — nothing is sent to your AI provider.",
-            )
-            .visible(false)
-            .build();
-        let adopt_btn = gtk::Button::builder()
-            .label("Track These as a Program")
-            .css_classes(["pill", "suggested-action"])
-            .tooltip_text("Follow the workouts already on your calendar as one program")
-            .visible(false)
-            .build();
-        let end_btn = gtk::Button::builder()
-            .label("End Program")
-            .css_classes(["pill", "destructive-action"])
-            .tooltip_text(
-                "Stop following this program and remove its upcoming workouts from \
-                 your calendar",
-            )
+        let sheet_title = gtk::Label::builder()
+            .xalign(0.0)
             .hexpand(true)
-            .halign(gtk::Align::End)
+            .css_classes(["heading"])
             .build();
-
-        actions.append(&apply_btn);
-        actions.append(&rollover_btn);
-        actions.append(&rebuild_btn);
-        actions.append(&adopt_btn);
-        actions.append(&end_btn);
-        root.append(&actions);
+        sheet_head.append(&sheet_title);
+        sheet_head.append(
+            &gtk::Label::builder()
+                .label("Wider is longer, taller is harder")
+                .css_classes(["caption", "dim-label"])
+                .build(),
+        );
+        sheet_section.append(&sheet_head);
+        let sheet = sheet::Sheet::new();
+        sheet_section.append(sheet.widget());
+        root.append(&sheet_section);
 
         let card = Rc::new(Self {
             root,
             leftover_banner,
-            group,
-            rows: Rc::new(RefCell::new(Vec::new())),
-            apply_btn,
-            rebuild_btn,
-            end_btn,
-            adopt_btn,
-            rollover_btn,
-            actions,
+            head,
+            title,
+            subtitle,
+            remark,
+            menu_btn,
+            suggestion,
+            next_block,
+            adopt,
+            sheet_section,
+            sheet_title,
+            sheet,
             pending: Rc::new(RefCell::new(Vec::new())),
             program_id: Rc::new(RefCell::new(None)),
             last_state: Rc::new(RefCell::new(None)),
@@ -186,10 +199,9 @@ impl PlanCard {
 
         card.connect_apply();
         card.connect_rollover();
-        card.connect_end();
         card.connect_adopt();
         card.connect_leftovers();
-        card.connect_rebuild();
+        card.connect_menu();
         card
     }
 
@@ -197,7 +209,44 @@ impl PlanCard {
         &self.root
     }
 
-    /// Read the program's state and redraw. Safe to call on every page visit.
+    /// The menu's two actions. What its entries say depends on the plan, so
+    /// [`Self::render`] sets those.
+    fn connect_menu(self: &Rc<Self>) {
+        let actions = gio::SimpleActionGroup::new();
+        for (name, act) in [
+            ("rebuild", Self::ask_to_rebuild as fn(&Rc<Self>)),
+            ("end", Self::ask_to_end),
+        ] {
+            let action = gio::SimpleAction::new(name, None);
+            // Weak: the card holds the widget that holds this action.
+            let card = Rc::downgrade(self);
+            action.connect_activate(move |_, _| {
+                if let Some(card) = card.upgrade() {
+                    act(&card);
+                }
+            });
+            actions.add_action(&action);
+        }
+        self.root.insert_action_group("plan", Some(&actions));
+    }
+
+    fn set_menu(&self, over: bool) {
+        let menu = gio::Menu::new();
+        let (rebuild, end) = (gio::Menu::new(), gio::Menu::new());
+        rebuild.append(
+            Some(if over {
+                "Plan the Next Weeks with the Coach…"
+            } else {
+                "Rebuild Remaining Weeks…"
+            }),
+            Some("plan.rebuild"),
+        );
+        end.append(Some("End Plan…"), Some("plan.end"));
+        menu.append_section(None, &rebuild);
+        menu.append_section(None, &end);
+        self.menu_btn.set_menu_model(Some(&menu));
+    }
+
     /// Record what the morning brief said, and redraw if it changed.
     ///
     /// Only a change redraws: the store notifies on every state transition,
@@ -209,6 +258,7 @@ impl PlanCard {
         }
     }
 
+    /// Read the program's state and redraw. Safe to call on every page visit.
     pub fn reload(self: &Rc<Self>) {
         let today = Local::now().date_naive();
         let ftp = self.athlete.borrow().ftp_watts;
@@ -231,20 +281,7 @@ impl PlanCard {
         );
     }
 
-    fn clear_rows(&self) {
-        for row in self.rows.borrow().iter() {
-            self.group.remove(row);
-        }
-        self.rows.borrow_mut().clear();
-    }
-
-    fn add_row(&self, row: adw::ActionRow) {
-        self.group.add(&row);
-        self.rows.borrow_mut().push(row);
-    }
-
     fn render(self: &Rc<Self>, data: PlanData, today: NaiveDate) {
-        self.clear_rows();
         self.pending.borrow_mut().clear();
         *self.last_state.borrow_mut() = None;
         *self.last_program.borrow_mut() = data.program.clone();
@@ -254,14 +291,20 @@ impl PlanCard {
         *self.program_id.borrow_mut() = data.program.as_ref().map(|p| p.id);
 
         self.render_leftovers(data.leftovers);
+        let following = data.program.is_some();
+        self.head.set_visible(following);
+        self.sheet_section.set_visible(following);
         let Some(program) = data.program else {
-            self.render_orphans(data.orphans, data.leftovers.is_some());
+            self.suggestion.widget().set_visible(false);
+            self.next_block.root.set_visible(false);
+            self.render_orphans(data.orphans);
+            // Leftovers are worth showing with no plan at all: the card then
+            // holds the banner and nothing else.
+            self.root
+                .set_visible(data.orphans.is_some() || data.leftovers.is_some());
             return;
         };
-
-        self.adopt_btn.set_visible(false);
-        self.rebuild_btn.set_visible(true);
-        self.end_btn.set_visible(true);
+        self.adopt.root.set_visible(false);
 
         // The brief says how hard today should be; these rules decide what
         // that means for the plan, and are the only thing that produces an
@@ -280,22 +323,84 @@ impl PlanCard {
 
         // One suggested action at a time: once the plan is over, starting the
         // next block is the thing to do and there is nothing left to adjust.
-        self.apply_btn.set_visible(!state.over);
-        self.rollover_btn.set_visible(state.over);
-
-        self.group
-            .set_description(Some(&Self::describe(&state, last_day(&program))));
+        let sessions = mark_trained(&data.sessions, &data.trained);
+        self.set_menu(state.over);
         if state.over {
-            self.render_finished(&block_summary(&program, &data.sessions, &data.pmc));
+            let summary = block_summary(&program, &sessions, &data.pmc);
+            self.render_finished(&program, &summary, today);
         } else {
-            self.render_progress(&state, data.metrics.tsb(), today);
-            self.render_adjustments(&adjustments, &state);
+            self.render_status(&program, &sessions, &state, &adjustments, today);
         }
+        self.next_block.root.set_visible(state.over);
+        self.suggestion
+            .widget()
+            .set_visible(!state.over && !adjustments.is_empty());
+
+        let weeks = plan_weeks(&program, &sessions, today);
+        self.sheet_title.set_label(&if state.over {
+            "The Weeks You Rode".to_string()
+        } else {
+            status::weeks_title(weeks.len())
+        });
+        let notes = self.session_notes(&program, &state, today);
+        let ftp = self.athlete.borrow().ftp_watts;
+        self.sheet.set(&weeks, notes, &self.workouts, ftp);
 
         *self.pending.borrow_mut() = adjustments;
-        self.apply_btn
-            .set_sensitive(!self.pending.borrow().is_empty());
         *self.last_state.borrow_mut() = Some(state);
+        self.root.set_visible(true);
+    }
+}
+
+/// Something the rider could do next, with the button that does it.
+struct Offer {
+    root: gtk::Box,
+    title: gtk::Label,
+    text: gtk::Label,
+    button: gtk::Button,
+}
+
+impl Offer {
+    fn new(action: &str) -> Self {
+        let root = gtk::Box::builder()
+            .orientation(gtk::Orientation::Horizontal)
+            .spacing(18)
+            .css_classes(["card", "plan-offer"])
+            .visible(false)
+            .build();
+        let words = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(6)
+            .hexpand(true)
+            .build();
+        let line = |class: &str| {
+            gtk::Label::builder()
+                .xalign(0.0)
+                .wrap(true)
+                .css_classes([class])
+                .build()
+        };
+        let (title, text) = (line("title-3"), line("dim-label"));
+        words.append(&title);
+        words.append(&text);
+        root.append(&words);
+        let button = gtk::Button::builder()
+            .label(action)
+            .css_classes(["suggested-action"])
+            .valign(gtk::Align::Center)
+            .build();
+        root.append(&button);
+        Self {
+            root,
+            title,
+            text,
+            button,
+        }
+    }
+
+    fn show(&self, title: &str, text: &str) {
+        self.title.set_label(title);
+        self.text.set_label(text);
         self.root.set_visible(true);
     }
 }

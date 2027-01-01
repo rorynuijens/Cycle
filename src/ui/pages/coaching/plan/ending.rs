@@ -8,76 +8,69 @@ use super::PlanCard;
 use crate::data::db;
 
 impl PlanCard {
-    pub(super) fn connect_end(self: &Rc<Self>) {
+    /// Ask, then stop following the plan.
+    pub(super) fn ask_to_end(self: &Rc<Self>) {
+        let Some(id) = *self.program_id.borrow() else {
+            return;
+        };
+
+        let dialog = adw::AlertDialog::new(
+            Some("End this plan?"),
+            Some(
+                "The plan's upcoming workouts are removed from your calendar. \
+                     Rides you have done, and earlier days, stay.",
+            ),
+        );
+        dialog.add_response("cancel", "Cancel");
+        dialog.add_response("end", "End Plan");
+        dialog.set_response_appearance("end", adw::ResponseAppearance::Destructive);
+        dialog.set_close_response("cancel");
+
         let pool = self.pool.clone();
         let rt_handle = self.rt_handle.clone();
         let on_toast = Rc::clone(&self.on_toast);
         let card = Rc::clone(self);
-        self.end_btn.connect_clicked(move |btn| {
-            let Some(id) = *card.program_id.borrow() else {
+
+        dialog.connect_response(None, move |_, response| {
+            if response != "end" {
                 return;
-            };
-
-            let dialog = adw::AlertDialog::new(
-                Some("End this program?"),
-                Some(
-                    "This program's upcoming workouts are removed from your calendar. \
-                     Rides you have done, and earlier days, stay.",
-                ),
-            );
-            dialog.add_response("cancel", "Cancel");
-            dialog.add_response("end", "End Program");
-            dialog.set_response_appearance("end", adw::ResponseAppearance::Destructive);
-            dialog.set_close_response("cancel");
-
-            let pool = pool.clone();
-            let rt_handle = rt_handle.clone();
-            let on_toast = Rc::clone(&on_toast);
+            }
+            let pool_write = pool.clone();
             let card = Rc::clone(&card);
+            let on_toast = Rc::clone(&on_toast);
 
-            dialog.connect_response(None, move |_, response| {
-                if response != "end" {
-                    return;
-                }
-                let pool_write = pool.clone();
-                let card = Rc::clone(&card);
-                let on_toast = Rc::clone(&on_toast);
-
-                crate::ui::spawn_to_main(
-                    &rt_handle,
-                    async move {
-                        db::end_program(&pool_write, id, Local::now().date_naive()).await
-                    },
-                    move |result| {
-                        match result {
-                            Ok(removed) => {
-                                card.reload();
-                                on_toast(
-                                    adw::Toast::builder()
-                                        .title(match removed {
-                                            0 => "Program ended".to_string(),
-                                            1 => "Program ended — 1 workout removed".to_string(),
-                                            n => format!("Program ended — {n} workouts removed"),
-                                        })
-                                        .build(),
-                                );
-                            }
-                            Err(e) => {
-                                tracing::error!("ending the program: {e}");
-                                on_toast(
-                                    adw::Toast::builder()
-                                        .title("Could not end the program")
-                                        .timeout(5)
-                                        .build(),
-                                );
-                            }
-                        };
-                    },
-                );
-            });
-
-            dialog.present(Some(btn));
+            crate::ui::spawn_to_main(
+                &rt_handle,
+                async move { db::end_program(&pool_write, id, Local::now().date_naive()).await },
+                move |result| {
+                    match result {
+                        Ok(removed) => {
+                            card.reload();
+                            on_toast(
+                                adw::Toast::builder()
+                                    .title(match removed {
+                                        0 => "Plan ended".to_string(),
+                                        1 => "Plan ended, 1 workout removed".to_string(),
+                                        n => format!("Plan ended, {n} workouts removed"),
+                                    })
+                                    .build(),
+                            );
+                        }
+                        Err(e) => {
+                            tracing::error!("ending the program: {e}");
+                            on_toast(
+                                adw::Toast::builder()
+                                    .title("Could not end the plan")
+                                    .timeout(5)
+                                    .build(),
+                            );
+                        }
+                    };
+                },
+            );
         });
+
+        dialog.present(Some(&self.root));
     }
 
     /// Show or hide the leftover banner for what the last reload found.
@@ -182,8 +175,8 @@ impl PlanCard {
 /// The banner line for `count` leftover workouts.
 fn leftover_title(count: i64) -> String {
     match count {
-        1 => "1 workout from an ended program is still on your calendar".to_string(),
-        n => format!("{n} workouts from ended programs are still on your calendar"),
+        1 => "1 workout from an ended plan is still on your calendar".to_string(),
+        n => format!("{n} workouts from ended plans are still on your calendar"),
     }
 }
 
@@ -212,11 +205,11 @@ mod tests {
     fn should_word_the_leftover_banner_for_one_and_for_many() {
         assert_eq!(
             leftover_title(1),
-            "1 workout from an ended program is still on your calendar"
+            "1 workout from an ended plan is still on your calendar"
         );
         assert_eq!(
             leftover_title(14),
-            "14 workouts from ended programs are still on your calendar"
+            "14 workouts from ended plans are still on your calendar"
         );
         assert_eq!(leftover_heading(1), "Remove 1 Workout?");
         assert_eq!(removed_message(0), "Nothing left to remove");
