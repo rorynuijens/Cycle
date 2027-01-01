@@ -119,7 +119,7 @@ Each step is its own commit, and the app works after each.
    finished.
 2. **Recovery weeks. Done.** The migration and `block_weeks`. Tests first: a 2:1 plan has recovery in
    weeks 3 and 6, an existing plan in 4 and 8. Try the migration on a copy of the database.
-3. **The outline rules,** without GTK, in `training/plan_outline.rs`: a plan's weeks with phase,
+3. **The outline rules. Done.** Without GTK, in `training/plan_outline.rs`: a plan's weeks with phase,
    load and session state; and a new plan's shape from the training profile. Tests: week edges, 1
    and 96 weeks, a week with no sessions, sessions outside the training days, an event week, time
    off over a whole week.

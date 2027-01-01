@@ -10,6 +10,7 @@ pub mod gearing;
 pub mod integrity;
 pub mod load;
 pub mod matching;
+pub mod plan_outline;
 pub mod program;
 pub mod progression;
 pub mod recommend;
