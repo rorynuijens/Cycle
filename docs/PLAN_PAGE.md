@@ -123,7 +123,7 @@ Each step is its own commit, and the app works after each.
    load and session state; and a new plan's shape from the training profile. Tests: week edges, 1
    and 96 weeks, a week with no sessions, sessions outside the training days, an event week, time
    off over a whole week.
-4. **Split `coaching/plan.rs`,** moving code only: status and suggestion, missed and changed
+4. **Split `coaching/plan.rs`. Done:** it is now `coaching/plan/`. Moving code only: status and suggestion, missed and changed
    sessions, ending and clearing up, the next block, the AI rebuild. The tests move with their code
    and pass unchanged.
 5. **Take out the Today card,** and `suggestion.rs` with it. First a test that the brief's verdict
