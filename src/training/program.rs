@@ -918,8 +918,13 @@ pub fn suggest(
     }]
 }
 
-/// A session of `category` with less load than `target`, or of the nearest category further
-/// down when that one has none.
+/// The most load an eased session may carry, as a share of the one it replaces (rider,
+/// 2027-01-01). One point less used to do, and left form, fatigue and fitness where the
+/// original would have.
+const EASED_LOAD: f32 = 0.8;
+
+/// A session of `category` light enough beside `target` to count as easier, or of the nearest
+/// category further down when that one has none.
 ///
 /// A lower category alone is not easier: 55 minutes of sweet spot can carry more load than
 /// 55 minutes of threshold with long rests, and would leave a tired rider more tired.
@@ -931,7 +936,7 @@ fn pick_lighter<'a>(
 ) -> Option<&'a Workout> {
     let lighter: Vec<Workout> = library
         .iter()
-        .filter(|w| w.tss < target.tss)
+        .filter(|w| w.tss <= target.tss * EASED_LOAD)
         .cloned()
         .collect();
     let id = std::iter::successors(category, |&c| ease(c))
@@ -1081,7 +1086,8 @@ mod tests {
             name: format!("{} {}", cat.label(), duration_secs / 60),
             description: String::new(),
             duration_secs,
-            tss: 50.0,
+            // Light enough to ease a `session` to.
+            tss: 45.0,
             category: cat,
             segments: vec![Segment::steady(duration_secs, 60.0, "Ride")],
         }
@@ -2054,7 +2060,7 @@ mod tests {
     }
 
     #[test]
-    fn should_ease_only_to_a_session_with_less_load() {
+    fn should_ease_only_to_a_session_with_a_fifth_less_load() {
         use WorkoutCategory::*;
         let today = date(2026, 8, 12);
         let of = |id, category, minutes: u32, tss| Workout {
@@ -2062,7 +2068,7 @@ mod tests {
             ..workout(id, category, minutes * 60)
         };
         let mut planned = session(1, today, Threshold, false);
-        planned.tss = 46.0;
+        planned.tss = 50.0;
         planned.duration_secs = 55 * 60;
         let s = status(&program(12), &[planned], today);
         let eased_to = |library: &[Workout], verdict| {
@@ -2070,14 +2076,14 @@ mod tests {
                 .first()
                 .map(|a| a.to_workout_id)
         };
-        // Sweet spot of the same length carries more load than this threshold session, and
-        // the same load is no easier either.
+        // Sweet spot of the same length carries more load than this threshold session, and a
+        // point under the line is as good as no easier. Exactly a fifth less will do.
         let mut library = vec![
-            of(1, SweetSpot, 55, 49.0),
-            of(2, SweetSpot, 50, 46.0),
+            of(1, SweetSpot, 55, 53.0),
+            of(2, SweetSpot, 50, 41.0),
             of(3, SweetSpot, 45, 40.0),
             of(4, Tempo, 55, 38.0),
-            of(5, Recovery, 30, 46.0),
+            of(5, Recovery, 30, 41.0),
         ];
         assert_eq!(eased_to(&library, CoachVerdict::Ease), Some(3));
         // With no lighter sweet spot, the next step down that has something lighter.

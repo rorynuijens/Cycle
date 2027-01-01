@@ -229,7 +229,14 @@ impl DashboardPage {
                 root: gtk::Box::new(gtk::Orientation::Vertical, 0),
                 api_banner: ApiKeyBanner::new("Add an API key to get your morning brief"),
                 views: gtk::Stack::builder().vhomogeneous(false).build(),
-                form: FormSection::new(),
+                form: FormSection::new({
+                    let page = page.clone();
+                    move |picked| {
+                        if let Some(page) = page.upgrade() {
+                            page.today.look_at(picked);
+                        }
+                    }
+                }),
                 recovery_section,
                 recovery: RecoveryCheck::new(),
                 recovery_caption,
@@ -422,6 +429,8 @@ impl DashboardPage {
             "Grey band: within 5% of your average."
         });
         self.today.set(day, choice.as_ref(), ftp);
+        // A reload can leave the rider's pick where it was.
+        self.today.look_at(self.form.picked());
 
         self.history.set(
             compute_pmc_series(

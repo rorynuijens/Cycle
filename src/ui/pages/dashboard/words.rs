@@ -182,6 +182,7 @@ mod tests {
             source,
             first: Session::Ride(Workout::sample_threshold()),
             compare: vec![],
+            planned: None,
             adjustment: reason.map(|reason| Adjustment {
                 entry_id: 1,
                 date: NaiveDate::from_ymd_opt(2026, 8, 12).expect("hardcoded valid date"),

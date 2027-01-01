@@ -63,6 +63,30 @@ impl Action {
     }
 }
 
+/// What the button that starts the ride says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StartAs {
+    Start,
+    /// The rider overrules what was suggested. Nothing changes on the calendar.
+    Planned,
+}
+
+impl StartAs {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Start => "Start",
+            Self::Planned => "Do As Planned",
+        }
+    }
+
+    fn tooltip(self) -> &'static str {
+        match self {
+            Self::Start => "Start this workout now",
+            Self::Planned => "Start the planned workout now, instead of the suggestion",
+        }
+    }
+}
+
 /// What the card shows, decided without a widget in sight.
 #[derive(Debug, Clone)]
 struct Card {
@@ -71,6 +95,8 @@ struct Card {
     workout: Option<Workout>,
     done: bool,
     action: Option<Action>,
+    start: StartAs,
+    source: Option<Source>,
 }
 
 /// Length, load and kind, as on the other pages.
@@ -89,7 +115,22 @@ fn meta(w: &Workout) -> String {
     text
 }
 
-fn card(day: &DayData, choice: Option<&Choice>) -> Card {
+/// The card for the session picked at the top of the page. Only today's own workout takes the
+/// card over from the session offered first; the others are there to compare with.
+fn card(day: &DayData, choice: Option<&Choice>, picked: usize) -> Card {
+    if let Some(workout) = choice.and_then(|c| c.as_planned(picked)) {
+        return Card {
+            title: workout.name.clone(),
+            detail: meta(workout),
+            workout: Some(workout.clone()),
+            done: false,
+            action: None,
+            start: StartAs::Planned,
+            source: Some(Source::Planned),
+        };
+    }
+    let source = choice.map(|c| c.source);
+    let start = StartAs::Start;
     let planned = day.entry.as_ref().filter(|e| !e.completed);
     let Some(choice) = choice else {
         return match day.entry.as_ref().filter(|e| e.completed) {
@@ -99,6 +140,8 @@ fn card(day: &DayData, choice: Option<&Choice>) -> Card {
                 workout: Some(entry.workout.clone()),
                 done: true,
                 action: None,
+                start,
+                source,
             },
             None => Card {
                 title: "Done for today".into(),
@@ -106,6 +149,8 @@ fn card(day: &DayData, choice: Option<&Choice>) -> Card {
                 workout: None,
                 done: true,
                 action: None,
+                start,
+                source,
             },
         };
     };
@@ -129,6 +174,8 @@ fn card(day: &DayData, choice: Option<&Choice>) -> Card {
                 }
                 (None, _) => None,
             },
+            start,
+            source,
         },
         Session::Rest => Card {
             title: "Rest".into(),
@@ -149,6 +196,8 @@ fn card(day: &DayData, choice: Option<&Choice>) -> Card {
                 }),
                 _ => Some(Action::OpenCalendar),
             },
+            start,
+            source,
         },
     }
 }
@@ -163,6 +212,8 @@ pub struct TodayCard {
     action_btn: gtk::Button,
     start_btn: gtk::Button,
     shown: RefCell<Option<Card>>,
+    /// The card for the first session, and for the one that [`Choice::as_planned`] may hold.
+    cards: RefCell<Option<[Card; 2]>>,
 }
 
 impl TodayCard {
@@ -217,10 +268,8 @@ impl TodayCard {
             .valign(gtk::Align::Center)
             .build();
         let start_btn = gtk::Button::builder()
-            .label("Start")
             .css_classes(["suggested-action", "pill"])
             .valign(gtk::Align::Center)
-            .tooltip_text("Start this workout now")
             .build();
 
         let row = gtk::Box::builder().spacing(12).build();
@@ -243,6 +292,7 @@ impl TodayCard {
             action_btn,
             start_btn,
             shown: RefCell::new(None),
+            cards: RefCell::new(None),
         });
         // Weak in both: the card owns the buttons. Each clones what it needs out of the cell
         // first, because what it calls redraws this card.
@@ -273,15 +323,32 @@ impl TodayCard {
         &self.root
     }
 
+    /// Show today, with the session offered first.
     pub fn set(&self, day: &DayData, choice: Option<&Choice>, ftp_watts: u32) {
-        let next = card(day, choice);
-        let source = choice.map(|c| c.source);
-        self.source.set_label(source.map_or("", |s| s.label()));
+        self.graph.set_ftp(ftp_watts);
+        *self.cards.borrow_mut() = Some([0, 1].map(|picked| card(day, choice, picked)));
+        self.look_at(0);
+    }
+
+    /// Follow the rider to the session picked at the top of the page, counted as
+    /// [`Choice::as_planned`] does.
+    pub fn look_at(&self, picked: usize) {
+        let next = self
+            .cards
+            .borrow()
+            .as_ref()
+            .map(|cards| cards[usize::from(picked == 1)].clone());
+        if let Some(next) = next {
+            self.show(next);
+        }
+    }
+
+    fn show(&self, next: Card) {
+        self.source.set_label(next.source.map_or("", |s| s.label()));
         self.source
-            .set_css_classes(super::form::source_classes(source));
+            .set_css_classes(super::form::source_classes(next.source));
         self.graph.widget().set_visible(next.workout.is_some());
         if let Some(workout) = &next.workout {
-            self.graph.set_ftp(ftp_watts);
             self.graph.set_workout(workout);
         }
         self.title.set_label(&next.title);
@@ -289,6 +356,8 @@ impl TodayCard {
         self.done.set_visible(next.done);
         self.start_btn
             .set_visible(next.workout.is_some() && !next.done);
+        self.start_btn.set_label(next.start.label());
+        self.start_btn.set_tooltip_text(Some(next.start.tooltip()));
         self.action_btn.set_visible(next.action.is_some());
         self.action_btn.set_sensitive(true);
         if let Some(action) = &next.action {
@@ -346,9 +415,49 @@ mod tests {
     }
 
     async fn shown(pool: &SqlitePool) -> Card {
+        looking_at(pool, 0).await
+    }
+
+    async fn looking_at(pool: &SqlitePool, picked: usize) -> Card {
         let date = DAY.parse::<NaiveDate>().unwrap();
         let day = load_day(pool, date).await.unwrap();
-        card(&day, day.choice(250).as_ref())
+        card(&day, day.choice(250).as_ref(), picked)
+    }
+
+    #[tokio::test]
+    async fn should_offer_the_planned_workout_while_the_rider_looks_at_it() {
+        let (pool, _, hard) = pool().await;
+        db::schedule_workout(&pool, hard, DAY, None).await.unwrap();
+        for (verdict, pick, first) in [
+            (CoachVerdict::Rest, None, "Rest"),
+            (CoachVerdict::Ease, Some("Easy"), "Easy"),
+        ] {
+            say(&pool, verdict, pick).await;
+            let card = looking_at(&pool, 1).await;
+            assert_eq!(
+                (card.title.as_str(), card.start),
+                ("Hard", StartAs::Planned)
+            );
+            assert_eq!((card.action, card.source), (None, Some(Source::Planned)));
+            assert_eq!(card.workout.map(|w| w.id), Some(hard));
+            // Back at the first, and at rest when that is a comparison, nothing has changed.
+            for picked in [0, 2] {
+                let card = looking_at(&pool, picked).await;
+                assert_eq!((card.title.as_str(), card.start), (first, StartAs::Start));
+                assert_eq!(card.source, Some(Source::Coach));
+            }
+        }
+    }
+
+    /// Only to compare with: it was never planned, so the card keeps to the first session.
+    #[tokio::test]
+    async fn should_leave_the_card_alone_for_a_workout_nobody_planned() {
+        let (pool, easy, _) = pool().await;
+        db::schedule_workout(&pool, easy, DAY, None).await.unwrap();
+        for picked in 0..3 {
+            let card = looking_at(&pool, picked).await;
+            assert_eq!((card.title.as_str(), card.start), ("Easy", StartAs::Start));
+        }
     }
 
     #[tokio::test]

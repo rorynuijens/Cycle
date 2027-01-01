@@ -261,3 +261,95 @@ fn dashboard_dialog_screenshots() {
         }
     }
 }
+
+/// The comparison with the planned workout is the rider's way to keep to the plan.
+#[test]
+#[ignore = "needs a display"]
+fn should_start_the_planned_workout_from_the_comparison() {
+    use crate::ui::leak_tests::{collect, run_for};
+    let wait = || run_for(std::time::Duration::from_millis(600));
+    start();
+    let rt = tokio::runtime::Runtime::new().expect("a tokio runtime");
+    let today = Local::now().date_naive();
+    for (dark, mode) in [(false, "light"), (true, "dark")] {
+        theme(dark);
+        for name in ["program", "rest"] {
+            let pool = rt.block_on(situation(name, today));
+            let planned = rt.block_on(workout(&pool, false));
+            let athlete = Rc::new(RefCell::new(AthleteProfile::default()));
+            let store = BriefStore::new(
+                pool.clone(),
+                rt.handle().clone(),
+                Rc::clone(&athlete),
+                Rc::new(|_| {}),
+            );
+            let started = Rc::new(RefCell::new(Vec::new()));
+            let page = DashboardPage::new(
+                pool.clone(),
+                rt.handle().clone(),
+                athlete,
+                Links {
+                    on_start: Rc::new({
+                        let started = Rc::clone(&started);
+                        move |w| started.borrow_mut().push(w.name)
+                    }),
+                    on_open_calendar: Rc::new(|| {}),
+                    on_go_to_coaching: Rc::new(|| {}),
+                    on_toast: Rc::new(|_| {}),
+                    riding: Rc::new(|| false),
+                },
+                &store,
+            );
+            store.start();
+            let window = adw::Window::builder().content(page.widget()).build();
+            window.set_default_size(730, 1100);
+            window.present();
+            wait();
+            // The visible buttons by what they say, toggles apart from the rest.
+            let button = |label: &str, toggle: bool| {
+                let mut all = Vec::new();
+                collect(page.widget().upcast_ref(), &mut all);
+                all.iter()
+                    .filter_map(glib::WeakRef::upgrade)
+                    .filter_map(|w| w.downcast::<gtk::Button>().ok())
+                    .find(|b| {
+                        b.is_mapped()
+                            && b.is::<gtk::ToggleButton>() == toggle
+                            && b.label().as_deref() == Some(label)
+                    })
+            };
+            assert!(button("Do As Planned", false).is_none(), "{name}");
+            let compared = button(&planned.name, true).expect("the planned workout to compare");
+            compared.emit_clicked();
+            wait();
+            assert!(button("Start", false).is_none(), "{name}");
+            assert!(button("Update Plan", false).is_none(), "{name}");
+            // A reload in the background leaves the rider where they were.
+            page.reload();
+            wait();
+            let go = button("Do As Planned", false).expect("the rider's own say");
+            go.emit_clicked();
+            assert!(started.borrow().iter().eq([&planned.name]), "{name}");
+            let entry = rt
+                .block_on(db::load_today_entry(&pool, &today.to_string()))
+                .unwrap()
+                .expect("still on the calendar");
+            assert_eq!((entry.workout.id, entry.completed), (planned.id, false));
+
+            if let Some(rest) = button("Rest", true) {
+                rest.emit_clicked();
+                wait();
+                assert!(button("Do As Planned", false).is_none(), "{name}");
+            }
+            compared.emit_clicked();
+            wait();
+            // Last: it closes the window.
+            shoot(
+                &window,
+                730,
+                1100,
+                &format!("dash-as-planned-{name}-{mode}"),
+            );
+        }
+    }
+}

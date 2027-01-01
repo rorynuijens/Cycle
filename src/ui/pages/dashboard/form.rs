@@ -57,10 +57,13 @@ pub struct FormSection {
     tonight: [gtk::Label; 3],
     closing: gtk::Label,
     shown: RefCell<Shown>,
+    on_pick: Box<dyn Fn(usize)>,
 }
 
 impl FormSection {
-    pub fn new() -> Rc<Self> {
+    /// `on_pick` is told which session the rider looks at: 0 is the first, and the comparisons
+    /// follow. [`Self::set`] does not report what it leaves picked; ask [`Self::picked`].
+    pub fn new(on_pick: impl Fn(usize) + 'static) -> Rc<Self> {
         let label = |classes: &[&str]| {
             gtk::Label::builder()
                 .css_classes(classes)
@@ -189,6 +192,7 @@ impl FormSection {
             tonight,
             closing,
             shown: RefCell::default(),
+            on_pick: Box::new(on_pick),
         });
         for (i, button) in section.buttons.iter().enumerate() {
             button.connect_toggled(glib::clone!(
@@ -198,6 +202,7 @@ impl FormSection {
                 move |button| {
                     if button.is_active() {
                         section.show(i);
+                        (section.on_pick)(i);
                     }
                 }
             ));
@@ -264,8 +269,15 @@ impl FormSection {
         if !same {
             self.buttons[0].set_active(true);
         }
-        let picked = self.buttons.iter().position(|b| b.is_active());
-        self.show(picked.unwrap_or_default());
+        self.show(self.picked());
+    }
+
+    /// The session the rider is looking at.
+    pub fn picked(&self) -> usize {
+        self.buttons
+            .iter()
+            .position(|b| b.is_active())
+            .unwrap_or_default()
     }
 
     /// Project the day with the session of button `index`.

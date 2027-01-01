@@ -28,7 +28,8 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
   Dashboard and Fitness, the same day, after the rider's review in the app.
   0.29.1, the Plan page in place of Coaching, on 2027-01-01, after the rider's review in
   the app.
-- **Next:** 0.30.0, spin-down and FIT/TCX course import.
+- **Next:** 0.29.2, Do As Planned and a suggestion that is really easier. Then 0.30.0,
+  spin-down and FIT/TCX course import.
 - **Hardware:** the Van Rysel D500 arrived on 2026-12-16 and is the live trainer, over
   Bluetooth. See [decisions/hardware.md](decisions/hardware.md).
 
@@ -52,6 +53,7 @@ The rider accepted this schedule on 2026-11-06. 0.26.0's contents were settled o
 | 0.28.0 | 15 Jan 2027 | Sounds of passing animals, with distance, pan and Doppler; wind that follows riding speed; the FTP check-in says what it is waiting for (rider, 2026-12-26) (**shipped** 31 Dec) |
 | 0.29.0 | 15 Jan 2027 | One Dashboard: form in the centre, what each session does to it, the coach's pick, and the Fitness page folded in (rider, 2026-12-31) (**shipped** 31 Dec). The number was free: its first contents went into 0.27.0 |
 | 0.29.1 | 15 Jan 2027 | The Plan page in place of Coaching: the whole plan as a sheet, a builder with a live outline, and "plan" for "program" everywhere (rider, 2026-12-31) (**shipped** 1 Jan) |
+| 0.29.2 | after 0.29.1 | Do As Planned: start the original workout from the Dashboard when something else is suggested; an easier suggestion that really lowers the load (rider, 2027-01-01) |
 | 0.30.0 | 22 Jan 2027 | Spin-down (1c), FIT/TCX course import (3d); power match (1d) dropped (rider, 2026-12-17) |
 | 0.31.0 | 29 Jan 2027 | W′ balance |
 | 0.32.0 | 5 Feb 2027 | Route generator |

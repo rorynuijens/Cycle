@@ -57,7 +57,10 @@ session and the coach says only whether and how hard is unchanged.
   the coach said ease; the sentence under the headline then says what the coach thought.
 - Accepting one goes through `calendar::actions::apply_easing`, as on the Calendar and
   Coaching pages. Its toast says "Eased to" for a harder session too: fix that with it.
-- Comparing changes the projection only. Start always begins the first button's workout.
+- Comparing changes the projection only, with one exception (rider, 2027-01-01, 0.29.2): while
+  today's own planned workout is the one compared, the Today card shows it, with Do As Planned
+  in Start's place. That starts it at once and leaves the calendar as it is. It is there for an
+  easier suggestion, a harder one, and when the coach says rest.
 - A workout only on the calendar, with no program, is "Planned today" unless the coach swaps it.
 - Days the table does not cover: a program's rest day (Rest first, nothing prescribed), time
   off, a recovery week, no plan and no word from the coach (Rest first, labelled "Nothing

@@ -54,6 +54,14 @@ pub enum Source {
     NothingPlanned,
 }
 
+impl Choice {
+    /// Today's own workout, when that is what button `index` stands for: 0 is the session
+    /// offered first, and the comparisons follow.
+    pub fn as_planned(&self, index: usize) -> Option<&Workout> {
+        self.planned.as_ref().filter(|_| index == 1)
+    }
+}
+
 impl Source {
     pub fn label(&self) -> &'static str {
         match self {
@@ -73,6 +81,9 @@ pub struct Choice {
     pub source: Source,
     pub first: Session,
     pub compare: Vec<Session>,
+    /// Today's own workout, when `first` is something else. It leads `compare`, and the rider
+    /// may still choose it.
+    pub planned: Option<Workout>,
     /// The change to the program that riding `first` asks for. Always `Some` when `source`
     /// is [`Source::Suggested`], and never otherwise.
     pub adjustment: Option<Adjustment>,
@@ -130,6 +141,7 @@ pub fn choose(today: &Today) -> Option<Choice> {
             source: Source::Coach,
             first: Session::Rest,
             compare: ride(planned.or_else(|| easy(today.library, COMPARISON_SECS))),
+            planned: planned.cloned(),
             adjustment: None,
         });
     }
@@ -146,6 +158,7 @@ pub fn choose(today: &Today) -> Option<Choice> {
                 source: Source::Suggested,
                 first: Session::Ride(workout.clone()),
                 compare,
+                planned: planned.cloned(),
                 adjustment: Some(adjustment.clone()),
             });
         }
@@ -166,6 +179,7 @@ pub fn choose(today: &Today) -> Option<Choice> {
             source: Source::Coach,
             first: Session::Ride(workout.clone()),
             compare,
+            planned: planned.cloned(),
             adjustment: None,
         });
     }
@@ -177,6 +191,7 @@ pub fn choose(today: &Today) -> Option<Choice> {
             source: Source::Planned,
             first: Session::Ride(workout.clone()),
             compare,
+            planned: None,
             adjustment: None,
         });
     }
@@ -190,6 +205,7 @@ pub fn choose(today: &Today) -> Option<Choice> {
         source: Source::NothingPlanned,
         first: Session::Rest,
         compare,
+        planned: None,
         adjustment: None,
     })
 }
@@ -200,6 +216,7 @@ fn just_rest(source: Source) -> Choice {
         source,
         first: Session::Rest,
         compare: Vec::new(),
+        planned: None,
         adjustment: None,
     }
 }
@@ -357,6 +374,10 @@ mod tests {
             choice.source == Source::Suggested,
             "only a suggestion changes the program"
         );
+        if let Some(planned) = &choice.planned {
+            assert_eq!(choice.compare[0].name(), planned.name);
+            assert_ne!(choice.first.name(), planned.name);
+        }
         let compare: Vec<&str> = choice.compare.iter().map(Session::name).collect();
         format!(
             "{}: {} | {}",
@@ -404,6 +425,50 @@ mod tests {
         // Naming what is already planned is agreeing with it.
         today.planned = Some(named(&lib, "Easy"));
         assert_eq!(read(&today), "Planned today: Easy | Rest, Threshold");
+    }
+
+    #[test]
+    fn should_let_the_rider_keep_to_the_plan_only_when_something_else_comes_first() {
+        let lib = library();
+        let own = |today: &Today| {
+            let choice = choose(today).expect("something to choose");
+            (0..3)
+                .map(|i| choice.as_planned(i).map(|w| w.name.clone()))
+                .collect::<Vec<_>>()
+        };
+        let hard = named(&lib, "Threshold");
+        let kept = vec![None, Some("Threshold".to_string()), None];
+        // The coach says rest, or names another workout.
+        let mut today = Today {
+            planned: Some(hard),
+            coach: says(CoachVerdict::Rest),
+            ..empty(&lib)
+        };
+        assert_eq!(own(&today), kept);
+        today.coach = Some(Coach {
+            verdict: CoachVerdict::Ease,
+            recommended: Some(named(&lib, "Easy")),
+        });
+        assert_eq!(own(&today), kept);
+        // It is first already.
+        today.coach = None;
+        assert_eq!(own(&today), vec![None; 3]);
+        // Rest, with an easy hour to compare that nobody planned.
+        today.planned = None;
+        today.coach = says(CoachVerdict::Rest);
+        assert_eq!(own(&today), vec![None; 3]);
+
+        // The program moved it, down or up.
+        for (from, to) in [("Threshold", "Sweet Spot"), ("Easy", "Tempo")] {
+            let (from, to) = (named(&lib, from), named(&lib, to));
+            let status = program_with(from, day(), false);
+            let moved = [move_to(from, to, 70)];
+            let today = Today {
+                program: Some((&status, &moved)),
+                ..empty(&lib)
+            };
+            assert_eq!(own(&today), vec![None, Some(from.name.clone()), None]);
+        }
     }
 
     #[test]
