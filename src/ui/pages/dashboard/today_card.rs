@@ -57,7 +57,7 @@ impl Action {
                 a.from_name, a.to_name
             ),
             Self::Remove { .. } => "Take today’s workout off the calendar".into(),
-            Self::SeePlan => "Open your program".into(),
+            Self::SeePlan => "Open your plan".into(),
             Self::OpenCalendar => "Open the calendar to plan a workout".into(),
         }
     }
@@ -135,7 +135,7 @@ fn card(day: &DayData, choice: Option<&Choice>) -> Card {
             detail: match (choice.source, planned) {
                 (Source::Coach, Some(e)) => format!("{} is planned for today.", e.workout.name),
                 (Source::NothingPlanned, _) => "Nothing is planned for today.".into(),
-                (Source::RestDay, _) => "Your program has nothing on today.".into(),
+                (Source::RestDay, _) => "Your plan has nothing on today.".into(),
                 (Source::TimeOff, _) => "Today is marked as time off.".into(),
                 _ => "No ride today.".into(),
             },

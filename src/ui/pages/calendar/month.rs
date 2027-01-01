@@ -417,7 +417,7 @@ impl MonthCellItem {
         }
         if let Some(s) = &self.mark.suggestion {
             text.push_str(&format!(
-                "\nYour program suggests {} this to {}",
+                "\nYour plan suggests {} this to {}",
                 if s.harder { "stepping up" } else { "easing" },
                 s.to_name
             ));

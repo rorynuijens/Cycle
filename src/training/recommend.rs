@@ -148,8 +148,7 @@ pub fn workout_fit(workout: &Workout, ctl: f64, tsb: f64, goals: &[String]) -> W
     WorkoutFit {
         recommended: false,
         form_text,
-        rationale: "Add a training goal in the Coaching tab to get targeted recommendations."
-            .into(),
+        rationale: "Add a training goal on the Plan page to get targeted recommendations.".into(),
     }
 }
 

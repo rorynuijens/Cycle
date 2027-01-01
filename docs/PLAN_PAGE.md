@@ -135,7 +135,7 @@ Each step is its own commit, and the app works after each.
    `calendar/opener.rs`, which loads the day for the plan page and opens the same dialog.
 8. **The builder and the draft. Done.** The outline first, then the build, then the draft on the sheet
    from step 6. Then delete the wizard.
-9. **Name, place and words.** Sidebar order and icon, page title, the Calendar banner's button, the
+9. **Name, place and words. Done,** except the README, which is step 13. Sidebar order and icon, page title, the Calendar banner's button, the
    tooltips, and the strings above. The page's internal name stays `coaching`.
 10. **Leak checks** in `leak_tests.rs`: 20 reloads of the page, and the builder opened and closed.
 11. **Screenshots.** `ui-reviewer` in light and dark at 936 and 1400 px. The harness finds sidebar

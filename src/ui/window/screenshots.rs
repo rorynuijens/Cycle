@@ -291,7 +291,7 @@ fn readme_screenshots() {
             .is_none_or(|o| o.split(',').any(|n| n == name))
     };
 
-    for (i, name) in ["dashboard", "calendar", "library", "coaching", "devices"]
+    for (i, name) in ["dashboard", "coaching", "calendar", "library", "devices"]
         .iter()
         .enumerate()
     {
@@ -387,7 +387,7 @@ fn readme_screenshots() {
     // A route: its preview, then the ride.
     let route = std::env::var("CYCLE_SHOTS_ROUTE").unwrap_or_else(|_| "Monaco".into());
     if wanted("route") {
-        go(&list, 2);
+        go(&list, 3);
         rig.ride(2000);
         let row = descendants(&root)
             .into_iter()

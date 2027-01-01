@@ -19,7 +19,7 @@ const AI_WELLNESS_DAYS: u32 = 7;
 /// would lose, not for planning against.
 const TIME_OFF_LOOKAHEAD_DAYS: i64 = 120;
 
-/// Everything the "Your Program" card needs to describe the plan and work out
+/// Everything the plan card needs to describe the plan and work out
 /// whether anything should change about it.
 pub struct PlanData {
     /// `None` when the rider is not following a program.

@@ -44,10 +44,10 @@ pub struct EntryMark {
 }
 
 impl EntryMark {
-    /// "Part of your program · week 2 of 4"
+    /// "Part of your plan · week 2 of 4"
     pub fn program_text(&self) -> Option<String> {
         self.program_week
-            .map(|(week, total)| format!("Part of your program · week {week} of {total}"))
+            .map(|(week, total)| format!("Part of your plan · week {week} of {total}"))
     }
 
     /// The workout one Undo puts back — the rung below, or the origin when
@@ -73,7 +73,7 @@ impl EntryMark {
             Some(target) if Some(target) != self.adjusted_from.as_deref() => {
                 format!("Undo goes back to {target}")
             }
-            _ => "Adjusted by your program".to_string(),
+            _ => "Adjusted by your plan".to_string(),
         }
     }
 }
@@ -216,7 +216,7 @@ mod tests {
         assert_eq!(mark.program_week, Some((2, 8)));
         assert_eq!(
             mark.program_text().as_deref(),
-            Some("Part of your program · week 2 of 8")
+            Some("Part of your plan · week 2 of 8")
         );
     }
 
@@ -325,7 +325,7 @@ mod tests {
             previous_step_name: Some("Threshold 2x20".into()),
             ..EntryMark::default()
         };
-        assert_eq!(mark.undo_title(), "Adjusted by your program");
+        assert_eq!(mark.undo_title(), "Adjusted by your plan");
     }
 
     #[test]
@@ -337,16 +337,13 @@ mod tests {
             ..EntryMark::default()
         };
         assert_eq!(mark.undo_target(), Some("Threshold 2x20"));
-        assert_eq!(mark.undo_title(), "Adjusted by your program");
+        assert_eq!(mark.undo_title(), "Adjusted by your plan");
     }
 
     #[test]
     fn should_name_nothing_when_it_can_name_nothing() {
         assert_eq!(EntryMark::default().undo_target(), None);
-        assert_eq!(
-            EntryMark::default().undo_title(),
-            "Adjusted by your program"
-        );
+        assert_eq!(EntryMark::default().undo_title(), "Adjusted by your plan");
     }
 
     #[test]

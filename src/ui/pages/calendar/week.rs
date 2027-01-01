@@ -557,7 +557,7 @@ pub fn build_week_view(
                                 .css_classes(["warning"])
                                 .build();
                             icon.update_property(&[gtk::accessible::Property::Label(
-                                "Your program suggests easing this session",
+                                "Your plan suggests easing this session",
                             )]);
                             row.add_prefix(&icon);
 

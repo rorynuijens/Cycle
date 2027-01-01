@@ -222,8 +222,8 @@ impl CalendarPage {
 
         // ── Empty-state coaching banner ──────────────────────────────────────
         let coaching_banner = adw::Banner::builder()
-            .title("No upcoming workouts — build a training plan to fill your calendar")
-            .button_label("Coaching")
+            .title("No upcoming workouts. Build a plan to fill your calendar.")
+            .button_label("Go to Plan")
             .revealed(false)
             .build();
         {

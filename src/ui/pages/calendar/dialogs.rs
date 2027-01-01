@@ -25,7 +25,7 @@ use super::opener::{RiddenDay, SessionOpener};
 fn dress_done_row(row: &adw::ActionRow, icon: &gtk::Image, btn: &gtk::Button, done: bool) {
     row.set_title(if done { "Marked done" } else { "Not done yet" });
     row.set_subtitle(if done {
-        "This session counts towards your program."
+        "This session counts towards your plan."
     } else {
         "Rode this away from the app? Mark it done here."
     });
@@ -962,7 +962,7 @@ pub(super) fn show_workout_detail_dialog(
         .css_classes(["warning"])
         .build();
     apply_icon.update_property(&[gtk::accessible::Property::Label(
-        "Your program suggests easing this session",
+        "Your plan suggests easing this session",
     )]);
     apply_row.add_prefix(&apply_icon);
     let apply_btn = gtk::Button::builder()

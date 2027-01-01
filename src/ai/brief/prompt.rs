@@ -360,19 +360,19 @@ fn format_week_tss(week_tss: &[f32]) -> String {
 fn describe_plan(plan: &TodayPlan) -> String {
     match plan {
         TodayPlan::Programmed(w) => format!(
-            "{} ({}, {} min, TSS {:.0}) — scheduled by the athlete's training program.",
+            "{} ({}, {} min, TSS {:.0}) — scheduled by the athlete's training plan.",
             w.name, w.category, w.duration_mins, w.tss
         ),
         TodayPlan::ProgramRestDay => {
-            "Nothing scheduled. The athlete is following a training program, and it \
-             planned no session for today — this is a planned rest day, not a gap."
+            "Nothing scheduled. The athlete is following a training plan, and it \
+             has no session for today — this is a planned rest day, not a gap."
                 .to_string()
         }
         TodayPlan::Scheduled(w) => format!(
-            "{} ({}, {} min, TSS {:.0}) — on the calendar; no training program is running.",
+            "{} ({}, {} min, TSS {:.0}) — on the calendar; no training plan is running.",
             w.name, w.category, w.duration_mins, w.tss
         ),
-        TodayPlan::Open => "Nothing scheduled, and no training program is running.".to_string(),
+        TodayPlan::Open => "Nothing scheduled, and no training plan is running.".to_string(),
     }
 }
 
@@ -381,28 +381,28 @@ fn describe_plan(plan: &TodayPlan) -> String {
 fn session_instructions(plan: &TodayPlan, options: &str) -> String {
     match plan {
         TodayPlan::Programmed(w) => format!(
-            "The athlete's training program has already chosen today's session: {name}. \
-             Do NOT suggest a different workout — the program is a multi-week progression, \
-             and swapping a session out of it drops work the plan was counting on. \
+            "The athlete's training plan has already chosen today's session: {name}. \
+             Do NOT suggest a different workout — the plan is a multi-week progression, \
+             and swapping a session out of it drops work it was counting on. \
              Your job is to say whether today's rider should do it as written, do it \
              lighter, or not train at all. Explain which and why in two or three sentences.",
             name = w.name
         ),
         TodayPlan::ProgramRestDay => {
-            "The athlete's training program planned no session today. Confirm that resting \
+            "The athlete's training plan has no session today. Confirm that resting \
              is right, or note briefly if their signals suggest they could add something \
              easy. Do NOT prescribe a workout from any list."
                 .to_string()
         }
         TodayPlan::Scheduled(w) => format!(
-            "Today's calendar has {name}. No training program is running, so you may keep it \
+            "Today's calendar has {name}. No training plan is running, so you may keep it \
              or swap it for a better fit from this library:\n{options}\n\
              If you swap, name the replacement exactly as it appears above.",
             name = w.name,
             options = options
         ),
         TodayPlan::Open => format!(
-            "The day is open and no training program is running, so choose one session from \
+            "The day is open and no training plan is running, so choose one session from \
              this library — or none, if resting is the right call:\n{options}\n\
              Name it exactly as it appears above.",
             options = options
@@ -981,7 +981,7 @@ mod tests {
         c.workout_options = vec![option("Recovery Spin")];
         let prompt = build_brief_prompt(&c);
 
-        assert!(prompt.contains("planned no session today"));
+        assert!(prompt.contains("has no session today"));
         assert!(prompt.contains("Do NOT prescribe a workout"));
         assert!(!prompt.contains(MARKER_RECOMMENDED));
     }
@@ -1003,7 +1003,7 @@ mod tests {
         c.workout_options = vec![option("Recovery Spin")];
         let prompt = build_brief_prompt(&c);
 
-        assert!(prompt.contains("no training program is running"));
+        assert!(prompt.contains("no training plan is running"));
         assert!(prompt.contains(MARKER_RECOMMENDED));
     }
 

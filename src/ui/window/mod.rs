@@ -162,7 +162,7 @@ impl CycleGtkWindow {
         // ── Nav icons — bundled in the app gresource, so they always resolve
         // (see data/icons/symbolic/README.md) ─────────────────────────────────
         let calendar_icon = "calendar-symbolic";
-        let coaching_icon = "brain-augmented-symbolic";
+        let plan_icon = "plan-symbolic";
 
         // ── Non-library pages ─────────────────────────────────────────────────
         let devices_rc = Rc::new(RefCell::new(DevicesPage::new(
@@ -696,9 +696,9 @@ impl CycleGtkWindow {
         // ── Sidebar ──────────────────────────────────────────────────────────
         let nav_items = [
             ("Dashboard", "go-home-symbolic", "dashboard"),
+            ("Plan", plan_icon, "coaching"),
             ("Calendar", calendar_icon, "calendar"),
             ("Library", "folder-open-symbolic", "library"),
-            ("Coaching", coaching_icon, "coaching"),
             ("Devices", "bluetooth-symbolic", "devices"),
         ];
         let sidebar_list = chrome::build_sidebar_list(&stack, &nav_items);
@@ -716,7 +716,7 @@ impl CycleGtkWindow {
         // Also show/hide the Resume Workout button: it only appears while a
         // workout is running and the user is away from the player page.
         let content_nav_for_title = content_nav_page.clone();
-        // The Coaching page has views of its own, each with a title.
+        // The Plan page has views of its own, each with a title.
         let coaching_header = coaching_page.header().clone();
         coaching_header.set_visible(false);
         coaching_page.connect_title_changed({

@@ -187,7 +187,7 @@ impl PlanCard {
             .action_name("coaching.new-plan")
             .build();
         let empty = adw::StatusPage::builder()
-            .icon_name("brain-augmented-symbolic")
+            .icon_name("plan-symbolic")
             .child(&empty_btn)
             .visible(false)
             .build();
@@ -403,7 +403,7 @@ impl PlanCard {
         let Some(program) = data.program else {
             self.render_orphans(data.orphans);
             self.show_empty(
-                "No Plan Yet",
+                "No Plan",
                 "Answer a few questions and the coach builds a plan around your goal and the \
                  days you can train.",
                 true,

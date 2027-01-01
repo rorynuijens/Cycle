@@ -1,4 +1,4 @@
-//! The Coaching page: the plan, what it is aimed at, and the builder for a new
+//! The Plan page, called `coaching` in the code: the plan, what it is aimed at, and the builder for a new
 //! one.
 //!
 //! Three views, one pushed over the other: the plan, New Plan and the draft.
@@ -165,7 +165,7 @@ impl CoachingPage {
             .child(&clamp)
             .build();
         let plan_page = adw::NavigationPage::builder()
-            .title("Coaching")
+            .title("Plan")
             .tag("plan")
             .child(&scroll)
             .build();
@@ -308,7 +308,7 @@ impl CoachingPage {
     pub fn title(&self) -> glib::GString {
         self.nav
             .visible_page()
-            .map_or_else(|| "Coaching".into(), |page| page.title())
+            .map_or_else(|| "Plan".into(), |page| page.title())
     }
 
     /// Call `f` when another view is shown.
@@ -529,7 +529,7 @@ mod tests {
         assert_eq!(still.id, old.id);
 
         press("Use This Plan");
-        assert_eq!(page.title(), "Coaching");
+        assert_eq!(page.title(), "Plan");
         let new = rt.block_on(db::active_program(&pool)).unwrap().unwrap();
         assert_eq!(
             (new.num_weeks, new.start_monday),

@@ -93,7 +93,7 @@ fn frame(card: Rc<PlanCard>) -> adw::Window {
     let view = adw::ToolbarView::new();
     view.add_top_bar(&adw::HeaderBar::new());
     view.set_content(Some(&clamp));
-    let window = adw::Window::builder().title("Coaching").build();
+    let window = adw::Window::builder().title("Plan").build();
     window.set_content(Some(&view));
     // The card owns callbacks the window outlives; keep it alive for the shot.
     unsafe { window.set_data("plan-card", card) };

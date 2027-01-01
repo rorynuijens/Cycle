@@ -123,7 +123,7 @@ impl PlanCard {
                     let dialog = adw::AlertDialog::new(
                         Some(&leftover_heading(count)),
                         Some(&format!(
-                            "They run from {} to {} and belong to programs you have ended. \
+                            "They run from {} to {} and belong to plans you have ended. \
                              Rides you have done, earlier days, and workouts you scheduled \
                              yourself stay.",
                             first.format("%-d %B"),

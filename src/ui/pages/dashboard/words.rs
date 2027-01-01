@@ -62,7 +62,7 @@ pub fn verdict(
         return (headline, why);
     }
     if choice.source == Source::RestDay {
-        return ("Rest day", "Your program has nothing on today.".into());
+        return ("Rest day", "Your plan has nothing on today.".into());
     }
     from_the_numbers(form, signals)
 }
