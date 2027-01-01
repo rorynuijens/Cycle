@@ -8,6 +8,7 @@ mod detail;
 pub(crate) mod dialogs;
 pub(crate) mod marks;
 mod month;
+pub(crate) mod opener;
 mod week;
 
 // Test-only: renders these pages' real widgets to PNG, because GNOME denies
@@ -32,6 +33,7 @@ use crate::training::program::{plan_view, CoachVerdict};
 use crate::ui::brief_store::BriefStore;
 
 use self::marks::ProgramOverlay;
+use self::opener::SessionOpener;
 use crate::ui::ReloadFn;
 
 /// The page-wide reload, resolved at click time rather than at build time.
@@ -164,8 +166,7 @@ struct CalendarData {
     plan: Option<crate::ui::pages::coaching::data::PlanData>,
 }
 
-/// Load one visible range off the GTK main thread (CLAUDE.md §2.3), merging the
-/// four sources into a single timeline.
+/// Load one visible range off the GTK main thread (CLAUDE.md §2.3).
 async fn load_calendar_data(
     pool: &SqlitePool,
     today: &str,
@@ -174,24 +175,8 @@ async fn load_calendar_data(
     end: NaiveDate,
     ftp: u32,
 ) -> anyhow::Result<CalendarData> {
-    let start_s = start.format("%Y-%m-%d").to_string();
-    let end_s = end.format("%Y-%m-%d").to_string();
-
     let upcoming = db::count_upcoming_scheduled(pool, today).await?;
-    let cal_entries = db::load_calendar_entries_between(pool, &start_s, &end_s).await?;
-    let past_sessions = db::load_sessions_for_dates(pool, start, end).await?;
-    let icu_activities =
-        db::load_unlinked_intervals_activities_between(pool, &start_s, &end_s).await?;
-    let time_off = db::load_time_off_between(pool, &start_s, &end_s).await?;
-
-    let mut events: Vec<CalendarEvent> = Vec::new();
-    events.extend(cal_entries.into_iter().map(CalendarEvent::Scheduled));
-    events.extend(past_sessions.into_iter().map(|record| {
-        let name = record.workout_name.clone();
-        CalendarEvent::Session(record, name)
-    }));
-    events.extend(icu_activities.into_iter().map(CalendarEvent::IcuActivity));
-    events.extend(time_off.into_iter().map(CalendarEvent::TimeOff));
+    let events = opener::load_events(pool, start, end).await?;
 
     // Only pay for the program's inputs when there is a program to describe.
     let plan = match db::active_program(pool).await? {
@@ -419,8 +404,17 @@ impl CalendarPage {
         let reload_holder: Rc<RefCell<Option<ReloadFn>>> = Rc::new(RefCell::new(None));
 
         let workouts = Rc::new(workouts);
-        let on_start_workout = Rc::new(on_start_workout);
-        let on_toast = Rc::new(on_toast);
+        let opener = Rc::new(SessionOpener {
+            pool: pool.clone(),
+            rt_handle: rt_handle.clone(),
+            workouts: Rc::clone(&workouts),
+            athlete: Rc::clone(&athlete),
+            on_start_workout,
+            on_start_route,
+            on_toast: Rc::clone(&on_toast),
+            reload: Rc::clone(&reload_holder),
+            busy: Rc::default(),
+        });
 
         let reload: Rc<dyn Fn()> = {
             let dynamic = dynamic.clone();
@@ -432,8 +426,7 @@ impl CalendarPage {
             let rt_handle = rt_handle.clone();
             let reload_holder = Rc::clone(&reload_holder);
             let workouts = Rc::clone(&workouts);
-            let on_start_workout = Rc::clone(&on_start_workout);
-            let on_start_route = Rc::clone(&on_start_route);
+            let opener = Rc::clone(&opener);
             let on_toast = Rc::clone(&on_toast);
             let coaching_banner_r = coaching_banner.clone();
             let athlete = Rc::clone(&athlete);
@@ -486,8 +479,7 @@ impl CalendarPage {
                 let rt_build = rt_handle.clone();
                 let reload_holder = Rc::clone(&reload_holder);
                 let workouts = Rc::clone(&workouts);
-                let on_start_workout = Rc::clone(&on_start_workout);
-                let on_start_route_build = Rc::clone(&on_start_route);
+                let opener = Rc::clone(&opener);
                 let on_toast = Rc::clone(&on_toast);
                 let on_toast_err = Rc::clone(&on_toast);
 
@@ -570,8 +562,7 @@ impl CalendarPage {
                                 rt_build.clone(),
                                 Rc::clone(&reload_holder),
                                 Rc::clone(&workouts),
-                                Rc::clone(&on_start_workout),
-                                Rc::clone(&on_start_route_build),
+                                &opener,
                                 ftp,
                                 weight_kg,
                                 Rc::clone(&on_toast),
@@ -587,11 +578,9 @@ impl CalendarPage {
                                 rt_build.clone(),
                                 Rc::clone(&reload_holder),
                                 Rc::clone(&workouts),
-                                Rc::clone(&on_start_workout),
-                                Rc::clone(&on_start_route_build),
+                                &opener,
                                 ftp,
                                 weight_kg,
-                                Rc::clone(&on_toast),
                                 Rc::clone(&overlay),
                             ));
                         }

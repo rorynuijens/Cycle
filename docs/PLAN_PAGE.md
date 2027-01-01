@@ -131,8 +131,8 @@ Each step is its own commit, and the app works after each.
 6. **The sheet. Done.** One drawing area per week, not one per session: a plan can run to 96 weeks. The
    sessions over it are real buttons, for the keyboard and screen readers. Rows are reused on a
    reload.
-7. **Opening a session.** `show_workout_detail_dialog` takes thirteen arguments that the Calendar
-   has at hand. Give both pages one shared way to load a day and open it, not a second copy.
+7. **Opening a session. Done.** Both pages go through
+   `calendar/opener.rs`, which loads the day for the plan page and opens the same dialog.
 8. **The builder and the draft.** The outline first, then the build, then the draft on the sheet
    from step 6. Then delete the wizard.
 9. **Name, place and words.** Sidebar order and icon, page title, the Calendar banner's button, the

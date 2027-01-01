@@ -12,6 +12,7 @@ use crate::data::workout::Workout;
 use crate::ui::widgets::zone_color::{category_zone_rgb, color_stripe};
 
 use super::marks::ProgramOverlay;
+use super::opener::SessionOpener;
 use super::{reload_fn, ReloadFn};
 
 /// A small accent bullet marking an entry as part of the training program.
@@ -80,8 +81,7 @@ pub fn build_week_view(
     rt_handle: tokio::runtime::Handle,
     reload_holder: Rc<RefCell<Option<ReloadFn>>>,
     workouts: Rc<Vec<Workout>>,
-    on_start_workout: Rc<dyn Fn(Workout)>,
-    on_start_route: crate::ui::StartRouteHolder,
+    opener: &Rc<SessionOpener>,
     ftp: u32,
     weight_kg: f32,
     on_toast: Rc<dyn Fn(adw::Toast)>,
@@ -102,15 +102,7 @@ pub fn build_week_view(
         let is_past = day < today;
         // What the rider actually rode on this day. Same list for every entry
         // on the day.
-        let day_rides = crate::training::matching::rides_on(day, day_events.iter().copied(), ftp);
-        let open_ride = super::detail::ride_opener(
-            day_events,
-            pool.clone(),
-            rt_handle.clone(),
-            Rc::clone(&reload_holder),
-            ftp,
-            weight_kg,
-        );
+        let on_day = opener.day(day, day_events);
         // Plans that were ticked off by a ride recorded here: the plan and the
         // ride are one session, and the day shows them as one row.
         let closed = crate::training::matching::plans_closed_by_a_ride(day_events.iter().copied());
@@ -401,34 +393,11 @@ pub fn build_week_view(
                         btn.set_child(Some(&btn_body));
 
                         let entry_clone = (*entry).clone();
-                        let pool_d = pool.clone();
-                        let rt_d = rt_handle.clone();
-                        let workouts_d = Rc::clone(&workouts);
-                        let on_start_d = Rc::clone(&on_start_workout);
-                        let on_start_route_d = Rc::clone(&on_start_route);
-                        let rh_d = Rc::clone(&reload_holder);
-                        let toast_d = Rc::clone(&on_toast);
+                        let opener_d = Rc::clone(opener);
                         let mark_d = mark.clone();
-                        let rides_d = day_rides.clone();
-                        let open_ride_d = Rc::clone(&open_ride);
+                        let on_day = on_day.clone();
                         btn.connect_clicked(move |b| {
-                            let rh_c = Rc::clone(&rh_d);
-                            let reload_fn: Rc<dyn Fn()> = reload_fn(&rh_c);
-                            super::dialogs::show_workout_detail_dialog(
-                                b,
-                                &entry_clone,
-                                pool_d.clone(),
-                                rt_d.clone(),
-                                Rc::clone(&workouts_d),
-                                Rc::clone(&on_start_d),
-                                Rc::clone(&on_start_route_d),
-                                reload_fn,
-                                Rc::clone(&toast_d),
-                                mark_d.clone(),
-                                rides_d.clone(),
-                                Rc::clone(&open_ride_d),
-                                ftp,
-                            );
+                            opener_d.show(b, &entry_clone, mark_d.clone(), on_day.clone());
                         });
 
                         entry_row.append(&btn);

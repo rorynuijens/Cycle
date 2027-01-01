@@ -169,21 +169,12 @@ fn shoot_detail_dialog(
     while glib::MainContext::default().iteration(false) {}
 
     let start_route: crate::ui::StartRouteHolder = Rc::new(RefCell::new(None));
-    super::dialogs::show_workout_detail_dialog(
-        &host,
-        entry,
-        pool,
-        rt.handle().clone(),
-        library(),
-        Rc::new(|_| {}),
-        start_route,
-        Rc::new(|| {}),
-        Rc::new(|_| {}),
-        mark,
+    let opener = opener(pool, &rt, 211, start_route);
+    let day = super::opener::RiddenDay {
         rides,
-        Rc::new(|_, _| {}),
-        211,
-    );
+        open_ride: Rc::new(|_, _| {}),
+    };
+    super::dialogs::show_workout_detail_dialog(&host, entry, &opener, mark, day);
     while glib::MainContext::default().iteration(false) {}
 
     let dialog = find_dialog(host.upcast_ref::<gtk::Widget>()).expect("the dialog was presented");
@@ -196,8 +187,31 @@ fn shoot_detail_dialog(
     shoot(&window, 480, height, name);
 }
 
+/// An opener that starts no rides and redraws nothing.
+fn opener(
+    pool: sqlx::SqlitePool,
+    rt: &tokio::runtime::Runtime,
+    ftp_watts: u32,
+    on_start_route: crate::ui::StartRouteHolder,
+) -> Rc<super::opener::SessionOpener> {
+    Rc::new(super::opener::SessionOpener {
+        pool,
+        rt_handle: rt.handle().clone(),
+        workouts: library(),
+        athlete: Rc::new(RefCell::new(crate::data::athlete::AthleteProfile {
+            ftp_watts,
+            ..crate::data::athlete::AthleteProfile::default()
+        })),
+        on_start_workout: Rc::new(|_| {}),
+        on_start_route,
+        on_toast: Rc::new(|_| {}),
+        reload: Rc::new(RefCell::new(None)),
+        busy: Rc::default(),
+    })
+}
+
 /// The first AdwDialog anywhere under `w`.
-fn find_dialog(w: &gtk::Widget) -> Option<adw::Dialog> {
+pub(crate) fn find_dialog(w: &gtk::Widget) -> Option<adw::Dialog> {
     if let Some(d) = w.downcast_ref::<adw::Dialog>() {
         return Some(d.clone());
     }
@@ -584,6 +598,7 @@ fn shoot_week(name: &str, width: i32, height: i32) {
     });
 
     let start_route: crate::ui::StartRouteHolder = Rc::new(RefCell::new(None));
+    let opener = opener(pool.clone(), &rt, 200, start_route);
     let week = super::week::build_week_view(
         monday,
         &events,
@@ -591,8 +606,7 @@ fn shoot_week(name: &str, width: i32, height: i32) {
         rt.handle().clone(),
         Rc::new(RefCell::new(None)),
         library(),
-        Rc::new(|_| {}),
-        start_route,
+        &opener,
         200,
         72.0,
         Rc::new(|_| {}),

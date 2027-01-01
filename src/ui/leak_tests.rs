@@ -327,21 +327,19 @@ fn should_free_every_dialog_when_it_closes() {
                 adjusted_from: None,
                 previous_step_name: None,
             };
-            pages::calendar::dialogs::show_workout_detail_dialog(
-                &anchor,
-                &entry,
-                pool.clone(),
-                handle.clone(),
-                Rc::new(workouts.clone()),
-                Rc::new(|_| {}),
-                Rc::new(RefCell::new(None)),
-                Rc::clone(&nothing),
-                Rc::clone(&no_toast),
-                Default::default(),
-                Vec::new(),
-                Rc::new(|_, _| {}),
-                250,
-            );
+            let opener = pages::calendar::opener::SessionOpener {
+                pool: pool.clone(),
+                rt_handle: handle.clone(),
+                workouts: Rc::new(workouts.clone()),
+                athlete: Rc::new(RefCell::new(AthleteProfile::default())),
+                on_start_workout: Rc::new(|_| {}),
+                on_start_route: Rc::new(RefCell::new(None)),
+                on_toast: Rc::clone(&no_toast),
+                reload: Rc::new(RefCell::new(None)),
+                busy: Rc::default(),
+            };
+            let day = opener.day(today, &[]);
+            opener.show(&anchor, &entry, Default::default(), day);
         }),
     ));
     leaks.push((

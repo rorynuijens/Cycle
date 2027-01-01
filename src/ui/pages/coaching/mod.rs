@@ -28,6 +28,7 @@ pub struct CoachingPage {
 impl CoachingPage {
     /// Returns `(page, reload_fn)`. Call `reload_fn()` when the page becomes
     /// visible or after a goal changes.
+    #[allow(clippy::too_many_arguments)] // page constructor wiring, as the Calendar's
     pub fn new(
         pool: SqlitePool,
         rt_handle: tokio::runtime::Handle,
@@ -35,6 +36,8 @@ impl CoachingPage {
         workouts: Vec<Workout>,
         on_toast: Rc<dyn Fn(adw::Toast)>,
         brief_store: Rc<crate::ui::brief_store::BriefStore>,
+        on_start_workout: Rc<dyn Fn(Workout)>,
+        on_start_route: crate::ui::StartRouteHolder,
     ) -> (Self, Rc<dyn Fn()>) {
         let root = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
@@ -67,6 +70,8 @@ impl CoachingPage {
             Rc::clone(&athlete),
             Rc::clone(&workouts),
             Rc::clone(&on_toast),
+            on_start_workout,
+            on_start_route,
         );
 
         // The reconciliation: the brief's verdict reaches the plan, which is
@@ -180,7 +185,10 @@ mod tests {
 
     /// The page for a rider with a threshold session today, and a brief that
     /// says `verdict`, started the way the window starts it.
-    fn labels_after(rt: &tokio::runtime::Runtime, verdict: CoachVerdict) -> Vec<String> {
+    fn page_after(
+        rt: &tokio::runtime::Runtime,
+        verdict: CoachVerdict,
+    ) -> (SqlitePool, CoachingPage) {
         let today = Local::now().date_naive();
         let monday = today - Duration::days(today.weekday().num_days_from_monday().into());
         let iso = today.format("%Y-%m-%d").to_string();
@@ -227,19 +235,92 @@ mod tests {
             Rc::new(|_| {}),
         );
         let (page, _reload) = CoachingPage::new(
-            pool,
+            pool.clone(),
             rt.handle().clone(),
             athlete,
             library,
             Rc::new(|_| {}),
             Rc::clone(&store),
+            Rc::new(|_| {}),
+            Rc::new(RefCell::new(None)),
         );
         // After the page, as the window does, so the verdict arrives late.
         store.start();
         crate::ui::leak_tests::run_for(Wait::from_millis(800));
+        (pool, page)
+    }
+
+    fn labels_after(rt: &tokio::runtime::Runtime, verdict: CoachVerdict) -> Vec<String> {
+        let (_, page) = page_after(rt, verdict);
         let mut found = Vec::new();
         labels(page.widget().upcast_ref(), &mut found);
         found
+    }
+
+    /// The first button under `widget` with a label reading `text` in it.
+    fn button_saying(widget: &gtk::Widget, text: &str) -> Option<gtk::Button> {
+        if let Some(button) = widget.downcast_ref::<gtk::Button>() {
+            let mut said = Vec::new();
+            labels(widget, &mut said);
+            if said.iter().any(|l| l == text) {
+                return Some(button.clone());
+            }
+        }
+        let mut child = widget.first_child();
+        while let Some(c) = child {
+            if let Some(found) = button_saying(&c, text) {
+                return Some(found);
+            }
+            child = c.next_sibling();
+        }
+        None
+    }
+
+    /// A session on the sheet opens the Calendar's dialog, with the plan's
+    /// suggestion in it, and a change made there shows on the sheet.
+    #[test]
+    #[ignore = "needs a display"]
+    fn should_open_a_session_from_the_sheet_and_show_what_changed() {
+        use crate::ui::pages::calendar::screenshots::{find_dialog, start};
+        start();
+        let rt = tokio::runtime::Runtime::new().expect("a runtime for the page's reads");
+        let (pool, page) = page_after(&rt, CoachVerdict::Ease);
+        let window = adw::Window::builder().content(page.widget()).build();
+        window.present();
+
+        let session = button_saying(page.widget().upcast_ref(), "Hard One").expect("on the sheet");
+        session.emit_clicked();
+        session.emit_clicked();
+        crate::ui::leak_tests::run_for(Wait::from_millis(500));
+        let dialog = find_dialog(window.upcast_ref()).expect("the dialog opened");
+        assert_eq!(dialog.title(), "Workout Details");
+        let mut said = Vec::new();
+        labels(dialog.upcast_ref(), &mut said);
+        assert!(said.iter().any(|l| l == "Hard One"), "{said:?}");
+        assert!(
+            said.iter().any(|l| l.contains("Lighter One")),
+            "the suggestion: {said:?}"
+        );
+
+        button_saying(dialog.upcast_ref(), "Apply")
+            .expect("the suggestion's button")
+            .emit_clicked();
+        crate::ui::leak_tests::run_for(Wait::from_millis(800));
+        assert!(button_saying(page.widget().upcast_ref(), "Lighter One").is_some());
+        dialog.force_close();
+        crate::ui::leak_tests::run_for(Wait::from_millis(500));
+        assert!(
+            find_dialog(window.upcast_ref()).is_none(),
+            "two presses opened one dialog"
+        );
+
+        // Removed elsewhere while this page was open: no dialog, no crash.
+        rt.block_on(sqlx::query("DELETE FROM calendar_entries").execute(&pool))
+            .expect("the calendar is emptied");
+        session.emit_clicked();
+        crate::ui::leak_tests::run_for(Wait::from_millis(500));
+        assert!(find_dialog(window.upcast_ref()).is_none());
+        assert!(button_saying(page.widget().upcast_ref(), "Lighter One").is_none());
     }
 
     /// The page shows no brief, but the brief still has its say in the plan.

@@ -15,6 +15,7 @@ use crate::ui::widgets::workout_graph::WorkoutGraph;
 use crate::ui::widgets::zone_color::{category_zone_rgb, color_stripe};
 
 use super::marks::EntryMark;
+use super::opener::{RiddenDay, SessionOpener};
 
 /// Dress the completion row for a state, whether it is being built or redrawn.
 ///
@@ -677,22 +678,28 @@ pub fn show_time_off_dialog(
 
 // ── Workout detail dialog ─────────────────────────────────────────────────
 
-#[allow(clippy::too_many_arguments)] // dialog wiring
-pub fn show_workout_detail_dialog(
+/// The dialog for one planned session. Pages open it through
+/// [`SessionOpener`], which knows the session's day.
+pub(super) fn show_workout_detail_dialog(
     parent: &impl IsA<gtk::Widget>,
     entry: &CalendarEntry,
-    pool: SqlitePool,
-    rt_handle: tokio::runtime::Handle,
-    workouts: Rc<Vec<Workout>>,
-    on_start_workout: Rc<dyn Fn(Workout)>,
-    on_start_route: crate::ui::StartRouteHolder,
-    reload: Rc<dyn Fn()>,
-    on_toast: Rc<dyn Fn(adw::Toast)>,
+    opener: &SessionOpener,
     mark: EntryMark,
-    rides: Vec<crate::training::matching::DayRide>,
-    open_ride: super::detail::OpenRide,
-    ftp: u32,
+    day: RiddenDay,
 ) {
+    let SessionOpener {
+        pool,
+        rt_handle,
+        workouts,
+        on_start_workout,
+        on_start_route,
+        on_toast,
+        ..
+    } = opener.clone();
+    let reload = super::reload_fn(&opener.reload);
+    let ftp = opener.athlete.borrow().ftp_watts;
+    let RiddenDay { rides, open_ride } = day;
+
     let toolbar_view = adw::ToolbarView::new();
     let header = adw::HeaderBar::new();
     toolbar_view.add_top_bar(&header);

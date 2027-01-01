@@ -38,10 +38,12 @@ use crate::training::plan_outline::plan_weeks;
 use crate::training::program::{
     block_summary, mark_trained, plan_view, Adjustment, CoachVerdict, ProgramStatus,
 };
+use crate::ui::pages::calendar::{marks::ProgramOverlay, opener::SessionOpener};
 
 use super::data::{load_plan_data, PlanData};
 
 pub struct PlanCard {
+    opener: SessionOpener,
     root: gtk::Box,
     /// Offers to clear workouts that ended programs left on the calendar.
     leftover_banner: adw::Banner,
@@ -94,6 +96,8 @@ impl PlanCard {
         athlete: Rc<RefCell<AthleteProfile>>,
         workouts: Rc<Vec<Workout>>,
         on_toast: Rc<dyn Fn(adw::Toast)>,
+        on_start_workout: Rc<dyn Fn(Workout)>,
+        on_start_route: crate::ui::StartRouteHolder,
     ) -> Rc<Self> {
         let column = |spacing: i32| {
             gtk::Box::builder()
@@ -168,7 +172,20 @@ impl PlanCard {
         sheet_section.append(sheet.widget());
         root.append(&sheet_section);
 
+        let opener = SessionOpener {
+            pool: pool.clone(),
+            rt_handle: rt_handle.clone(),
+            workouts: Rc::clone(&workouts),
+            athlete: Rc::clone(&athlete),
+            on_start_workout,
+            on_start_route,
+            on_toast: Rc::clone(&on_toast),
+            reload: Rc::new(RefCell::new(None)),
+            busy: Rc::default(),
+        };
+
         let card = Rc::new(Self {
+            opener,
             root,
             leftover_banner,
             head,
@@ -202,11 +219,33 @@ impl PlanCard {
         card.connect_adopt();
         card.connect_leftovers();
         card.connect_menu();
+        card.connect_sessions();
         card
     }
 
     pub fn widget(&self) -> &gtk::Box {
         &self.root
+    }
+
+    /// Pressing a session opens the Calendar's own dialog for it, and a change
+    /// made there redraws this page.
+    fn connect_sessions(self: &Rc<Self>) {
+        // Weak, both: the card owns the sheet and the opener.
+        let card = Rc::downgrade(self);
+        *self.opener.reload.borrow_mut() = Some(Rc::new(move || {
+            if let Some(card) = card.upgrade() {
+                card.reload();
+            }
+        }));
+        let card = Rc::downgrade(self);
+        self.sheet.connect_open(move |entry_id, from| {
+            let Some(card) = card.upgrade() else { return };
+            let overlay = ProgramOverlay {
+                program: card.last_program.borrow().clone(),
+                adjustment: card.pending.borrow().first().cloned(),
+            };
+            card.opener.load_and_show(from, entry_id, overlay);
+        });
     }
 
     /// The menu's two actions. What its entries say depends on the plan, so

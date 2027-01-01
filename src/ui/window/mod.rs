@@ -464,6 +464,8 @@ impl CycleGtkWindow {
             workouts.clone(),
             toast_fn_coaching,
             Rc::clone(&brief_store),
+            Rc::clone(&on_library_start),
+            Rc::clone(&start_route_holder),
         );
 
         // Set while a route ride is under way. The route page itself is built further down.

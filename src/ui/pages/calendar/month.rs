@@ -14,6 +14,7 @@ use crate::data::workout::Workout;
 use crate::ui::widgets::zone_color::category_zone_rgb;
 
 use super::marks::{EntryMark, ProgramOverlay};
+use super::opener::SessionOpener;
 use super::{reload_fn, ReloadFn};
 
 #[allow(clippy::too_many_arguments)]
@@ -25,11 +26,9 @@ pub fn build_month_grid(
     rt_handle: tokio::runtime::Handle,
     reload_holder: Rc<RefCell<Option<ReloadFn>>>,
     workouts: Rc<Vec<Workout>>,
-    on_start_workout: Rc<dyn Fn(Workout)>,
-    on_start_route: crate::ui::StartRouteHolder,
+    opener: &Rc<SessionOpener>,
     ftp: u32,
     weight_kg: f32,
-    on_toast: Rc<dyn Fn(adw::Toast)>,
     overlay: Rc<ProgramOverlay>,
 ) -> gtk::Grid {
     // vexpand: week rows share the viewport's spare height so cells grow
@@ -116,15 +115,7 @@ pub fn build_month_grid(
         // The rides actually done on this day, shown inside whichever entry's
         // dialog is opened. Computed once per day rather than per entry: two
         // planned sessions on one day were ridden through by the same rides.
-        let day_rides = crate::training::matching::rides_on(date, day_events.iter().copied(), ftp);
-        let open_ride = super::detail::ride_opener(
-            day_events,
-            pool.clone(),
-            rt_handle.clone(),
-            Rc::clone(&reload_holder),
-            ftp,
-            weight_kg,
-        );
+        let ridden = opener.day(date, day_events);
 
         for (row_widget, item) in item_widgets.iter().zip(items.iter()) {
             let Some(entry) = item.entry.clone() else {
@@ -135,7 +126,7 @@ pub fn build_month_grid(
                     Opens::Nothing => continue,
                     Opens::Ride(id) => {
                         let id = *id;
-                        let open_ride_i = Rc::clone(&open_ride);
+                        let open_ride_i = Rc::clone(&ridden.open_ride);
                         gesture.connect_released(move |g, _, _, _| {
                             if let Some(widget) = g.widget() {
                                 open_ride_i(id, &widget);
@@ -169,33 +160,12 @@ pub fn build_month_grid(
                 continue;
             };
             let gesture = gtk::GestureClick::new();
-            let pool_i = pool.clone();
-            let rt_i = rt_handle.clone();
-            let workouts_i = Rc::clone(&workouts);
-            let on_start_i = Rc::clone(&on_start_workout);
-            let on_start_route_i = Rc::clone(&on_start_route);
-            let rh_i = Rc::clone(&reload_holder);
-            let toast_i = Rc::clone(&on_toast);
+            let opener_i = Rc::clone(opener);
             let mark = item.mark.clone();
-            let rides_i = day_rides.clone();
-            let open_ride_i = Rc::clone(&open_ride);
+            let ridden_i = ridden.clone();
             gesture.connect_released(move |g, _, _, _| {
                 let Some(widget) = g.widget() else { return };
-                super::dialogs::show_workout_detail_dialog(
-                    &widget,
-                    &entry,
-                    pool_i.clone(),
-                    rt_i.clone(),
-                    Rc::clone(&workouts_i),
-                    Rc::clone(&on_start_i),
-                    Rc::clone(&on_start_route_i),
-                    reload_fn(&rh_i),
-                    Rc::clone(&toast_i),
-                    mark.clone(),
-                    rides_i.clone(),
-                    Rc::clone(&open_ride_i),
-                    ftp,
-                );
+                opener_i.show(&widget, &entry, mark.clone(), ridden_i.clone());
             });
             row_widget.add_controller(gesture);
             row_widget.set_tooltip_text(Some(&item.tooltip()));

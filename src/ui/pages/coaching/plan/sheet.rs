@@ -193,8 +193,12 @@ pub(super) struct Note {
     pub on_press: Box<dyn Fn()>,
 }
 
+/// Opens the session with this calendar entry id, from the widget pressed.
+type OpenSession = Rc<dyn Fn(i64, &gtk::Widget)>;
+
 pub(super) struct Sheet {
     root: gtk::Box,
+    on_open: RefCell<OpenSession>,
     rows: RefCell<Vec<WeekRow>>,
 }
 
@@ -207,12 +211,18 @@ impl Sheet {
             .build();
         Self {
             root,
+            on_open: RefCell::new(Rc::new(|_, _| {})),
             rows: RefCell::new(Vec::new()),
         }
     }
 
     pub fn widget(&self) -> &gtk::Box {
         &self.root
+    }
+
+    /// What pressing a session does. Set it before the first [`Self::set`].
+    pub fn connect_open(&self, open: impl Fn(i64, &gtk::Widget) + 'static) {
+        *self.on_open.borrow_mut() = Rc::new(open);
     }
 
     /// Show `weeks`. The rows already there are filled again, not replaced, so
@@ -231,7 +241,7 @@ impl Sheet {
             }
         }
         while rows.len() < weeks.len() {
-            let row = WeekRow::new();
+            let row = WeekRow::new(Rc::clone(&self.on_open.borrow()));
             self.root.append(&row.root);
             rows.push(row);
         }
@@ -255,6 +265,7 @@ struct Drawn {
 }
 
 struct WeekRow {
+    on_open: OpenSession,
     root: gtk::Box,
     name: gtk::Label,
     date: gtk::Label,
@@ -279,7 +290,7 @@ fn caption(classes: &[&str]) -> gtk::Label {
 }
 
 impl WeekRow {
-    fn new() -> Self {
+    fn new(on_open: OpenSession) -> Self {
         let root = gtk::Box::builder()
             .orientation(gtk::Orientation::Horizontal)
             .spacing(12)
@@ -349,6 +360,7 @@ impl WeekRow {
         root.append(&end);
 
         Self {
+            on_open,
             root,
             name,
             date,
@@ -402,7 +414,7 @@ impl WeekRow {
             }
         }
         while buttons.len() < week.sessions.len() {
-            let button = SessionButton::new();
+            let button = SessionButton::new(Rc::clone(&self.on_open));
             self.strip.append(&button.root);
             buttons.push(button);
         }
@@ -462,6 +474,8 @@ fn note_row(note: Note) -> gtk::Box {
 
 /// One session: room for its drawing, its name, its day and what became of it.
 struct SessionButton {
+    /// The calendar entry shown now; a reload may put another here.
+    entry_id: Rc<Cell<i64>>,
     root: gtk::Button,
     name: gtk::Label,
     day: gtk::Label,
@@ -469,7 +483,7 @@ struct SessionButton {
 }
 
 impl SessionButton {
-    fn new() -> Self {
+    fn new(on_open: OpenSession) -> Self {
         let content = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .build();
@@ -492,7 +506,13 @@ impl SessionButton {
             .child(&content)
             .css_classes(["flat", "plan-session"])
             .build();
+        let entry_id = Rc::new(Cell::new(0));
+        root.connect_clicked({
+            let entry_id = Rc::clone(&entry_id);
+            move |btn| on_open(entry_id.get(), btn.upcast_ref())
+        });
         Self {
+            entry_id,
             root,
             name,
             day,
@@ -501,6 +521,7 @@ impl SessionButton {
     }
 
     fn set(&self, session: &PlannedSession, state: SessionState) {
+        self.entry_id.set(session.entry_id);
         self.name.set_label(&session.workout_name);
         self.day
             .set_label(&session.date.format("%a %-d").to_string());

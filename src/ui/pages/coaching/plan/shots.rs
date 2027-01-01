@@ -73,6 +73,8 @@ fn card_window_from_db(rt: &tokio::runtime::Runtime, path: &str, today: NaiveDat
         Rc::new(RefCell::new(AthleteProfile::default())),
         Rc::new(library),
         Rc::new(|_| {}),
+        Rc::new(|_| {}),
+        Rc::new(RefCell::new(None)),
     );
     card.render(data, today);
     frame(card)
@@ -142,6 +144,8 @@ fn card_window(rt: &tokio::runtime::Runtime, today: NaiveDate, following: bool) 
         Rc::new(RefCell::new(AthleteProfile::default())),
         Rc::new(library()),
         Rc::new(|_| {}),
+        Rc::new(|_| {}),
+        Rc::new(RefCell::new(None)),
     );
 
     // The live block: 26 planned, 5 ridden, over fifteen weeks.
