@@ -255,7 +255,8 @@ pub fn build(
         .title("AI Coaching")
         .description(
             "Your AI provider API key is stored locally on this device and only sent to \
-             your AI provider when you request a coaching suggestion or fitness analysis.",
+             your AI provider when you request a coaching suggestion or fitness analysis. \
+             Only Anthropic is currently supported.",
         )
         .build();
     let ai_key = ApiKeyRow::new(win, "AI Provider API Key", keystore::KEY_ANTHROPIC);
